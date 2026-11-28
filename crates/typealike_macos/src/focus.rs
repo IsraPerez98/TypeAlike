@@ -18,7 +18,8 @@ use crate::accessibility::{
 pub(crate) use crate::focus::caret::{FontFace, TextStyle};
 use crate::focus::caret::{caret_bounds, is_terminal_input, terminal_screen_frame, text_style};
 use crate::focus::surroundings::{
-    WebPlace, field_labels, field_text, has_unreadable_text, web_place, window_title,
+    WebPlace, field_labels, field_text, has_read_only_text_range, has_unreadable_text, web_place,
+    window_title,
 };
 use crate::focus::window_tree::walk_window;
 use crate::geometry::{Caret, is_finite_frame};
@@ -176,11 +177,15 @@ impl FocusTracker {
     }
 
     /// Classifies the focused control right now: excluded for ineligible apps, for a control that
-    /// can hide its text, and for a control that takes no typed text.
+    /// can hide its text, for a control that takes no typed text, and for a text range that the
+    /// user cannot edit.
     pub(crate) fn field(&self) -> Field {
         if self.is_frontmost_eligible()
             && !can_focused_element_hide_text(&self.system_wide)
             && !is_focused_control(&self.system_wide)
+            && !self
+                .focused_element()
+                .is_some_and(|element| has_read_only_text_range(&element))
         {
             Field::Open
         } else {

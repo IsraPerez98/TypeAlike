@@ -157,6 +157,27 @@ fn field_text_by_selected_range(element: &AXUIElement) -> Option<FieldText> {
         .or_else(|| field_text_by_value(element, selection, text_length))
 }
 
+/// Whether `element` gives a text range that the user cannot edit, as the video player or the body
+/// of a web page. It takes no typed text, but Chromium gives it a range as if it were a field.
+pub(super) fn has_read_only_text_range(element: &AXUIElement) -> bool {
+    is_read_only(
+        selected_range(element).is_some(),
+        || copy_string(element, ROLE_ATTRIBUTE),
+        || is_settable(element, VALUE_ATTRIBUTE),
+    )
+}
+
+/// Whether an element with a text range when `has_text_range`, the role that `role` reads and a
+/// value that `is_value_settable` tells is a text that the user cannot edit ([`is_editable`]). The
+/// reads run only when the element has a text range.
+fn is_read_only(
+    has_text_range: bool,
+    role: impl FnOnce() -> Option<String>,
+    is_value_settable: impl FnOnce() -> bool,
+) -> bool {
+    has_text_range && !is_editable(role().as_deref(), is_value_settable)
+}
+
 /// Whether the user can edit an element with a text range and `role`. Chromium lets an assistive
 /// app set the value of a web area, a group or static text only when the user can edit it
 /// ([`RANGE_WITHOUT_EDIT_ROLES`]). The read of `is_value_settable` runs only for these roles.
@@ -340,6 +361,37 @@ mod tests {
         let editable = roles.map(|role| is_editable(role, unread_settable));
 
         assert_eq!(editable, [true; 3]);
+    }
+
+    fn unread_role() -> Option<String> {
+        unreachable!("an element without a text range needs no read of its role")
+    }
+
+    #[test]
+    fn web_area_group_and_static_text_with_a_range_and_a_fixed_value_are_read_only() {
+        let roles = ["AXWebArea", "AXGroup", "AXStaticText"];
+
+        let read_only = roles.map(|role| is_read_only(true, read(role), || false));
+
+        assert_eq!(read_only, [true; 3]);
+    }
+
+    #[test]
+    fn editable_group_text_area_and_text_field_with_a_range_are_not_read_only() {
+        let cases = [
+            is_read_only(true, read("AXGroup"), || true),
+            is_read_only(true, read("AXTextArea"), unread_settable),
+            is_read_only(true, read("AXTextField"), unread_settable),
+        ];
+
+        assert_eq!(cases, [false; 3]);
+    }
+
+    #[test]
+    fn element_without_a_text_range_is_not_read_only() {
+        let read_only = is_read_only(false, unread_role, unread_settable);
+
+        assert!(!read_only);
     }
 
     #[test]
