@@ -5,7 +5,7 @@
 use std::cmp::Reverse;
 use std::hash::{DefaultHasher, Hasher};
 use std::ptr::{self, NonNull};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
@@ -23,8 +23,9 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration, SCWindow,
 };
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
+use typealike_core::controller::{Delivery, DeliverySink};
 use typealike_core::desktop::{
-    Confidence, CursorLook, EnergySaver, OcrArea, OcrAvailability, OcrRead, PixelColor, ScreenLine,
+    Confidence, CursorLook, EnergySaver, OcrArea, OcrAvailability, OcrRead, OcrTime, PixelColor, ScreenLine,
     ScreenPixels, ScreenRect, ScreenText,
 };
 use typealike_core::settings::OcrLevel;
@@ -109,9 +110,9 @@ pub(crate) fn ask_for_permission() {
 
 /// The OCR of the focused window. It keeps the lines of its last OCR, so that a capture with the
 /// same pixels at the same level needs no other OCR.
-#[derive(Default)]
 pub(crate) struct Ocr {
     last: Option<Recognition>,
+    deliver: DeliverySink,
 }
 
 /// The lines of one OCR of a window.
@@ -144,6 +145,12 @@ struct Capture {
 }
 
 impl Ocr {
+    /// Creates the OCR, which gives the time of each recognition to `deliver`, for the automatic
+    /// level of core.
+    pub(crate) fn new(deliver: DeliverySink) -> Self {
+        Self { last: None, deliver }
+    }
+
     /// Reads the text near the focused field of the app of `process` from a capture of the area
     /// of `ocr` in its window, at the level of `ocr`. `None` for a password field, or when the
     /// capture or the OCR fails.
@@ -188,7 +195,12 @@ impl Ocr {
         if !run.is_unchanged {
             let vision_started = Instant::now();
             let lines = recognize(&capture.image, capture.band.size, run.ocr.level);
-            run.vision = Some(vision_started.elapsed());
+            let vision = vision_started.elapsed();
+            run.vision = Some(vision);
+            (self.deliver)(Delivery::OcrTime(OcrTime::Read {
+                level: run.ocr.level,
+                duration: vision,
+            }));
             self.last = Some(Recognition { lines: lines?, input });
         }
         let lines = &self.last.as_ref()?.lines;
@@ -277,18 +289,27 @@ fn milliseconds(duration: Duration) -> f64 {
 
 /// The warm-up of the Accurate level, once in each process. Vision loads the model of that level
 /// at the first recognition of a process, which took close to a minute in a new build.
-#[derive(Debug, Default)]
 pub(crate) struct AccurateWarmUp {
     is_started: bool,
+    deliver: DeliverySink,
 }
 
 impl AccurateWarmUp {
+    /// Creates the warm-up, which tells `deliver` when it ends.
+    pub(crate) fn new(deliver: DeliverySink) -> Self {
+        Self {
+            is_started: false,
+            deliver,
+        }
+    }
+
     /// Starts the warm-up the first time that `level` is Accurate, on a queue with a low priority
     /// and off the thread of the screen reads.
     pub(crate) fn start_for(&mut self, level: OcrLevel) {
         if self.is_due_for(level) {
+            let deliver = Arc::clone(&self.deliver);
             DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility))
-                .exec_async(warm_up_accurate);
+                .exec_async(move || warm_up_accurate(&deliver));
         }
     }
 
@@ -300,10 +321,18 @@ impl AccurateWarmUp {
     }
 }
 
-/// Recognizes the letters of a small image at the Accurate level, so that Vision loads its model.
-fn warm_up_accurate() {
+/// Recognizes the letters of a small image at the Accurate level, so that Vision loads its model,
+/// and tells `deliver` when it ends. A recognition without lines can leave the model unloaded, so
+/// it counts as failed.
+fn warm_up_accurate(deliver: &DeliverySink) {
     let started = Instant::now();
     let lines = warm_up_image().and_then(|image| recognize(&image, CGSize::ZERO, OcrLevel::Accurate));
+    let is_loaded = lines.as_ref().is_some_and(|lines| !lines.is_empty());
+    deliver(Delivery::OcrTime(if is_loaded {
+        OcrTime::AccurateWarmedUp
+    } else {
+        OcrTime::AccurateWarmUpFailed
+    }));
     tracing::debug!(
         duration = ?started.elapsed(),
         lines = lines.as_ref().map(Vec::len),
@@ -1034,7 +1063,7 @@ mod tests {
 
     #[test]
     fn accurate_warm_up_is_due_only_at_the_first_accurate_level() {
-        let mut warm_up = AccurateWarmUp::default();
+        let mut warm_up = AccurateWarmUp::new(Arc::new(|_| {}));
         let levels = [
             OcrLevel::Fast,
             OcrLevel::Accurate,
@@ -1045,6 +1074,22 @@ mod tests {
         let due = levels.map(|level| warm_up.is_due_for(level));
 
         assert_eq!(due, [false, true, false, false]);
+    }
+
+    #[test]
+    #[ignore = "runs Vision at the Accurate level, which loads its model for seconds"]
+    fn warm_up_image_loads_the_accurate_level() {
+        let (sender, receiver) = mpsc::channel();
+        let deliver: DeliverySink = Arc::new(move |delivery| {
+            sender.send(delivery).expect("the test keeps the receiver");
+        });
+
+        warm_up_accurate(&deliver);
+
+        assert_eq!(
+            receiver.try_recv().ok(),
+            Some(Delivery::OcrTime(OcrTime::AccurateWarmedUp))
+        );
     }
 
     #[test]

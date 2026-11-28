@@ -169,7 +169,11 @@ pub trait Shell: Desktop {
     fn read_screen(&mut self, read: ScreenReadId, source: ScreenSource);
 
     /// Loads what the OCR at `level` needs before its first read, so that the first OCR read does
-    /// not wait for it. The controller calls it when the user picks a level. The default does
+    /// not wait for it, and gives the end or the failure of the warm-up of the Accurate level to
+    /// [`Controller::on_delivery`](super::Controller::on_delivery) as a
+    /// [`Delivery::OcrTime`](super::Delivery::OcrTime). The controller calls it when TypeAlike
+    /// starts with a fixed Accurate level, when the user picks it, and at the first answer after
+    /// which an OCR of the automatic choice is due. A later call does nothing. The default does
     /// nothing, for an OCR that needs no warm-up.
     fn warm_up_ocr(&mut self, _level: OcrLevel) {}
 

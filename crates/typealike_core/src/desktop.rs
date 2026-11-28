@@ -277,6 +277,25 @@ pub enum OcrArea {
     Field,
 }
 
+/// A time that the platform measured on its OCR. The automatic level of the OCR comes from these
+/// times on the user's own computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OcrTime {
+    /// The warm-up of the Accurate level ended, so a read at that level no longer waits for the
+    /// load of its model.
+    AccurateWarmedUp,
+    /// The warm-up of the Accurate level failed, so a read at that level can still wait for the
+    /// load of its model.
+    AccurateWarmUpFailed,
+    /// The OCR recognized the text of a capture at `level` in `duration`, without the capture.
+    Read {
+        /// The level of the recognition.
+        level: OcrLevel,
+        /// The time of the recognition.
+        duration: Duration,
+    },
+}
+
 /// Whether the platform can read the screen with OCR now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OcrAvailability {

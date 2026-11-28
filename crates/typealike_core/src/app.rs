@@ -16,7 +16,7 @@ use field_place::{FieldPlace, ReadField};
 
 use crate::desktop::{
     AfterCaret, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow, OcrAvailability,
-    OcrRead, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
+    OcrLevels, OcrRead, OcrTime, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{Engine, HidingRule, MirrorAnchor, Reaction, ScreenAnswer};
@@ -24,11 +24,12 @@ use crate::history::HistoryEntry;
 use crate::inference::{Completion, InferenceError, InferenceRequest};
 use crate::key::{Key, Press};
 use crate::localization::Translations;
+use crate::ocr_speed::{OcrSpeed, WarmUp};
 use crate::place;
 use crate::screen::{self, LineScope};
 use crate::settings::{
-    EnergySaverRule, FullScreenRule, GameRule, PromptPreparation, ScreenTextApp, ScreenTextSettings,
-    Settings, SuggestionDisplay, SuggestionPlaces,
+    EnergySaverRule, FullScreenRule, GameRule, OcrLevel, PromptPreparation, ScreenTextApp,
+    ScreenTextSettings, Settings, SuggestionDisplay, SuggestionPlaces,
 };
 use crate::spelling::SpellChecker;
 
@@ -181,6 +182,7 @@ pub struct App {
     prompt_preparation: PromptPreparation,
     suggestion_display: SuggestionDisplay,
     screen_text: ScreenTextSettings,
+    ocr_speed: OcrSpeed,
     suggestion_places: SuggestionPlaces,
     /// The place of the field where the user types while suggestions are paused or off there,
     /// which then has no session.
@@ -570,19 +572,15 @@ impl App {
     /// screen text, unless a game or an app in full screen keeps the model unloaded until a key.
     /// In a place where suggestions are off, it only keeps the screen text.
     pub fn on_screen_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> Option<SettledWork> {
-        let is_active = self.offers_suggestions()
-            && desktop.field() == Field::Open
-            && self.allows_suggestions_in(desktop);
-        let is_ocr_due = is_active
-            && desktop.ocr_availability() == OcrAvailability::Ready
-            && !read
-                .text
-                .as_ref()
-                .is_some_and(|text| screen::has_enough_words(text, &desktop.surroundings()));
-        let ocr = is_ocr_due.then(|| OcrRead {
-            level: self.screen_text.ocr_level,
-            area: screen::ocr_area(&desktop.surroundings()),
-        });
+        let is_active = self.is_screen_read_active(desktop);
+        let ocr = self
+            .is_ocr_due(&read, desktop)
+            .then(|| self.ocr_speed.level(self.screen_text.ocr_level))
+            .flatten()
+            .map(|level| OcrRead {
+                level,
+                area: screen::ocr_area(&desktop.surroundings()),
+            });
         if let Some(ocr) = ocr
             && let Some(ocr_read) = self.engine.start_ocr_after(read.id, read.text.clone(), ocr)
         {
@@ -597,6 +595,44 @@ impl App {
             ScreenAnswer::ChangedSuggestionPrompt => Some(SettledWork::Suggest(self.engine.request_again())),
             ScreenAnswer::Kept => self.prepare_on_focus(desktop).map(SettledWork::Prepare),
         }
+    }
+
+    /// Keeps a time of the OCR of the platform, from which the automatic choice of the screen text
+    /// settings picks the level of the next OCR reads.
+    /// When the time ends the warm-up of the Accurate level, the session reads the screen again at
+    /// its next key, because it read no OCR during the warm-up.
+    pub fn on_ocr_time(&mut self, time: OcrTime) {
+        if self.ocr_speed.on_time(time) == WarmUp::Ended {
+            self.engine.read_screen_again();
+        }
+    }
+
+    /// Starts the warm-up of the Accurate level of the automatic choice when `read` is the first
+    /// answer after which an OCR is due, on a platform whose OCR has levels, and returns the level
+    /// that the OCR must load. Until the warm-up ends, [`App::on_screen_read`] starts no OCR read
+    /// for the automatic choice.
+    pub fn start_ocr_warm_up(&mut self, read: &ScreenRead, desktop: &dyn Desktop) -> Option<OcrLevel> {
+        let is_due = desktop.ocr_levels() == OcrLevels::Selectable && self.is_ocr_due(read, desktop);
+        is_due
+            .then(|| self.ocr_speed.start_warm_up(self.screen_text.ocr_level))
+            .flatten()
+    }
+
+    /// Whether a screen read in the focused field of `desktop` goes into a session that offers
+    /// suggestions.
+    fn is_screen_read_active(&self, desktop: &dyn Desktop) -> bool {
+        self.offers_suggestions() && desktop.field() == Field::Open && self.allows_suggestions_in(desktop)
+    }
+
+    /// Whether the answer `read` needs an OCR: the lines of the tree hold too few words, and
+    /// `desktop` can do an OCR now.
+    fn is_ocr_due(&self, read: &ScreenRead, desktop: &dyn Desktop) -> bool {
+        self.is_screen_read_active(desktop)
+            && desktop.ocr_availability() == OcrAvailability::Ready
+            && !read
+                .text
+                .as_ref()
+                .is_some_and(|text| screen::has_enough_words(text, &desktop.surroundings()))
     }
 
     /// Handles a scroll, which moves the text on the screen: the session reads the screen again at

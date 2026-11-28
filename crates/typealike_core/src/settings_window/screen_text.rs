@@ -3,7 +3,9 @@
 
 use crate::desktop::{OcrAvailability, OcrLevels};
 use crate::localization::Translations;
-use crate::settings::{OcrLevel, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SuggestionPlaces};
+use crate::settings::{
+    OcrLevel, OcrLevelChoice, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SuggestionPlaces,
+};
 use crate::settings_window::controls::{
     MenuText, SUGGESTED_APPS_FOOTER, app_list_section, picker, replace_if_changed,
 };
@@ -27,16 +29,23 @@ pub enum ScreenTextAction {
     /// Asked for the permission that the OCR needs.
     AskForOcrPermission,
     /// Picked this level of the OCR.
-    SelectOcrLevel(OcrLevel),
+    SelectOcrLevel(OcrLevelChoice),
 }
 
 pub(crate) const SCREEN_TEXT: &str = "screen-text";
 const APP_SWITCH_PREFIX: &str = "screen-text-app:";
 const OCR_PERMISSION: &str = "screen-text-ocr-permission";
 pub(crate) const OCR_LEVEL: &str = "screen-text-ocr-level";
-const OCR_LEVEL_CHOICES: [(OcrLevel, &str); 2] = [
-    (OcrLevel::Fast, "screen-text-recognition-fast"),
-    (OcrLevel::Accurate, "screen-text-recognition-accurate"),
+const OCR_LEVEL_CHOICES: [(OcrLevelChoice, &str); 3] = [
+    (OcrLevelChoice::Automatic, "screen-text-recognition-automatic"),
+    (
+        OcrLevelChoice::Fixed(OcrLevel::Fast),
+        "screen-text-recognition-fast",
+    ),
+    (
+        OcrLevelChoice::Fixed(OcrLevel::Accurate),
+        "screen-text-recognition-accurate",
+    ),
 ];
 
 /// State of the Copied and screen text pane: the main switch and the switch of each app.
@@ -507,7 +516,7 @@ mod tests {
     }
 
     #[test]
-    fn ocr_level_menu_shows_fast_as_the_recommended_default() {
+    fn ocr_level_menu_shows_automatic_as_the_recommended_default() {
         let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
 
         let shown = pane.page(
@@ -526,9 +535,14 @@ mod tests {
                 description:
                     "When TypeAlike cannot get the text of a window, it reads the text from an image \
                      of the window. “Fast” reads English, French, German, Italian, Portuguese and Spanish. \
-                     “Accurate” reads more languages with fewer errors, but it is slower."
+                     “Accurate” reads more languages with fewer errors, but it is slower. \
+                     “Automatic” uses “Accurate” when this computer is fast enough."
                         .to_owned(),
-                choices: vec!["Fast (recommended)".to_owned(), "Accurate".to_owned()],
+                choices: vec![
+                    "Automatic (recommended)".to_owned(),
+                    "Fast".to_owned(),
+                    "Accurate".to_owned()
+                ],
                 choice_text: ChoiceText::Label,
                 selected: 0,
                 is_enabled: true,
@@ -543,15 +557,15 @@ mod tests {
         let action = pane
             .action_for(&SettingsInput::Picked {
                 id: ControlId::new(OCR_LEVEL),
-                index: 1,
+                index: 2,
             })
-            .expect("the menu has a second entry");
+            .expect("the menu has a third entry");
 
         let is_changed = pane.on_action(action);
 
         assert_eq!(
             (is_changed, pane.settings().ocr_level),
-            (true, OcrLevel::Accurate)
+            (true, OcrLevelChoice::Fixed(OcrLevel::Accurate))
         );
     }
 

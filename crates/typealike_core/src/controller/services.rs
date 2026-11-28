@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::desktop::{EnergySaver, FullScreenActivity, GameActivity, ScreenRead};
+use crate::desktop::{EnergySaver, FullScreenActivity, GameActivity, OcrTime, ScreenRead};
 use crate::history::{HistoryEntry, WritingHistory};
 use crate::hub::{HubEvent, ModelHub};
 use crate::inference::{Backend, InferenceEvent, ModelRunner};
@@ -85,6 +85,8 @@ pub enum Delivery {
     Recommendation(InferenceEvent),
     /// The answer to a read of the screen that [`Shell::read_screen`](super::Shell::read_screen) started.
     Screen(ScreenRead),
+    /// A time of the OCR of the platform, for the automatic level of the OCR.
+    OcrTime(OcrTime),
     /// The newest release, for the check for updates of the About pane.
     Release(Result<ReleaseTag, ReleaseReadFailed>),
     /// The downloaded release, which the About pane installs.

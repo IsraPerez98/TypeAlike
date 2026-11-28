@@ -3,7 +3,7 @@
 //! window takes long to read, so the reads run one at a time on a queue with a low priority, and
 //! each answer comes back to the main thread as a delivery.
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
@@ -80,7 +80,7 @@ impl ScreenTextReader {
 /// gets an answer, because core uses only the newest. The queue block never returns, so each read
 /// drains its own autorelease pool.
 fn answer_reads(requests: &mpsc::Receiver<ScreenRequest>, deliver: &DeliverySink, clock: &OperationClock) {
-    let mut ocr = Ocr::default();
+    let mut ocr = Ocr::new(Arc::clone(deliver));
     while let Ok(oldest) = requests.recv() {
         let newest = requests.try_iter().last().unwrap_or(oldest);
         let started = Instant::now();

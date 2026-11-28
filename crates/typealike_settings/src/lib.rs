@@ -120,7 +120,7 @@ mod tests {
     use typealike_core::localization::UiLanguage;
     use typealike_core::settings::{
         ClipboardAccess, EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, HistoryAccess,
-        HistoryApp, HistoryScope, IdleTimeout, KeptTexts, OcrLevel, PersonalizationSettings,
+        HistoryApp, HistoryScope, IdleTimeout, KeptTexts, OcrLevel, OcrLevelChoice, PersonalizationSettings,
         PrivateWindowRule, PromptPreparation, ReplyWords, ScreenTextAccess, ScreenTextApp,
         ScreenTextSettings, Setup, SpellingSettings, SuggestionDisplay, SuggestionLength, SuggestionPlaces,
         SuggestionSite, TypoFix, TypoRule, Updates, WordChoice, WriterName, WriterNotes,
@@ -166,7 +166,7 @@ mod tests {
                     app_path: Some("C:\\Slack\\slack.exe".to_owned()),
                     is_on: false,
                 }],
-                ocr_level: OcrLevel::Accurate,
+                ocr_level: OcrLevelChoice::Fixed(OcrLevel::Accurate),
             },
             personalization: PersonalizationSettings {
                 history: HistoryAccess::Off,

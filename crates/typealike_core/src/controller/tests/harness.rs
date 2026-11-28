@@ -13,7 +13,7 @@ use crate::controller::{
 };
 use crate::desktop::{
     CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity, OcrAvailability,
-    Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource, Surroundings, Timestamp,
+    OcrLevels, Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource, Surroundings, Timestamp,
 };
 use crate::engine::HidingRule;
 use crate::history::{HistoryEntry, HistorySink, WritingHistory};
@@ -82,6 +82,7 @@ pub(super) struct FakeShell {
     pub(super) surroundings: Surroundings,
     pub(super) focus_change: FocusChange,
     pub(super) ocr: OcrAvailability,
+    pub(super) ocr_levels: OcrLevels,
     pub(super) permissions: Vec<(Permission, PermissionState)>,
     calls: Vec<Call>,
     pub(super) ghost_view: Option<GhostView>,
@@ -113,6 +114,10 @@ impl Desktop for FakeShell {
 
     fn ocr_availability(&self) -> OcrAvailability {
         self.ocr
+    }
+
+    fn ocr_levels(&self) -> OcrLevels {
+        self.ocr_levels
     }
 
     fn permissions(&self) -> Vec<(Permission, PermissionState)> {
@@ -595,6 +600,7 @@ impl Harness {
                 surroundings: Surroundings::default(),
                 focus_change: FocusChange::Unchanged,
                 ocr: OcrAvailability::Unsupported,
+                ocr_levels: OcrLevels::One,
                 permissions: Vec::new(),
                 calls: Vec::new(),
                 ghost_view: None,

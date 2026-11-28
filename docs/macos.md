@@ -72,9 +72,15 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - In a field that shows its text only on the screen and gives no caret, the OCR read also looks for the block cursor in its capture (`cursor_look`, `docs/core/ghost-text.md`). A look without OCR (`look_at_cursor`) captures only the band around the field.
   - The look takes one pixel for each point of the field: the top left pixel of the point (`field_pixels`). It reads the order of the color bytes from the alpha and the byte order of the image (`ChannelOffsets`).
   - The pixels and the search for the blocks took about 14 ms for each capture of a Herdr window of 1512 x 882 pt in a release build, on the queue of the screen reads.
-- Vision loads the model of the accurate level at its first recognition in a process. In a new program, such as a new build, the first load took 24 to 53 s. Each later process of that program took about 75 ms. The screen reads wait for the load.
+- Vision loads the model of the accurate level at its first recognition in a process. In a new program, such as a new build, the first load took 24 to 53 s. Each later process of that program took about 75 ms. The screen reads of a fixed accurate level wait for the load.
 - Thus the accurate level gets a warm-up (`AccurateWarmUp`): a recognition of the letters "HI", drawn as black bars in a small image, on a dispatch queue with a low priority. A blank image does not load the model that reads the letters.
-- The warm-up starts when TypeAlike starts with the accurate level, or when the user picks it (`Shell::warm_up_ocr`). It runs once in each process. The log shows its time at the debug level.
+- The warm-up starts when the controller asks for it (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR"). It runs once in each process. The log shows its time at the debug level.
+- When its recognition gives lines, the warm-up tells core that it ended (`OcrTime::AccurateWarmedUp`). A warm-up that fails or gives no lines can leave the model unloaded, so it tells core that it failed (`OcrTime::AccurateWarmUpFailed`).
+- Vision makes each other recognition of the process wait for the load of the accurate model, also at the fast level. Measured on 2026-11-28 on an Apple M5 with a test program and made-up captures:
+  - The first accurate load of a new program path took 23.7 to 27.7 s. During it, a fast read on another queue waited 27.5 s. `ANECompilerService` used 20 to 24 s of CPU for that load, and the program 3.2 s. A rebuilt test program at the same path loaded at once. This is one observation, not checked for TypeAlike.
+  - In a later process, the warm-up image took 69 ms (median of 5 processes), and 206 ms with `taskpolicy -b`.
+  - The footprint of a process was 70 MB after its first fast read and 88 MB after its first accurate read.
+- Each recognition by Vision gives its time to core (`OcrTime::Read`), before the answer of its read. A read whose pixels did not change runs no recognition and gives no time.
 
 ## Fields
 

@@ -92,8 +92,6 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
     };
     tracing::info!(energy_saver = ?startup.energy_saver, "read Low Power Mode");
     tracing::info!(game = ?startup.game, full_screen = ?startup.full_screen, "read the app in front at the start");
-    let mut ocr_warm_up = AccurateWarmUp::default();
-    ocr_warm_up.start_for(settings.screen_text.ocr_level);
     let controller = Controller::new(settings, services, startup, &deliver);
     let menu_bar = MenuBarItem::add(
         &controller.tray_view(),
@@ -108,7 +106,7 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
         shell: AppKitShell {
             focus: FocusTracker::new(),
             screen_text: ScreenTextReader::new(Arc::clone(&deliver), clock.clone()),
-            ocr_warm_up,
+            ocr_warm_up: AccurateWarmUp::new(Arc::clone(&deliver)),
             clipboard: ClipboardWatch::start(),
             menu_bar,
             overlay: Overlay::new(main_thread),

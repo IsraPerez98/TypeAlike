@@ -184,8 +184,23 @@ These changes of the prompt did not ship:
   - No case changed its match (0 helped, 0 harmed). The log probability of the next word changed by +0.04 (95% interval −0.11 to +0.18), and 6 suggestions changed their words.
   - The prompts got 49 more tokens (173 to 222), and the median time of the first key went from 267 ms to 379 ms. On the CPU with the short length, it went from 1030 ms to 1477 ms, also with no change of a match.
   - In the Notion cases, a sidebar item became the last line above the field.
-- The level of the Copied and screen text pane (fast or accurate) shows only when the OCR of the platform has levels (`OcrLevels`).
-- When the user picks a level, the controller tells the shell (`Shell::warm_up_ocr`), so that the platform can load the OCR of that level before its first read.
+
+### Level of the OCR
+
+- The menu of the level in the Copied and screen text pane (automatic, fast or accurate) shows only when the OCR of the platform has levels (`OcrLevels`). The automatic choice is the default (`OcrLevelChoice`).
+- A fixed level is the level of each OCR read. The choice of the user always wins.
+- The automatic choice picks the level of each OCR read from the times that the platform measures on the user's own computer (`OcrSpeed`, `Delivery::OcrTime`). The count of the processor cores does not count.
+  - On a platform whose OCR has levels (`OcrLevels::Selectable`), the first answer after which an OCR is due starts the warm-up of the accurate level (`App::start_ocr_warm_up`, `Shell::warm_up_ocr`). Thus only a user whose apps need an OCR loads the accurate level. On a platform with one level, the automatic choice reads at once, without a warm-up.
+  - While the warm-up runs, the automatic choice reads no OCR, and the screen text keeps the lines of the tree. Vision makes each other recognition of the process wait for the load of the accurate model: a fast read waited 27.5 s while a new program loaded it (`docs/macos.md`, "Screen text"). When the model is ready on the disk, the load takes about 70 ms.
+  - When the warm-up ends or fails, the session reads the screen again at its next key, because it read no OCR during the warm-up.
+  - After the warm-up, it reads at the accurate level while the 90th percentile of the 10 newest accurate reads is at most 250 ms (`ACCURATE_BUDGET`). The percentile rounds down to a kept time, so one slow read does not change the level, also after only 2 reads. Before the first accurate read, it also reads at the accurate level. The times are of the recognition only, without the capture.
+  - When the accurate reads are slower, it reads at the fast level. After each 20 fast reads, one read is at the accurate level again (`FAST_READS_BEFORE_TRIAL`). When that read is within the budget, the accurate level comes back, and the kept times start again from it. Thus a busy period of the computer does not keep the fast level until TypeAlike quits.
+  - When the warm-up fails, the automatic choice reads at the fast level.
+  - The load of the model does not count as a read. A slow computer thus pays the load once, off the reads, and then about one accurate read in 21.
+- The budget comes from the times of 5 captures with ground truth on an Apple M5 while other programs compiled (2026-11-28): the accurate reads took 93 ms (median) and 140 ms (90th percentile), the first read after the warm-up 111 ms. With `taskpolicy -b`, which keeps the process on the slow cores, they took 387 ms and 566 ms, so that run reads at the fast level.
+  - With `taskpolicy -b`, the fast reads were not faster than the accurate reads: 397 ms (median) and 807 ms (90th percentile) in runs of one level, but 168 ms (median) in a run of both levels in turn. The budget still picks the fast level there.
+  - `taskpolicy` slows only the processor, not the neural engine, so it is a weak stand-in for a slower Mac. The times of a slower Mac are not measured.
+- For a fixed accurate level, the controller asks the shell to load it when TypeAlike starts with it and when the user picks it. Its reads wait for the load.
 
 ## Preparation of the prompt
 
