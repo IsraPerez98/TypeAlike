@@ -225,3 +225,62 @@ fn colon_clause_that_shares_three_words_of_a_label_with_a_word_of_its_topic_hide
 
     assert_eq!(hidden, [true; 3]);
 }
+
+/// Returns the preface of a field with the `name`.
+fn preface_of_field_named(name: &str) -> Preface {
+    let surroundings = Surroundings {
+        field_labels: FieldLabels {
+            name: Some(name.to_owned()),
+            ..FieldLabels::default()
+        },
+        ..Surroundings::default()
+    };
+    preface_with_screen_lines(&Writer::default(), &surroundings, None, None).0
+}
+
+#[test]
+fn suggestion_that_starts_an_empty_field_as_its_name_starts_hides() {
+    let cases = [
+        ("Message #planning", "M", "essage #planning"),
+        ("Message #planning", "Message ", "#planning tomorrow"),
+        ("Escribe a Laura Méndez", "Es", "cribe a Laura Méndez"),
+    ];
+
+    let hidden = cases.map(|(name, context, suggestion)| {
+        is_bad_suggestion(suggestion, context, "", &preface_of_field_named(name))
+    });
+
+    assert_eq!(hidden, [true; 3]);
+}
+
+#[test]
+fn suggestion_that_holds_the_name_of_the_field_in_a_field_with_text_shows() {
+    let cases = [
+        ("Notes", "N", "", "otes for the call"),
+        ("Message #planning", "Thanks.\nM", "", "essage #planning is open"),
+        ("Message #planning", "Thanks. M", "", "essage #planning is open"),
+        ("Message #planning", "M", " see you there", "essage #planning"),
+    ];
+
+    let hidden = cases.map(|(name, context, text_after, suggestion)| {
+        is_bad_suggestion(suggestion, context, text_after, &preface_of_field_named(name))
+    });
+
+    assert_eq!(hidden, [false; 4]);
+}
+
+#[test]
+fn suggestion_that_starts_an_empty_field_as_its_caption_starts_shows() {
+    let surroundings = Surroundings {
+        field_labels: FieldLabels {
+            caption: Some("Meeting notes".to_owned()),
+            ..FieldLabels::default()
+        },
+        ..Surroundings::default()
+    };
+    let preface = preface_with_screen_lines(&Writer::default(), &surroundings, None, None).0;
+
+    let hidden = is_bad_suggestion("eting notes for Monday", "Me", "", &preface);
+
+    assert!(!hidden);
+}

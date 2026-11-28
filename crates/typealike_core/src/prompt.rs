@@ -165,6 +165,9 @@ pub(crate) struct Preface {
     /// writer can type. The placeholder of the field is the exception, because the field shows it
     /// only while it is empty.
     pub(crate) frame_lines: Vec<String>,
+    /// The name of the field when the place line shows it. Some apps give their placeholder as the
+    /// name of the field, so a suggestion must not start an empty field as the name starts.
+    pub(crate) field_name: Option<String>,
 }
 
 /// Whether `frame_line` is the line that gives the name of the writer ([`NAME_LINE_START`]).
@@ -218,8 +221,12 @@ struct PrefaceParts<'text> {
     notes: Option<String>,
     /// The notes again when they are a part of the frame ([`NotesOrigin::Example`]).
     frame_notes: Option<String>,
-    /// The placeholder of the field when the place line shows it ([`shown_placeholder`]).
+    /// The placeholder of the field when the place line shows it ([`shown_label`]). A field shows
+    /// its placeholder only while it is empty, so the writer does not type it, and a copy of it is
+    /// no writing.
     placeholder: Option<String>,
+    /// The name of the field when the place line shows it.
+    field_name: Option<String>,
     name: Option<String>,
     place: Option<String>,
     examples: Vec<(&'text str, Option<u64>)>,
@@ -252,7 +259,16 @@ fn budgeted_parts<'text>(
         .as_ref()
         .map(|field_text| budget.take_start(field_text.after_caret.trim(), after_caret_tokens(surroundings)));
     let place = place_line(surroundings).map(|line| budget.take_start(&line, PREFACE_TOKENS).to_owned());
-    let placeholder = shown_placeholder(surroundings, place.as_deref());
+    let placeholder = shown_label(
+        surroundings,
+        surroundings.field_labels.placeholder.as_deref(),
+        place.as_deref(),
+    );
+    let field_name = shown_label(
+        surroundings,
+        surroundings.field_labels.name.as_deref(),
+        place.as_deref(),
+    );
     let nearby = screen
         .map(|screen| nearby_lines(screen, surroundings, budget.left(screen.max_tokens)))
         .unwrap_or_default();
@@ -277,6 +293,7 @@ fn budgeted_parts<'text>(
         notes,
         frame_notes,
         placeholder,
+        field_name,
         name,
         place,
         examples,
@@ -362,7 +379,11 @@ fn preface_of(parts: PrefaceParts<'_>) -> Preface {
         .chain(parts.placeholder)
         .chain([TEXT_HEADING.to_owned()])
         .collect();
-    Preface { text, frame_lines }
+    Preface {
+        text,
+        frame_lines,
+        field_name: parts.field_name,
+    }
 }
 
 /// Returns the frame of an earlier text of `days_ago` days before the text: its age in brackets and
@@ -477,17 +498,13 @@ fn place_line(surroundings: &Surroundings) -> Option<String> {
     (!line.is_empty()).then_some(line)
 }
 
-/// Returns the placeholder of the field in `surroundings` on one line, when the `place` line shows
-/// it. A field shows its placeholder only while it is empty, so the writer does not type it, and a
-/// copy of it is no writing.
-fn shown_placeholder(surroundings: &Surroundings, place: Option<&str>) -> Option<String> {
-    let placeholder = budgeted_line(
-        surroundings.field_labels.placeholder.as_deref(),
-        FIELD_LABEL_TOKENS,
-    )?;
-    let is_shown = place.is_some_and(|place| place.contains(&placeholder))
-        && place::field_labels(surroundings).contains(&placeholder);
-    is_shown.then_some(placeholder)
+/// Returns `label`, a label of the field in `surroundings`, on one line, when the `place` line
+/// shows it.
+fn shown_label(surroundings: &Surroundings, label: Option<&str>, place: Option<&str>) -> Option<String> {
+    let label = budgeted_line(label, FIELD_LABEL_TOKENS)?;
+    let is_shown = place.is_some_and(|place| place.contains(&label))
+        && place::field_labels(surroundings).contains(&label);
+    is_shown.then_some(label)
 }
 
 /// Returns the start of `text` that fits in `budget`, with each run of whitespace as one space, or

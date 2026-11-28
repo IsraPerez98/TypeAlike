@@ -413,7 +413,7 @@ impl Engine {
         if is_bad {
             return text;
         }
-        before_frame_copy_start(context, text, &session.preface.frame_lines)
+        before_frame_copy_start(context, text, &session.preface)
     }
 
     /// Records `text`, the text that the completion of the oldest [`Reaction::Request`] added so

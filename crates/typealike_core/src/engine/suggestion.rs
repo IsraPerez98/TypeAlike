@@ -26,6 +26,9 @@ const FIX_KEEPING_SIGNS: [char; 5] = [',', ';', ':', '!', '?'];
 const FRAME_COPY_WORDS: usize = 5;
 /// The fewest words of a shorter frame line that count as a copy of it.
 const MIN_FRAME_COPY_WORDS: usize = 3;
+/// The fewest words of the name of the field that count as a copy of it at the start of an empty
+/// field. A name of one word is often the first word of a text, as "Notes" in "Notes for the call".
+const MIN_FIELD_NAME_COPY_WORDS: usize = 2;
 /// The words of a label of the prompt frame in a row that make a copy of the label when a colon
 /// ends their clause, as "I am typing" in "The text I am typing is:". Without the colon, these
 /// words are often writing.
@@ -66,6 +69,8 @@ pub enum HidingRule {
     RepeatsAPattern,
     /// The suggestion copies a line of the frame of the prompt.
     CopiesFrameLine,
+    /// The suggestion starts an empty field as the name of the field starts.
+    CopiesFieldName,
     /// The suggestion names the clipboard label of the prompt.
     NamesTheClipboard,
     /// The suggestion holds the age of an earlier text in brackets.
@@ -235,8 +240,8 @@ pub(super) fn is_bad_suggestion(
 /// Returns the first rule of the shapes of `suggestion` after `context` that are wrong almost each
 /// time: no letter or digit, closing punctuation after a space, the start of `text_after` again, a
 /// copy of the last words of `context`, a loop of a few words, a copy of a line or of a label of
-/// the frame of `preface`, the word of the clipboard label, the name of the writer after a
-/// greeting, or a bracket after the end of a sentence, which opens a note about the text and not
+/// the frame of `preface`, the name of an empty field at its start, the word of the clipboard
+/// label, the name of the writer after a greeting, or a bracket after the end of a sentence, which opens a note about the text and not
 /// the text.
 pub(super) fn hiding_rule(
     suggestion: &str,
@@ -245,7 +250,7 @@ pub(super) fn hiding_rule(
     preface: &Preface,
 ) -> Option<HidingRule> {
     let suggested = words(suggestion).collect::<Vec<_>>();
-    let rules: [(HidingRule, &dyn Fn() -> bool); 11] = [
+    let rules: [(HidingRule, &dyn Fn() -> bool); 12] = [
         (HidingRule::NoWord, &|| {
             !suggestion.chars().any(char::is_alphanumeric)
         }),
@@ -261,6 +266,9 @@ pub(super) fn hiding_rule(
         (HidingRule::RepeatsAPattern, &|| repeats_a_pattern(&suggested)),
         (HidingRule::CopiesFrameLine, &|| {
             copies_frame_line(&suggested, suggestion, context, &preface.frame_lines)
+        }),
+        (HidingRule::CopiesFieldName, &|| {
+            copies_field_name(suggestion, context, text_after, preface)
         }),
         (HidingRule::NamesTheClipboard, &|| {
             names_the_clipboard(&suggested, context, text_after, preface)
@@ -419,7 +427,7 @@ fn copies_frame_line(suggested: &[String], suggestion: &str, context: &str, fram
     let line = words(&format!("{caret_line}{suggestion}")).collect::<Vec<_>>();
     frame_lines.iter().any(|frame_line| {
         if is_name_line(frame_line) {
-            return copies_name_line(&line, typed_words, context, frame_line);
+            return starts_field_as(&line, typed_words, context, frame_line);
         }
         let frame_words = words(frame_line).collect::<Vec<_>>();
         let start = frame_words.len().min(FRAME_COPY_WORDS);
@@ -434,13 +442,32 @@ fn copies_frame_line(suggested: &[String], suggestion: &str, context: &str, fram
 }
 
 /// Whether `line`, the words of the line of the caret with a suggestion after `typed_words` typed
-/// words, starts as `name_line` starts at the start of the field, after `context`. A writer can
-/// type their name line in a letter or after a greeting, as in "Dear Tom,\n\nMy name is Sara Novak",
-/// so it hides only as the first text of the field.
-fn copies_name_line(line: &[String], typed_words: usize, context: &str, name_line: &str) -> bool {
-    let name_words = words(name_line).collect::<Vec<_>>();
-    let start = name_words.len().min(FRAME_COPY_WORDS);
-    !context.contains('\n') && typed_words < start && line.starts_with(&name_words[..start])
+/// words, starts as `start_line` starts at the start of the field, after `context`, with its first
+/// [`FRAME_COPY_WORDS`] words. The suggestion must add one of these words. A writer can type the
+/// name line in a letter or after a greeting, as in "Dear Tom,\n\nMy name is Sara Novak", so it
+/// hides only as the first text of the field.
+fn starts_field_as(line: &[String], typed_words: usize, context: &str, start_line: &str) -> bool {
+    let start_words = words(start_line).collect::<Vec<_>>();
+    let start = start_words.len().min(FRAME_COPY_WORDS);
+    !context.contains('\n') && typed_words < start && line.starts_with(&start_words[..start])
+}
+
+/// Whether `suggestion` after `context` starts an empty field as the name of the field of `preface`
+/// starts ([`starts_field_as`]), as "Message #planning" after "M". Some apps give the placeholder as
+/// the name of the field. The field is empty when `text_after` has no text and the line of the caret
+/// starts as the name starts. The name needs [`MIN_FIELD_NAME_COPY_WORDS`].
+fn copies_field_name(suggestion: &str, context: &str, text_after: &str, preface: &Preface) -> bool {
+    let Some(name) = preface
+        .field_name
+        .as_deref()
+        .filter(|name| words(name).count() >= MIN_FIELD_NAME_COPY_WORDS)
+    else {
+        return false;
+    };
+    let caret_line = context.rsplit('\n').next().unwrap_or_default();
+    let typed_words = words(caret_line).count();
+    let line = words(&format!("{caret_line}{suggestion}")).collect::<Vec<_>>();
+    text_after.trim().is_empty() && starts_field_as(&line, typed_words, context, name)
 }
 
 /// Returns the words of `frame_line`, which has `frame_words` words, that make a copy of it when a
@@ -457,14 +484,15 @@ fn copy_run_words(frame_line: &str, frame_words: usize) -> usize {
 }
 
 /// Returns `completion`, a part of a completion after `context`, without its last words while more
-/// words can make it a copy of one of the `frame_lines` for [`copies_frame_line`]: they start the
-/// line of the caret as a frame line starts, or they start a run of a frame line
-/// ([`copy_run_words`]). A part with a line break keeps its words, because its first line is
-/// complete.
+/// words can make it a copy of one of the frame lines of `preface` for [`copies_frame_line`]: they
+/// start the line of the caret as a frame line starts, or they start a run of a frame line
+/// ([`copy_run_words`]). The words that start the field as the name of the field starts
+/// ([`copies_field_name`]) also wait. A part with a line break keeps its words, because its first
+/// line is complete.
 pub(super) fn before_frame_copy_start<'text>(
     context: &str,
     completion: &'text str,
-    frame_lines: &[String],
+    preface: &Preface,
 ) -> &'text str {
     let spans = word_spans(completion).collect::<Vec<_>>();
     if spans.is_empty() || completion.contains('\n') {
@@ -476,23 +504,32 @@ pub(super) fn before_frame_copy_start<'text>(
         .collect::<Vec<_>>();
     let caret_line = context.rsplit('\n').next().unwrap_or_default();
     let line = words(&format!("{caret_line}{completion}")).collect::<Vec<_>>();
-    let first_held_word = frame_lines
-        .iter()
-        .filter(|frame_line| !is_name_line(frame_line) || !context.contains('\n'))
-        .filter_map(|frame_line| {
-            let frame_words = words(frame_line).collect::<Vec<_>>();
-            let start = frame_words.len().min(FRAME_COPY_WORDS);
-            if start >= MIN_FRAME_COPY_WORDS && line.len() < start && frame_words.starts_with(&line) {
-                return Some(0);
-            }
-            let run_words = copy_run_words(frame_line, frame_words.len());
-            (suggested.len().saturating_sub(run_words - 1)..suggested.len()).find(|&index| {
-                frame_words
-                    .windows(run_words)
-                    .any(|run| run.starts_with(&suggested[index..]))
+    let starts_field_name = !context.contains('\n')
+        && preface.field_name.as_deref().is_some_and(|name| {
+            let name_words = words(name).collect::<Vec<_>>();
+            let start = name_words.len().min(FRAME_COPY_WORDS);
+            start >= MIN_FIELD_NAME_COPY_WORDS && line.len() < start && name_words.starts_with(&line)
+        });
+    let first_held_word = starts_field_name.then_some(0).or_else(|| {
+        preface
+            .frame_lines
+            .iter()
+            .filter(|frame_line| !is_name_line(frame_line) || !context.contains('\n'))
+            .filter_map(|frame_line| {
+                let frame_words = words(frame_line).collect::<Vec<_>>();
+                let start = frame_words.len().min(FRAME_COPY_WORDS);
+                if start >= MIN_FRAME_COPY_WORDS && line.len() < start && frame_words.starts_with(&line) {
+                    return Some(0);
+                }
+                let run_words = copy_run_words(frame_line, frame_words.len());
+                (suggested.len().saturating_sub(run_words - 1)..suggested.len()).find(|&index| {
+                    frame_words
+                        .windows(run_words)
+                        .any(|run| run.starts_with(&suggested[index..]))
+                })
             })
-        })
-        .min();
+            .min()
+    });
     first_held_word.map_or(completion, |index| &completion[..spans[index].0])
 }
 

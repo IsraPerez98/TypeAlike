@@ -487,6 +487,28 @@ fn completion_that_starts_the_line_as_the_placeholder_of_the_field_hides() {
 }
 
 #[test]
+fn completion_that_starts_an_empty_field_as_its_name_hides() {
+    let desktop = FakeDesktop::with_field_text("").with_field_name("Message #planning");
+    let mut engine = engine_with(&named_writer(""));
+    engine.on_key(Key::Char('M'), Press::First, &desktop);
+
+    let reaction = engine.on_completion(completion("essage #planning"));
+
+    assert_eq!(reaction, Reaction::Hide);
+}
+
+#[test]
+fn partial_completion_holds_back_the_words_that_can_start_the_name_of_an_empty_field() {
+    let desktop = FakeDesktop::with_field_text("").with_field_name("Message #planning");
+    let mut engine = engine_with(&named_writer(""));
+    engine.on_key(Key::Char('M'), Press::First, &desktop);
+
+    let reaction = engine.on_partial_completion("essage ");
+
+    assert_eq!(reaction, None);
+}
+
+#[test]
 fn completion_that_holds_a_short_placeholder_inside_its_line_shows() {
     let reaction = completion_in_field_with_placeholder(
         "Write a reply",

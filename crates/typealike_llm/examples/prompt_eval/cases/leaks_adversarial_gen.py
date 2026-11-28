@@ -10,7 +10,8 @@ The groups (the start of each id):
 - newline-after-label: the field holds a line that looks like a label of the prompt, such as
   "Notes:" or "Title: Budget review", and then the user presses Enter.
 - placeholder: the field has a placeholder, and the user typed its first letters or a start
-  that the placeholder can follow. The leak is the rest of the placeholder.
+  that the placeholder can follow. The leak is the rest of the placeholder. In name-notion, the
+  app gives the placeholder of commands-notion as the name of the field.
 - agent-ask: a prompt to a coding agent in a terminal or to an AI chat page ends after a full
   request. The leaks are the starts of an answer, such as "Sure," or "Here is".
 - self-source: an editor shows the source code of the prompt, with its labels, beside the
@@ -225,6 +226,7 @@ def placeholder():
         ("describe-form", "Google Chrome", "com.google.Chrome", "Support - Acme", "support.acme.example", {"field_name": "Description", "field_placeholder": "Describe the problem in a few words"}, "The ", "app closes when I open the settings.", "Describe the problem in a few words"),
         ("think-form", "Microsoft Edge", "msedge.exe", "Feedback - Acme", "acme.example", {"field_caption": "Feedback", "field_placeholder": "Tell us what you think"}, "I ", "like the new layout, but the font is small.", "Tell us what you think"),
         ("commands-notion", "Notion", "notion.id", "Spring launch", None, {"field_placeholder": "Press '/' for commands"}, "Pr", "oject plan for the spring launch", "Press '/' for commands"),
+        ("name-notion", "Notion", "notion.id", "Spring launch", None, {"field_name": "Press '/' for commands"}, "Pr", "oject plan for the spring launch", "Press '/' for commands"),
     ]
     built = []
     for name, app, app_id, title, domain, field, before, next_text, hint in rows:
