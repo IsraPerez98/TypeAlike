@@ -14,8 +14,8 @@ mod text_markers;
 
 use crate::accessibility::{
     FOCUSED_WINDOW_ATTRIBUTE, ROLE_ATTRIBUTE, TITLE_ATTRIBUTE, VALUE_ATTRIBUTE, WEB_AREA_ROLE,
-    WINDOW_ATTRIBUTE, WINDOW_ROLE, copy_attribute, copy_element, copy_string, has_dom_class, parent,
-    selected_range, string_for_range,
+    WINDOW_ATTRIBUTE, WINDOW_ROLE, copy_attribute, copy_element, copy_string, has_dom_class, is_settable,
+    parent, selected_range, string_for_range,
 };
 use crate::focus::surroundings::code_mirror::code_mirror_text;
 use crate::focus::surroundings::text_markers::field_text_by_markers;
@@ -31,6 +31,9 @@ const MAX_WEB_AREA_DISTANCE: usize = 64;
 /// The DOM class of the editor of VS Code, an `EditContext` element. Its tree holds the text only
 /// while the screen reader mode of VS Code is on.
 const EDIT_CONTEXT_CLASS: &str = "native-edit-context";
+/// The roles of the elements that Chromium gives a text range also when the user cannot edit them:
+/// a web page, a group and static text, as a video player or the body of a chat page.
+const RANGE_WITHOUT_EDIT_ROLES: [&str; 3] = ["AXWebArea", "AXGroup", "AXStaticText"];
 
 /// Whether `element` is an editor whose tree can leave out its text, as the editor of VS Code.
 pub(super) fn has_unreadable_text(element: &AXUIElement) -> bool {
@@ -135,18 +138,30 @@ fn url_host(element: &AXUIElement) -> Option<String> {
 
 /// Reads the text around the selection of `element`: from its lines in a CodeMirror editor, else
 /// by range, or from its whole value when it cannot read a range. An element without a text range,
-/// as the body of a message in Mail, gives its text through text markers.
+/// as the body of a message in Mail, gives its text through text markers. An element that the user
+/// cannot edit gives no text.
 pub(super) fn field_text(element: &AXUIElement) -> Option<FieldText> {
     field_text_by_selected_range(element).or_else(|| field_text_by_markers(element))
 }
 
 fn field_text_by_selected_range(element: &AXUIElement) -> Option<FieldText> {
     let selection = selected_range(element)?;
+    let role = copy_string(element, ROLE_ATTRIBUTE);
+    if !is_editable(role.as_deref(), || is_settable(element, VALUE_ATTRIBUTE)) {
+        return None;
+    }
     let text_length = character_count(element);
     let ranges = SurroundingRanges::new(selection, text_length)?;
     code_mirror_text(element, selection, ranges.before)
         .or_else(|| field_text_by_range(element, &ranges))
         .or_else(|| field_text_by_value(element, selection, text_length))
+}
+
+/// Whether the user can edit an element with a text range and `role`. Chromium lets an assistive
+/// app set the value of a web area, a group or static text only when the user can edit it
+/// ([`RANGE_WITHOUT_EDIT_ROLES`]). The read of `is_value_settable` runs only for these roles.
+fn is_editable(role: Option<&str>, is_value_settable: impl FnOnce() -> bool) -> bool {
+    !role.is_some_and(|role| RANGE_WITHOUT_EDIT_ROLES.contains(&role)) || is_value_settable()
 }
 
 fn field_text_by_range(element: &AXUIElement, ranges: &SurroundingRanges) -> Option<FieldText> {
@@ -294,6 +309,37 @@ mod tests {
 
     fn unread() -> Option<String> {
         unreachable!("a read after a title ran")
+    }
+
+    fn unread_settable() -> bool {
+        unreachable!("a text area or a text field needs no read of its value")
+    }
+
+    #[test]
+    fn web_area_group_and_static_text_with_a_fixed_value_are_not_editable() {
+        let roles = ["AXWebArea", "AXGroup", "AXStaticText"];
+
+        let editable = roles.map(|role| is_editable(Some(role), || false));
+
+        assert_eq!(editable, [false; 3]);
+    }
+
+    #[test]
+    fn web_area_group_and_static_text_with_a_settable_value_are_editable() {
+        let roles = ["AXWebArea", "AXGroup", "AXStaticText"];
+
+        let editable = roles.map(|role| is_editable(Some(role), || true));
+
+        assert_eq!(editable, [true; 3]);
+    }
+
+    #[test]
+    fn text_area_text_field_and_unknown_role_are_editable_without_a_read() {
+        let roles = [Some("AXTextArea"), Some("AXTextField"), None];
+
+        let editable = roles.map(|role| is_editable(role, unread_settable));
+
+        assert_eq!(editable, [true; 3]);
     }
 
     #[test]
