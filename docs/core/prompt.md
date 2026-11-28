@@ -126,7 +126,9 @@ These changes of the prompt did not ship:
   - The pane of the cursor counts only when a line of the field is wholly left of it. A terminal starts its lines at its left edge, so the text at its right edge, such as the status of a shell prompt, stays.
   - Without a cursor, the pane is the column of the field. Herdr then keeps each line.
   - The cursor is the cursor that the session found in a field with the frame of the read, else the single block of the read (`docs/core/ghost-text.md`, "Mirror and card below the caret"). Thus the lines of a read do not change after the read.
-- Checked on 2026-11-28 with 64 captures of Ghostty with its default configuration (28 of them of a split with made-up text in one pane) and 1 capture of Herdr: no line of the focused pane went, and each line of the other pane, of the sidebar and of the right panel of Herdr went. The tab label above the pane of Herdr and the items of its status bar below the pane stay.
+- Checked on 2026-11-28 with 64 captures of Ghostty with its default configuration (28 of them of a split with made-up text in one pane) and 60 captures of Herdr: no line of the focused pane went, and each line of the other pane, of the sidebar and of the right panel of Herdr went. The tab label above the pane of Herdr and the items of its status bar below the pane stay.
+  - In Herdr, 7 captures had the input focused, and each gave a cursor (`docs/core/ghost-text.md`, "Mirror and card below the caret"). Their 287 lines of the pane stayed, and their 245 lines of the sidebar and the right panel went. The 53 captures of the list of agents showed no cursor, so each of their lines stayed.
+  - A real read of the field in each pane of a split of Ghostty captured only that pane, with the cursor of that pane.
 - In a pane with only short lines, a line at the right edge of the pane that no other line reaches also goes, such as the status at the right of a shell prompt. When the lines of 9 captures of a shell went into a wider window with a sidebar line, 18 of 124 lines of the pane went, and each of them was such a status.
 
 ### Budget of the lines

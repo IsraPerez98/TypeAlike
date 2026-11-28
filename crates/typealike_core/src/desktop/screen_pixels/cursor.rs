@@ -1,6 +1,6 @@
 //! The block cursor of a terminal in the pixels of a field that gives no caret.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
 use super::{ChannelRange, PixelColor, ScreenPixels, is_one_color};
@@ -20,6 +20,15 @@ const CURSOR_WIDTH_PERCENTS: RangeInclusive<i32> = 30..=75;
 const MIN_CURSOR_CONTRAST: f64 = 3.0;
 /// The distance between pixels of the background that the search for its color counts.
 const BACKGROUND_SAMPLE_STEP: usize = 4;
+/// The fewest rows of a block cursor above the letter that it shows. A hollow cursor, which a
+/// terminal draws in a pane without the focus, has a top edge of one row.
+const MIN_ROWS_ABOVE_LETTER: i32 = 2;
+/// The fewest rows of a block cursor below the letter that it shows.
+const MIN_ROWS_BELOW_LETTER: i32 = 1;
+/// The least share, in percent, of the pixels of the rows of a letter in a block cursor that have
+/// the color of the cursor. A letter covers less than half of its cell, and a hollow cursor has
+/// that color only on its two sides.
+const MIN_CURSOR_PERCENT_AROUND_LETTER: usize = 40;
 
 /// A run of pixels of one color on one row, from `left` to `right`.
 #[derive(Debug, Clone, Copy)]
@@ -66,7 +75,8 @@ impl ScreenPixels {
     /// The blocks of these pixels that can be the block cursor of a terminal: rectangles of one
     /// color, about as wide as a cell and as high as a line, with another color at the left and
     /// the right of each row, and with the contrast of a cursor to the background, the color of
-    /// the most pixels.
+    /// the most pixels. A block cursor on a letter, which shows the letter in the color of the
+    /// background, also counts.
     #[must_use]
     pub fn cursor_blocks(&self) -> Vec<ScreenRect> {
         let background = Luminance::of(self.most_common_color());
@@ -107,11 +117,78 @@ impl ScreenPixels {
             open = next;
         }
         closed.extend(open);
-        closed
+        self.with_cursors_on_letters(closed)
             .iter()
             .filter(|block| block.has_cursor_shape())
             .map(Block::rect)
             .collect()
+    }
+
+    /// Returns `blocks` with the parts of each block cursor on a letter joined into one block. The
+    /// letter has the color of the background, so it divides the cursor into a block above it and
+    /// a block below it ([`ScreenPixels::cursor_on_letter`]).
+    fn with_cursors_on_letters(&self, blocks: Vec<Block>) -> Vec<Block> {
+        let mut by_columns: BTreeMap<(i32, i32), Vec<Block>> = BTreeMap::new();
+        for block in blocks {
+            by_columns
+                .entry((block.left, block.right))
+                .or_default()
+                .push(block);
+        }
+        by_columns
+            .into_values()
+            .flat_map(|mut column| {
+                column.sort_by_key(|block| block.top);
+                column
+                    .into_iter()
+                    .fold(Vec::new(), |mut joined: Vec<Block>, block| {
+                        match joined
+                            .last()
+                            .and_then(|above| self.cursor_on_letter(above, &block))
+                        {
+                            Some(cursor) => *joined.last_mut().expect("a block above") = cursor,
+                            None => joined.push(block),
+                        }
+                        joined
+                    })
+            })
+            .collect()
+    }
+
+    /// The block cursor on a letter that `above` and `below`, two blocks of one color with the same
+    /// columns, form: in each row between them, both sides of the cell have the color of the
+    /// blocks and the pixels beside the cell do not, and the letter leaves at least
+    /// [`MIN_CURSOR_PERCENT_AROUND_LETTER`] of those rows in that color. `None` for other blocks.
+    fn cursor_on_letter(&self, above: &Block, below: &Block) -> Option<Block> {
+        let letter_rows = above.bottom..below.top;
+        let is_same_cell = above.left == below.left
+            && above.right == below.right
+            && is_one_color([above.color, below.color])
+            && !letter_rows.is_empty()
+            && above.bottom - above.top >= MIN_ROWS_ABOVE_LETTER
+            && below.bottom - below.top >= MIN_ROWS_BELOW_LETTER;
+        if !is_same_cell {
+            return None;
+        }
+        let is_cursor_color = |column: i32, row: i32| is_one_color([above.color, self.color_at(column, row)]);
+        let has_sides = letter_rows.clone().all(|row| {
+            is_cursor_color(above.left, row)
+                && is_cursor_color(above.right - 1, row)
+                && !is_cursor_color(above.left - 1, row)
+                && !is_cursor_color(above.right, row)
+        });
+        let pixels = letter_rows
+            .clone()
+            .flat_map(|row| (above.left..above.right).map(move |column| (column, row)));
+        let (cursor_pixels, all_pixels) = pixels.fold((0_usize, 0_usize), |(cursor, all), (column, row)| {
+            (cursor + usize::from(is_cursor_color(column, row)), all + 1)
+        });
+        let has_room_around_letter =
+            cursor_pixels.saturating_mul(100) >= all_pixels.saturating_mul(MIN_CURSOR_PERCENT_AROUND_LETTER);
+        (has_sides && has_room_around_letter).then_some(Block {
+            bottom: below.bottom,
+            ..*above
+        })
     }
 
     /// The runs of `row` of one color as wide as a cell, with another color on each side, in a

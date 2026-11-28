@@ -622,6 +622,40 @@ mod tests {
         assert_eq!(blocks, [vec![], vec![], vec![], vec![]]);
     }
 
+    /// The block cursor on a letter: [`CURSOR_BLOCK`] with an "o" of strokes 1 pixel wide in the
+    /// color of the background, from 36 to 43, which does not touch the sides of the cell.
+    fn cursor_on_a_letter(canvas: Canvas) -> Canvas {
+        canvas
+            .paint(CURSOR_BLOCK, CURSOR)
+            .paint(rect(42, 36, 46, 37), BACKGROUND)
+            .paint(rect(42, 42, 46, 43), BACKGROUND)
+            .paint(rect(41, 37, 42, 42), BACKGROUND)
+            .paint(rect(46, 37, 47, 42), BACKGROUND)
+    }
+
+    #[test]
+    fn cursor_blocks_give_the_block_cursor_on_a_letter() {
+        let canvas = cursor_on_a_letter(with_text_before_the_cursor(Canvas::of(FIELD)));
+
+        assert_eq!(canvas.pixels().cursor_blocks(), [CURSOR_BLOCK]);
+    }
+
+    #[test]
+    fn cursor_blocks_leave_out_a_hollow_cursor() {
+        let canvas = Canvas::of(FIELD)
+            .paint(CURSOR_BLOCK, CURSOR)
+            .paint(rect(41, 31, 47, 46), BACKGROUND);
+
+        assert_eq!(canvas.pixels().cursor_blocks(), []);
+    }
+
+    #[test]
+    fn cursor_blocks_leave_out_a_letter_that_touches_a_side_of_the_cell() {
+        let canvas = cursor_on_a_letter(Canvas::of(FIELD)).paint(rect(47, 38, 48, 40), BACKGROUND);
+
+        assert_eq!(canvas.pixels().cursor_blocks(), []);
+    }
+
     #[test]
     fn cursor_blocks_leave_out_the_highlight_of_a_word_in_a_diff() {
         let highlight = PixelColor {
