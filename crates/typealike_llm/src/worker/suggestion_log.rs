@@ -10,32 +10,36 @@ use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
 use super::generation::Stop;
 
-/// The prompt tokens that a cache decoded for a completion, and the time that their decode took.
+/// The prompt tokens of a completion, the tokens that came from the cache, and the time that the
+/// decode of the other tokens took.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct Prefill {
     /// The tokens of the last prompt.
     prompt_tokens: usize,
-    /// The tokens that the decodes added. The cache kept the other tokens of the prompt.
-    decoded_tokens: usize,
+    /// The tokens that the cache kept from an earlier completion when the first prompt decode of
+    /// this completion started, or `None` before that decode.
+    cached_tokens: Option<usize>,
     duration: Duration,
 }
 
 impl Prefill {
-    /// Starts the decodes of a prompt of `prompt_tokens`. Its tokens in the cache need no decode.
-    pub(super) fn start_prompt(&mut self, prompt_tokens: usize) {
+    /// Starts the decodes of a prompt of `prompt_tokens`, whose first `cached_tokens` are in the
+    /// cache. Only the first prompt of a completion gives the tokens that came from the cache,
+    /// because a later prompt of the same completion starts with the tokens that it decoded.
+    pub(super) fn start_prompt(&mut self, prompt_tokens: usize, cached_tokens: usize) {
         self.prompt_tokens = prompt_tokens;
+        self.cached_tokens.get_or_insert(cached_tokens);
     }
 
-    /// Adds the decode of `decoded_tokens` of the prompt. Its `duration` must end after a read of
-    /// the logits: a GPU backend decodes after the decode call returns, and the read waits for it.
-    pub(super) fn add_batch(&mut self, decoded_tokens: usize, duration: Duration) {
-        self.decoded_tokens += decoded_tokens;
+    /// Adds the decode of a batch of the prompt. Its `duration` must end after a read of the
+    /// logits: a GPU backend decodes after the decode call returns, and the read waits for it.
+    pub(super) fn add_batch(&mut self, duration: Duration) {
         self.duration += duration;
     }
 
     /// The tokens of the prompt that came from the cache.
     fn cached_tokens(self) -> usize {
-        self.prompt_tokens.saturating_sub(self.decoded_tokens)
+        self.cached_tokens.unwrap_or_default()
     }
 }
 
@@ -209,8 +213,8 @@ mod tests {
 
     fn timing(duration_ms: u64, prefill_ms: u64) -> Timing {
         let mut prefill = Prefill::default();
-        prefill.start_prompt(100);
-        prefill.add_batch(30, Duration::from_millis(prefill_ms));
+        prefill.start_prompt(100, 70);
+        prefill.add_batch(Duration::from_millis(prefill_ms));
         Timing {
             queue_wait: Duration::ZERO,
             duration: Duration::from_millis(duration_ms),
@@ -219,16 +223,23 @@ mod tests {
     }
 
     #[test]
-    fn prompt_tokens_that_no_decode_added_came_from_the_cache() {
-        let mut decoded = Prefill::default();
-        let mut cached = Prefill::default();
+    fn cached_tokens_are_the_tokens_that_the_cache_kept_also_when_the_decodes_stopped_early() {
+        let mut stopped = Prefill::default();
 
-        decoded.start_prompt(100);
-        decoded.add_batch(40, Duration::from_millis(5));
-        decoded.add_batch(20, Duration::from_millis(5));
-        cached.start_prompt(100);
+        stopped.start_prompt(702, 0);
 
-        assert_eq!([decoded.cached_tokens(), cached.cached_tokens()], [40, 100]);
+        assert_eq!(stopped.cached_tokens(), 0);
+    }
+
+    #[test]
+    fn later_prompt_of_the_same_completion_keeps_the_cached_tokens_of_its_first_prompt() {
+        let mut prefill = Prefill::default();
+
+        prefill.start_prompt(90, 80);
+        prefill.add_batch(Duration::from_millis(5));
+        prefill.start_prompt(100, 90);
+
+        assert_eq!((prefill.prompt_tokens, prefill.cached_tokens()), (100, 80));
     }
 
     #[test]

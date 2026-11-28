@@ -269,7 +269,7 @@ impl<'model> PromptCache<'model> {
     ) -> Result<(), GenerateError> {
         let batch_size = usize::try_from(self.context.target().n_batch()).expect("a u32 fits in usize");
         #[cfg(feature = "suggestion-log")]
-        self.prefill.start_prompt(prompt.len());
+        self.prefill.start_prompt(prompt.len(), self.tokens.len());
         for batch_tokens in prompt[self.tokens.len()..].chunks(batch_size) {
             if is_outdated() {
                 return Err(GenerateError::Superseded);
@@ -298,8 +298,7 @@ impl<'model> PromptCache<'model> {
             self.logits
                 .extend_from_slice(self.context.target().get_logits_ith(LAST_OUTPUT));
             #[cfg(feature = "suggestion-log")]
-            self.prefill
-                .add_batch(batch_tokens.len(), decode_started.elapsed());
+            self.prefill.add_batch(decode_started.elapsed());
         }
         Ok(())
     }
