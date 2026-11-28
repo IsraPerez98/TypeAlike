@@ -25,6 +25,7 @@ use crate::ocr::{self, Ocr};
 use crate::operation_clock::OperationClock;
 
 const STATIC_TEXT_ROLE: &str = "AXStaticText";
+const IMAGE_ROLE: &str = "AXImage";
 /// The most elements that one read looks at, so that the read of a large window ends soon.
 const MAX_ELEMENTS: usize = 2000;
 /// The least height of a static text that shows, in points. Chrome gives a static text that
@@ -166,12 +167,14 @@ struct Walk {
     visible: CGRect,
     elements_left: usize,
     lines: Vec<ScreenLine>,
-    parents: usize,
+    /// The parent that holds each parent of the walk, by the number of the parent.
+    enclosing: Vec<Option<Parent>>,
     last_run: Option<LastRun>,
 }
 
-/// The number of an element whose children a walk looks at. Only the static texts of one parent
-/// join into one line.
+/// The number of an element whose children a walk looks at. The static texts of one paragraph
+/// join into one line: the texts of one parent and of the parents that it holds, such as a link
+/// or a mention inside the paragraph.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Parent(usize);
 
@@ -188,14 +191,14 @@ impl Walk {
             visible,
             elements_left: MAX_ELEMENTS,
             lines: Vec::new(),
-            parents: 0,
+            enclosing: Vec::new(),
             last_run: None,
         }
     }
 
     /// Collects the visible static texts of `root` and the elements below it.
     fn visit(&mut self, root: CFRetained<AXUIElement>) {
-        let mut pending = vec![(root, self.next_parent())];
+        let mut pending = vec![(root, self.next_parent(None))];
         while let Some((element, parent)) = pending.pop() {
             let Some(left) = self.elements_left.checked_sub(1) else {
                 return;
@@ -205,7 +208,8 @@ impl Walk {
             if frame.is_some_and(|frame| !is_visible(frame, self.visible)) {
                 continue;
             }
-            if accessibility::copy_string(&element, ROLE_ATTRIBUTE).as_deref() == Some(STATIC_TEXT_ROLE) {
+            let role = accessibility::copy_string(&element, ROLE_ATTRIBUTE);
+            if role.as_deref() == Some(STATIC_TEXT_ROLE) {
                 if let Some(frame) = frame.filter(is_high_enough_to_show)
                     && let Some(text) = accessibility::copy_string(&element, VALUE_ATTRIBUTE)
                 {
@@ -213,23 +217,59 @@ impl Walk {
                 }
                 continue;
             }
-            let parent = self.next_parent();
+            if role.as_deref() == Some(IMAGE_ROLE)
+                && let Some(frame) = frame.filter(is_high_enough_to_show)
+            {
+                self.add_image(parent, frame);
+            }
+            let parent = self.next_parent(Some(parent));
             pending.extend(children(&element).into_iter().rev().map(|child| (child, parent)));
         }
     }
 
-    /// Gives the number of the next element whose children the walk looks at.
-    fn next_parent(&mut self) -> Parent {
-        self.parents += 1;
-        Parent(self.parents)
+    /// Gives the number of the next element whose children the walk looks at, inside the
+    /// `enclosing` parent if any.
+    fn next_parent(&mut self, enclosing: Option<Parent>) -> Parent {
+        self.enclosing.push(enclosing);
+        Parent(self.enclosing.len() - 1)
+    }
+
+    /// Whether `outer` is `inner` or holds it.
+    fn holds(&self, outer: Parent, inner: Parent) -> bool {
+        std::iter::successors(Some(inner), |parent| {
+            self.enclosing.get(parent.0).copied().flatten()
+        })
+        .any(|parent| parent == outer)
+    }
+
+    /// Whether an element at `frame`, a child of `parent`, continues the static text at the end of
+    /// the last line ([`continues`]) in the same paragraph: one of the two parents holds the other.
+    /// An element with the frame of that static text is its copy, as an Electron app gives each
+    /// text twice.
+    fn continues_last_run(&self, parent: Parent, frame: &CGRect) -> bool {
+        self.last_run.is_some_and(|last| {
+            let is_same_paragraph = self.holds(last.parent, parent) || self.holds(parent, last.parent);
+            is_same_paragraph && last.frame != *frame && continues(&last.frame, frame)
+        })
+    }
+
+    /// Adds the image at `frame`, a child of `parent`, to the last line when it continues that
+    /// line, as an emoji inside a chat message. The image adds no text, and the text after it can
+    /// continue the line.
+    fn add_image(&mut self, parent: Parent, frame: CGRect) {
+        if !self.continues_last_run(parent, &frame) {
+            return;
+        }
+        self.last_run = Some(LastRun { parent, frame });
+        if let Some(line) = self.lines.last_mut() {
+            line.frame = union(line.frame, screen_rect(frame));
+        }
     }
 
     /// Adds the static text `text` at `frame`, a child of `parent`. It joins the last line when it
-    /// [`continues`] the static text at the end of that line, of the same parent.
+    /// continues that line ([`Walk::continues_last_run`]).
     fn add_run(&mut self, parent: Parent, text: String, frame: CGRect) {
-        let is_continued = self
-            .last_run
-            .is_some_and(|last| last.parent == parent && continues(&last.frame, &frame));
+        let is_continued = self.continues_last_run(parent, &frame);
         self.last_run = Some(LastRun { parent, frame });
         let frame = screen_rect(frame);
         if let Some(line) = self.lines.last_mut().filter(|_| is_continued) {
@@ -333,7 +373,7 @@ mod tests {
     #[test]
     fn runs_of_one_element_that_continue_each_other_join_into_one_line() {
         let mut walk = Walk::new(frame(0.0, 0.0, 1000.0, 800.0));
-        let paragraph = walk.next_parent();
+        let paragraph = walk.next_parent(None);
 
         walk.add_run(paragraph, "Important:".into(), frame(376.0, 200.0, 80.0, 18.0));
         walk.add_run(paragraph, " moved to ".into(), frame(455.0, 200.0, 245.0, 18.0));
@@ -359,15 +399,117 @@ mod tests {
         );
     }
 
+    fn texts_of(walk: &Walk) -> Vec<&str> {
+        walk.lines.iter().map(|line| line.text.as_str()).collect()
+    }
+
     #[test]
-    fn run_of_another_element_starts_its_own_line() {
+    fn runs_of_inline_children_that_continue_the_line_join_it() {
         let mut walk = Walk::new(frame(0.0, 0.0, 1000.0, 800.0));
-        let paragraph = walk.next_parent();
-        let link = walk.next_parent();
+        let paragraph = walk.next_parent(None);
+        let mention = walk.next_parent(Some(paragraph));
+        let bold = walk.next_parent(Some(paragraph));
+        let link = walk.next_parent(Some(bold));
+
+        walk.add_run(paragraph, "Morning ".into(), frame(376.0, 200.0, 60.0, 18.0));
+        walk.add_run(mention, "@Sara Novak".into(), frame(436.0, 200.0, 85.0, 18.0));
+        walk.add_run(paragraph, ", read ".into(), frame(521.0, 200.0, 40.0, 18.0));
+        walk.add_run(link, "the notes".into(), frame(562.0, 200.0, 70.0, 18.0));
+        walk.add_run(paragraph, " today".into(), frame(632.0, 200.0, 45.0, 18.0));
+
+        assert_eq!(texts_of(&walk), ["Morning @Sara Novak, read the notes today"]);
+    }
+
+    #[test]
+    fn run_of_an_inline_child_that_wraps_joins_the_line_with_the_run_after_it() {
+        let mut walk = Walk::new(frame(0.0, 0.0, 1000.0, 800.0));
+        let paragraph = walk.next_parent(None);
+        let link = walk.next_parent(Some(paragraph));
+
+        walk.add_run(
+            paragraph,
+            "See the notes at ".into(),
+            frame(600.0, 200.0, 120.0, 18.0),
+        );
+        walk.add_run(link, "the planning page".into(), frame(376.0, 200.0, 456.0, 36.0));
+        walk.add_run(paragraph, " and ping me".into(), frame(450.0, 218.0, 90.0, 18.0));
+
+        assert_eq!(
+            texts_of(&walk),
+            ["See the notes at the planning page and ping me"]
+        );
+    }
+
+    #[test]
+    fn runs_of_one_row_apart_from_each_other_stay_apart() {
+        let mut walk = Walk::new(frame(0.0, 0.0, 1000.0, 800.0));
+        let message = walk.next_parent(None);
+        let time = walk.next_parent(Some(message));
+        let row = walk.next_parent(None);
+        let right_cell = walk.next_parent(Some(row));
+        let left_cell = walk.next_parent(Some(row));
+
+        walk.add_run(message, "Owen Marsh".into(), frame(376.0, 100.0, 80.0, 18.0));
+        walk.add_run(time, "9:02".into(), frame(464.0, 100.0, 30.0, 18.0));
+        walk.add_run(
+            right_cell,
+            "Capacity: 240 seats".into(),
+            frame(600.0, 200.0, 140.0, 18.0),
+        );
+        walk.add_run(
+            left_cell,
+            "Venue: Harbor Hall".into(),
+            frame(376.0, 200.0, 140.0, 18.0),
+        );
+
+        assert_eq!(
+            texts_of(&walk),
+            ["Owen Marsh", "9:02", "Capacity: 240 seats", "Venue: Harbor Hall"]
+        );
+    }
+
+    #[test]
+    fn run_of_an_element_outside_the_paragraph_starts_its_own_line() {
+        let mut walk = Walk::new(frame(0.0, 0.0, 1000.0, 800.0));
+        let list = walk.next_parent(None);
+        let paragraph = walk.next_parent(Some(list));
+        let button = walk.next_parent(Some(list));
 
         walk.add_run(paragraph, "Read ".into(), frame(376.0, 200.0, 40.0, 18.0));
-        walk.add_run(link, "the notes".into(), frame(416.0, 200.0, 70.0, 18.0));
+        walk.add_run(button, "the notes".into(), frame(416.0, 200.0, 70.0, 18.0));
 
-        assert_eq!(walk.lines.len(), 2);
+        assert_eq!(texts_of(&walk), ["Read ", "the notes"]);
+    }
+
+    #[test]
+    fn runs_of_an_inline_child_on_another_row_or_with_the_same_frame_stay_apart() {
+        let mut walk = Walk::new(frame(0.0, 0.0, 1000.0, 800.0));
+        let message = walk.next_parent(None);
+        let body = walk.next_parent(Some(message));
+        let copy = walk.next_parent(Some(body));
+
+        walk.add_run(message, "Laura Mendez".into(), frame(376.0, 100.0, 90.0, 18.0));
+        walk.add_run(body, "See you there".into(), frame(376.0, 120.0, 100.0, 18.0));
+        walk.add_run(copy, "See you there".into(), frame(376.0, 120.0, 100.0, 18.0));
+
+        assert_eq!(
+            texts_of(&walk),
+            ["Laura Mendez", "See you there", "See you there"]
+        );
+    }
+
+    #[test]
+    fn image_that_continues_the_line_joins_it_with_the_text_after_it() {
+        let mut walk = Walk::new(frame(0.0, 0.0, 1000.0, 800.0));
+        let paragraph = walk.next_parent(None);
+        let avatar = walk.next_parent(None);
+
+        walk.add_run(paragraph, "Great work ".into(), frame(238.0, 414.0, 170.0, 17.0));
+        walk.add_image(paragraph, frame(408.0, 414.0, 17.0, 17.0));
+        walk.add_run(paragraph, " the colors".into(), frame(425.0, 414.0, 80.0, 17.0));
+        walk.add_image(avatar, frame(506.0, 414.0, 17.0, 17.0));
+        walk.add_run(avatar, "Owen Marsh".into(), frame(523.0, 414.0, 80.0, 17.0));
+
+        assert_eq!(texts_of(&walk), ["Great work  the colors", "Owen Marsh"]);
     }
 }

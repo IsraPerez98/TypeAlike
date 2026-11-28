@@ -48,11 +48,16 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - An element that does not overlap the window does not show. An element without area can hold elements that show, so the read looks at its children.
 - A static text with a frame less than 2 pt high does not show (`MIN_TEXT_HEIGHT`). Chrome gives a static text that scrolled out of the view a frame 1 pt high at the top edge of the view.
 - Chromium gives each run of a paragraph as its own static text, for example a bold word. The runs carry their own spaces. A run that wraps has a frame from the top of its first row to the bottom of its last row, with the left edge of the block.
-- Two static texts of one element that follow each other join into one line when the second continues the first (`continues`):
+- Two static texts of one paragraph that follow each other join into one line when the second continues the first (`continues`):
   - The second overlaps the row of the first.
   - The left edge of the second is at most 2 pt right of the right edge of the first (`MAX_RUN_GAP`). A run that wraps starts left of that edge, so it continues too.
+- A paragraph is an element with the elements that it holds, such as a link, a mention or a styled word. Thus a chat message stays one line around a mention or a link, and the text after them does not start a line with a comma.
+- An image of the paragraph that continues the line in the same way, such as an emoji, joins it without text (`add_image`). Thus the text after the image continues the line too.
 - A line of joined texts has the texts as they are, with no added space, and the smallest frame that holds them.
-- A static text that does not show never joins. The static texts of a child element, for example a link, do not join the static texts around it.
+- Checked on 2026-11-28 in Chrome with a made-up chat page of 7 messages, a sidebar and a row of two columns: the read gave 35 lines before and 29 after. A link, an emoji image and a word with `tabindex` no longer started a line. The row, the sidebar and each author and time stayed apart. Chrome already joins a plain `<span>`, `<b>` and `<i>`.
+- An element with the button role, such as a mention with `role="button"` or a `<button>`, gives no static text. Thus its text is not on the line, and the line breaks at its place.
+- A static text that does not show never joins. The static texts of two elements where neither holds the other never join, such as two cells of a row or a sidebar beside a chat.
+- A static text with the frame of the static text before it is a copy and does not join, because the tree of an Electron app gives each text twice.
 - The OCR uses the visible part of the field: the part of the field frame in the frame of its AX window. A text view that scrolled can have a frame taller than its window, for example in TextEdit.
 - The OCR captures the window of the app that holds the middle of the visible part. It reads a band from 600 pt above the visible part to 600 pt below it (`BAND_POINTS`).
 - Two windows of one app can have the same frame. Of the windows that hold that point, the OCR captures the window with the longest title that starts the window title, else the first one (`picked_window`). Chrome gives its name after the title of the page only in the AX title.
