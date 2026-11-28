@@ -3,17 +3,20 @@
 //! [`HistoryFile`] implements the core [`WritingHistory`] seam. The file holds the entries as JSON
 //! lines, sealed with ChaCha20-Poly1305 and a new random nonce at each write. The key stays in the
 //! [`KeyVault`] of the OS, and the file reads it only when it first reads or writes the entries.
-//! Nothing here uses the network.
+//! The load runs on a thread of its own, because the vault can wait for the user. Nothing here uses
+//! the network.
 
 use std::fs::{self, File};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::thread;
 
 use ring::aead::{Aad, CHACHA20_POLY1305, LessSafeKey, NONCE_LEN, Nonce, UnboundKey};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use typealike_core::desktop::Timestamp;
-use typealike_core::history::{HistoryEntry, HistoryKey, KeyVault, WritingHistory};
+use typealike_core::history::{HistoryEntry, HistoryKey, HistorySink, KeyVault, WritingHistory};
 
 /// The start of the file, which names its format.
 const FORMAT: &[u8] = b"GTH1";
@@ -71,17 +74,20 @@ struct Decoded {
     skipped_lines: usize,
 }
 
-/// The file that keeps the earlier writing of the user, locked with a key of the `vault`. A save
+/// The file that keeps the earlier writing of the user, locked with a key of the vault. A save
 /// changes the file only after a read that got the entries of the file or found the file unusable,
 /// so that a vault that fails one time never makes it lose the entries. Before the first save
 /// replaces a file that the read could not use in full, it keeps a copy of the file next to it,
 /// with the extension `bin.backup`. Only a delete removes the file and its copy without such a read.
+///
+/// The load reads the file on a thread of its own and returns at once. A save before the end of
+/// the load keeps the file as it is. A delete removes the file at once.
 pub struct HistoryFile {
     path: PathBuf,
-    vault: Box<dyn KeyVault>,
-    key: Option<LessSafeKey>,
-    random: SystemRandom,
-    replace: Replace,
+    /// The file, or `None` while a load has it.
+    sealed: Option<SealedFile>,
+    /// Gives the file back at the end of the load that has it.
+    loading: Option<mpsc::Receiver<SealedFile>>,
 }
 
 impl std::fmt::Debug for HistoryFile {
@@ -89,7 +95,10 @@ impl std::fmt::Debug for HistoryFile {
         formatter
             .debug_struct("HistoryFile")
             .field("path", &self.path)
-            .field("has_key", &self.key.is_some())
+            .field(
+                "has_key",
+                &self.sealed.as_ref().map(|sealed| sealed.key.is_some()),
+            )
             .finish_non_exhaustive()
     }
 }
@@ -98,7 +107,75 @@ impl HistoryFile {
     /// Creates the history in the file at `path`, locked with the key of `vault`. The vault makes
     /// a new key the first time.
     #[must_use]
-    pub fn new(path: PathBuf, vault: Box<dyn KeyVault>) -> Self {
+    pub fn new(path: PathBuf, vault: Box<dyn KeyVault + Send>) -> Self {
+        Self {
+            sealed: Some(SealedFile::new(path.clone(), vault)),
+            path,
+            loading: None,
+        }
+    }
+
+    /// Returns the file, after the end of the load that had it, or `None` while that load runs.
+    fn sealed_after_load(&mut self) -> Option<&mut SealedFile> {
+        if self.sealed.is_none() {
+            self.sealed = self.loading.as_ref().and_then(|loading| loading.try_recv().ok());
+        }
+        self.sealed.as_mut()
+    }
+}
+
+impl WritingHistory for HistoryFile {
+    fn load(&mut self, sink: &HistorySink) {
+        self.sealed_after_load();
+        let Some(mut sealed) = self.sealed.take() else {
+            tracing::warn!("a load of the earlier writing runs, so another load does not start");
+            return;
+        };
+        let (give_back, loading) = mpsc::channel();
+        self.loading = Some(loading);
+        let sink = Arc::clone(sink);
+        let started = thread::Builder::new()
+            .name("history load".to_owned())
+            .spawn(move || {
+                let entries = sealed.load();
+                // Only the end of TypeAlike drops the receiver, and then no save follows.
+                let _ = give_back.send(sealed);
+                sink(entries);
+            });
+        if let Err(error) = started {
+            tracing::warn!(%error, "failed to start the load of the earlier writing");
+        }
+    }
+
+    fn save(&mut self, entries: &[HistoryEntry]) {
+        let Some(sealed) = self.sealed_after_load() else {
+            tracing::warn!("the load of the earlier writing runs, so the file is kept as it is");
+            return;
+        };
+        sealed.save(entries);
+    }
+
+    fn delete(&mut self) {
+        for path in [self.path.clone(), backup_path(&self.path)] {
+            if let Err(error) = remove(&path) {
+                tracing::warn!(%error, "failed to delete the earlier writing");
+            }
+        }
+    }
+}
+
+/// The sealed file of the earlier writing, with the key of its vault and what a save can do with
+/// the file after the last read.
+struct SealedFile {
+    path: PathBuf,
+    vault: Box<dyn KeyVault + Send>,
+    key: Option<LessSafeKey>,
+    random: SystemRandom,
+    replace: Replace,
+}
+
+impl SealedFile {
+    fn new(path: PathBuf, vault: Box<dyn KeyVault + Send>) -> Self {
         Self {
             path,
             vault,
@@ -108,10 +185,15 @@ impl HistoryFile {
         }
     }
 
+    /// Returns the entries of the file. Without a file, it still gets the key, so that the first
+    /// save does not wait for the vault.
     fn read(&mut self) -> Result<Decoded, HistoryError> {
         let sealed = match fs::read(&self.path) {
             Ok(sealed) => sealed,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if let Err(error) = self.key() {
+                    tracing::warn!(%error, "failed to get the key of the earlier writing");
+                }
                 return Ok(Decoded {
                     entries: Vec::new(),
                     skipped_lines: 0,
@@ -124,17 +206,13 @@ impl HistoryFile {
             .ok_or(HistoryError::Locked)
     }
 
-    fn backup_path(&self) -> PathBuf {
-        self.path.with_extension(BACKUP_EXTENSION)
-    }
-
     /// Replaces the file with `entries`, or removes it when there are none. It changes the file only
     /// after a read that got the entries of the file or found the file unusable.
     fn replace(&mut self, entries: &[HistoryEntry]) -> Result<(), HistoryError> {
         match self.replace {
             Replace::Refused => return Err(HistoryError::Unread),
             Replace::AfterBackup => {
-                write_synced(&self.backup_path(), &fs::read(&self.path)?)?;
+                write_synced(&backup_path(&self.path), &fs::read(&self.path)?)?;
                 self.replace = Replace::Allowed;
             }
             Replace::Allowed => {}
@@ -191,9 +269,9 @@ impl HistoryFile {
         self.vault.store(&key).map_err(HistoryError::Vault)?;
         Ok(key)
     }
-}
 
-impl WritingHistory for HistoryFile {
+    /// Returns the entries of the file, oldest first, and notes what a save can do with the file.
+    /// Returns none when the file has none or cannot be read.
     fn load(&mut self) -> Vec<HistoryEntry> {
         let (entries, replace) = match self.read() {
             Ok(Decoded {
@@ -228,14 +306,11 @@ impl WritingHistory for HistoryFile {
             tracing::warn!(%error, "failed to save the earlier writing");
         }
     }
+}
 
-    fn delete(&mut self) {
-        for path in [self.path.clone(), self.backup_path()] {
-            if let Err(error) = remove(&path) {
-                tracing::warn!(%error, "failed to delete the earlier writing");
-            }
-        }
-    }
+/// Returns the path of the copy of the file at `path` that a read could not use in full.
+fn backup_path(path: &Path) -> PathBuf {
+    path.with_extension(BACKUP_EXTENSION)
 }
 
 /// Removes the file at `path`. A missing file is not an error.
@@ -316,26 +391,36 @@ impl From<&HistoryEntry> for StoredEntry {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::rc::Rc;
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use super::*;
 
     /// A vault in memory, which also counts its reads.
     #[derive(Clone, Default)]
     struct FakeVault {
-        key: Rc<RefCell<Option<HistoryKey>>>,
-        loads: Rc<RefCell<usize>>,
+        key: Arc<Mutex<Option<HistoryKey>>>,
+        loads: Arc<AtomicUsize>,
+    }
+
+    impl FakeVault {
+        fn loads(&self) -> usize {
+            self.loads.load(Ordering::SeqCst)
+        }
     }
 
     impl KeyVault for FakeVault {
         fn load(&mut self) -> io::Result<Option<HistoryKey>> {
-            *self.loads.borrow_mut() += 1;
-            Ok(self.key.borrow().clone())
+            self.loads.fetch_add(1, Ordering::SeqCst);
+            Ok(self
+                .key
+                .lock()
+                .expect("no test panics while it holds the lock")
+                .clone())
         }
 
         fn store(&mut self, key: &HistoryKey) -> io::Result<()> {
-            *self.key.borrow_mut() = Some(key.clone());
+            *self.key.lock().expect("no test panics while it holds the lock") = Some(key.clone());
             Ok(())
         }
     }
@@ -344,13 +429,33 @@ mod tests {
     #[derive(Clone, Default)]
     struct OnceLockedVault {
         inner: FakeVault,
-        has_failed: Rc<RefCell<bool>>,
+        has_failed: Arc<AtomicBool>,
     }
 
     impl KeyVault for OnceLockedVault {
         fn load(&mut self) -> io::Result<Option<HistoryKey>> {
-            if !self.has_failed.replace(true) {
+            if !self.has_failed.swap(true, Ordering::SeqCst) {
                 return Err(io::Error::other("the user did not allow the vault"));
+            }
+            self.inner.load()
+        }
+
+        fn store(&mut self, key: &HistoryKey) -> io::Result<()> {
+            self.inner.store(key)
+        }
+    }
+
+    /// A vault whose first read waits until the test sends on its `gate`, as a vault that waits
+    /// for the user to allow it.
+    struct WaitingVault {
+        inner: FakeVault,
+        gate: Option<mpsc::Receiver<()>>,
+    }
+
+    impl KeyVault for WaitingVault {
+        fn load(&mut self) -> io::Result<Option<HistoryKey>> {
+            if let Some(gate) = self.gate.take() {
+                gate.recv().expect("the test opens the gate");
             }
             self.inner.load()
         }
@@ -384,7 +489,7 @@ mod tests {
     /// Writes the JSON `lines`, sealed with the key of `vault`, to the file at `path`, and returns
     /// the bytes of the file.
     fn write_lines(path: &Path, vault: &FakeVault, lines: &str) -> Vec<u8> {
-        let mut writer = HistoryFile::new(path.to_owned(), Box::new(vault.clone()));
+        let mut writer = SealedFile::new(path.to_owned(), Box::new(vault.clone()));
         let key = writer.key().expect("the vault gives a key");
         let sealed = seal(key, [0; NONCE_LEN], lines.as_bytes().to_vec()).expect("the lines can be sealed");
         fs::write(path, &sealed).expect("the file can be written");
@@ -419,11 +524,94 @@ mod tests {
         ]
     }
 
+    /// Returns a sink for a load, and the receiver of the entries that reach it.
+    fn sink_of_load() -> (HistorySink, mpsc::Receiver<Vec<HistoryEntry>>) {
+        let (sender, receiver) = mpsc::channel();
+        let sink: HistorySink = Arc::new(move |entries| {
+            sender.send(entries).expect("the test waits for the entries");
+        });
+        (sink, receiver)
+    }
+
+    /// Loads the entries of `history`, and waits for them.
+    fn load_now(history: &mut HistoryFile) -> Vec<HistoryEntry> {
+        let (sink, entries) = sink_of_load();
+        history.load(&sink);
+        entries.recv().expect("the load answers")
+    }
+
+    /// Returns the entries that a new history in the file at `path` loads with `vault`.
+    fn loaded(path: PathBuf, vault: Box<dyn KeyVault + Send>) -> Vec<HistoryEntry> {
+        load_now(&mut HistoryFile::new(path, vault))
+    }
+
     /// Returns a history in the file at `path` that read the file, so that it can replace it.
-    fn read_history(path: &Path, vault: Box<dyn KeyVault>) -> HistoryFile {
+    fn read_history(path: &Path, vault: Box<dyn KeyVault + Send>) -> HistoryFile {
         let mut history = HistoryFile::new(path.to_owned(), vault);
-        history.load();
+        load_now(&mut history);
         history
+    }
+
+    /// Returns a history in the file at `path`, which holds `entries`, after the start of a load
+    /// that waits for its vault. Also returns the receiver of the entries of that load, and the
+    /// sender that lets the vault answer.
+    fn history_waiting_for_the_vault(
+        path: &Path,
+        entries: &[HistoryEntry],
+    ) -> (HistoryFile, mpsc::Receiver<Vec<HistoryEntry>>, mpsc::Sender<()>) {
+        let vault = FakeVault::default();
+        read_history(path, Box::new(vault.clone())).save(entries);
+        let (open, gate) = mpsc::channel();
+        let mut history = HistoryFile::new(
+            path.to_owned(),
+            Box::new(WaitingVault {
+                inner: vault,
+                gate: Some(gate),
+            }),
+        );
+        let (sink, loaded) = sink_of_load();
+        history.load(&sink);
+        (history, loaded, open)
+    }
+
+    #[test]
+    fn save_while_the_load_waits_for_the_vault_keeps_the_file_as_it_is() {
+        let path = temporary_file("save-while-loading.bin");
+        let (mut history, loaded, open) = history_waiting_for_the_vault(&path, &entries());
+        let saved = fs::read(&path).expect("the file exists");
+
+        history.save(&entries()[..1]);
+        let bytes_after_save = fs::read(&path).expect("the file exists");
+        open.send(()).expect("the vault waits");
+
+        assert_eq!(bytes_after_save, saved);
+        assert_eq!(loaded.recv().expect("the load answers"), entries());
+    }
+
+    #[test]
+    fn save_after_the_answer_of_a_waiting_load_replaces_the_file() {
+        let path = temporary_file("save-after-loading.bin");
+        let (mut history, loaded, open) = history_waiting_for_the_vault(&path, &entries());
+        let saved = fs::read(&path).expect("the file exists");
+        open.send(()).expect("the vault waits");
+        loaded.recv().expect("the load answers");
+
+        history.save(&entries()[..1]);
+
+        assert_ne!(fs::read(&path).expect("the file exists"), saved);
+    }
+
+    #[test]
+    fn delete_while_the_load_waits_for_the_vault_removes_the_file() {
+        let path = temporary_file("delete-while-loading.bin");
+        let (mut history, loaded, open) = history_waiting_for_the_vault(&path, &entries());
+
+        history.delete();
+        let exists_after_delete = path.exists();
+        open.send(()).expect("the vault waits");
+        loaded.recv().expect("the load answers");
+
+        assert!(!exists_after_delete);
     }
 
     #[test]
@@ -432,7 +620,7 @@ mod tests {
         let vault = FakeVault::default();
         read_history(&path, Box::new(vault.clone())).save(&entries());
 
-        let loaded = HistoryFile::new(path, Box::new(vault)).load();
+        let loaded = loaded(path, Box::new(vault));
 
         assert_eq!(loaded, entries());
     }
@@ -468,7 +656,7 @@ mod tests {
 
         history.save(&[]);
 
-        assert_eq!(HistoryFile::new(path, Box::new(vault)).load(), entries());
+        assert_eq!(loaded(path, Box::new(vault)), entries());
     }
 
     #[test]
@@ -503,7 +691,7 @@ mod tests {
         let vault = FakeVault::default();
         write_lines(&path, &vault, LINES_WITH_AN_UNKNOWN_SHAPE);
 
-        let loaded = HistoryFile::new(path, Box::new(vault)).load();
+        let loaded = loaded(path, Box::new(vault));
 
         assert_eq!(loaded, entries()[..1]);
     }
@@ -564,7 +752,7 @@ mod tests {
 
         read_history(&path, Box::new(vault.clone())).save(&entries());
 
-        assert_eq!(HistoryFile::new(path, Box::new(vault)).load(), entries());
+        assert_eq!(loaded(path, Box::new(vault)), entries());
     }
 
     #[test]
@@ -592,12 +780,21 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_has_no_entries_and_reads_no_key() {
+    fn missing_file_has_no_entries() {
+        let loaded = loaded(temporary_file("missing.bin"), Box::new(FakeVault::default()));
+
+        assert_eq!(loaded, Vec::new());
+    }
+
+    #[test]
+    fn load_of_a_missing_file_reads_the_key_for_the_first_save() {
         let vault = FakeVault::default();
+        let mut history = read_history(&temporary_file("missing-key-read.bin"), Box::new(vault.clone()));
+        let loads_after_load = vault.loads();
 
-        let loaded = HistoryFile::new(temporary_file("missing.bin"), Box::new(vault.clone())).load();
+        history.save(&entries());
 
-        assert_eq!((loaded, *vault.loads.borrow()), (Vec::new(), 0));
+        assert_eq!((loads_after_load, vault.loads()), (1, 1));
     }
 
     #[test]
@@ -605,7 +802,7 @@ mod tests {
         let path = temporary_file("other-key.bin");
         read_history(&path, Box::new(FakeVault::default())).save(&entries());
 
-        let loaded = HistoryFile::new(path, Box::new(FakeVault::default())).load();
+        let loaded = loaded(path, Box::new(FakeVault::default()));
 
         assert_eq!(loaded, Vec::new());
     }
@@ -620,7 +817,7 @@ mod tests {
         bytes[last] ^= 1;
         fs::write(&path, bytes).expect("the file can be written");
 
-        let loaded = HistoryFile::new(path, Box::new(vault)).load();
+        let loaded = loaded(path, Box::new(vault));
 
         assert_eq!(loaded, Vec::new());
     }
@@ -665,8 +862,8 @@ mod tests {
 
         history.save(&entries());
         history.save(&entries());
-        history.load();
+        load_now(&mut history);
 
-        assert_eq!(*vault.loads.borrow(), 1);
+        assert_eq!(vault.loads(), 1);
     }
 }

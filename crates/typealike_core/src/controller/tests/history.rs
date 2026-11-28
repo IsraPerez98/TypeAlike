@@ -1,9 +1,10 @@
 //! Tests of the earlier writing that the controller loads and saves.
 
 use super::harness::{Harness, history_off, history_on};
-use crate::app::BadgeCommand;
+use crate::app::{BadgeCommand, TrayCommand};
 use crate::desktop::{FieldText, Timestamp};
 use crate::history::HistoryEntry;
+use crate::inference::InferenceRequest;
 use crate::key::Key;
 use crate::settings::{
     HistoryAccess, HistoryScope, PersonalizationSettings, PrivateWindowRule, ScreenTextSettings, Settings,
@@ -384,4 +385,98 @@ fn other_input_cancels_the_first_press_of_the_delete_button() {
     harness.press_button(DELETE);
 
     assert_eq!(harness.history_deletes(), 0);
+}
+
+/// The request after "H" in the mail field, with the `lines` of the preface after the place line.
+fn mail_request(lines: &[&str]) -> InferenceRequest {
+    let place = ["Where I am typing: Format: email; App: Mail"];
+    request_without_typo_rule(&[&place[..], lines].concat(), "H")
+}
+
+#[test]
+fn key_before_the_answer_of_the_history_load_asks_without_earlier_writing() {
+    let mut harness = Harness::with_slow_history(history_on(), vec![mail_entry("Cheers,\nTom")]);
+    harness.focus_text_field_of(MAIL_APP, "Mail");
+
+    harness.press(Key::Char('H'));
+
+    assert_eq!(harness.last_request(), Some(mail_request(&[])));
+}
+
+#[test]
+fn answer_of_the_history_load_gives_the_earlier_writing_to_the_next_request() {
+    let mut harness = Harness::with_slow_history(history_on(), vec![mail_entry("Cheers,\nTom")]);
+    harness.focus_text_field_of(MAIL_APP, "Mail");
+
+    harness.answer_history_load();
+    harness.press(Key::Char('H'));
+
+    assert_eq!(
+        harness.last_request(),
+        Some(mail_request(&["My earlier writing:\n“Cheers,\nTom\n”"]))
+    );
+}
+
+#[test]
+fn text_finished_before_the_answer_of_the_history_load_waits_for_it() {
+    let mut harness = Harness::with_slow_history(history_on(), vec![mail_entry("Cheers,\nTom")]);
+    type_in_mail(&mut harness);
+    harness.controller.on_context_lost(&mut harness.shell);
+    harness.settle_input();
+    let saves_before_answer = harness.history_saves().len();
+
+    harness.answer_history_load();
+    harness.settle_input();
+
+    assert_eq!(saves_before_answer, 0);
+    assert_eq!(
+        harness.history_saves(),
+        vec![vec![
+            mail_entry("Cheers,\nTom"),
+            mail_entry("Hi Ana, the report is ready and the numbers look good")
+        ]]
+    );
+}
+
+#[test]
+fn quit_before_the_answer_of_the_history_load_saves_nothing() {
+    let mut harness = Harness::with_slow_history(history_on(), vec![mail_entry("Cheers,\nTom")]);
+    type_in_mail(&mut harness);
+    harness.controller.on_context_lost(&mut harness.shell);
+
+    harness
+        .controller
+        .on_tray_command(TrayCommand::Quit, &mut harness.shell);
+
+    assert_eq!(harness.history_saves(), Vec::<Vec<HistoryEntry>>::new());
+}
+
+#[test]
+fn delete_before_the_answer_of_the_history_load_drops_the_answer() {
+    let mut harness = Harness::with_slow_history(history_on(), vec![mail_entry("Cheers,\nTom")]);
+    harness.focus_text_field_of(MAIL_APP, "Mail");
+    harness.press_button(DELETE);
+    harness.press_button(DELETE);
+
+    harness.answer_history_load();
+    harness.press(Key::Char('H'));
+
+    assert_eq!(harness.last_request(), Some(mail_request(&[])));
+}
+
+#[test]
+fn app_turned_off_before_the_answer_of_the_history_load_deletes_its_earlier_writing_at_the_answer() {
+    let notes = HistoryEntry {
+        app_id: "com.apple.Notes".to_owned(),
+        ..mail_entry("Shopping list")
+    };
+    let mut harness =
+        Harness::with_slow_history(history_on(), vec![mail_entry("Cheers,\nTom"), notes.clone()]);
+    harness.pick("personalization-app:com.apple.mail", 0);
+    let saves_before_answer = harness.history_saves().len();
+
+    harness.answer_history_load();
+
+    assert_eq!(saves_before_answer, 0);
+    assert_eq!(harness.history_saves(), vec![vec![notes]]);
 }

@@ -15,7 +15,7 @@ use crate::desktop::{
     CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity, OcrAvailability,
     Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource, Surroundings, Timestamp,
 };
-use crate::history::{HistoryEntry, WritingHistory};
+use crate::history::{HistoryEntry, HistorySink, WritingHistory};
 use crate::hub::{ByteSize, HubEvent, HubEventSink, HubRequest, ModelFile, ModelHub, SizedFile};
 use crate::inference::{
     Backend, Completion, Correction, InferenceEvent, InferenceEventSink, InferenceRequest, ModelRunner,
@@ -252,7 +252,8 @@ struct Recorder {
     opened_dictionaries: Vec<Vec<String>>,
     saved: Vec<Settings>,
     kept_history: Vec<HistoryEntry>,
-    history_loads: usize,
+    history_answer: HistoryAnswer,
+    history_loads: Vec<HistorySink>,
     history_saves: Vec<Vec<HistoryEntry>>,
     history_deletes: usize,
     release_reads: Vec<ReleaseSink>,
@@ -372,13 +373,25 @@ pub(super) fn first_start_settings() -> Settings {
     }
 }
 
+/// When the fake history answers a load.
+#[derive(Debug, Clone, Copy, Default)]
+enum HistoryAnswer {
+    /// At once, as a store that reads its file without a wait.
+    #[default]
+    AtOnce,
+    /// When the test calls [`Harness::answer_history_load`], as a store that waits for the user.
+    Later,
+}
+
 struct FakeHistory(Rc<RefCell<Recorder>>);
 
 impl WritingHistory for FakeHistory {
-    fn load(&mut self) -> Vec<HistoryEntry> {
+    fn load(&mut self, sink: &HistorySink) {
         let mut recorder = self.0.borrow_mut();
-        recorder.history_loads += 1;
-        recorder.kept_history.clone()
+        recorder.history_loads.push(Arc::clone(sink));
+        if let HistoryAnswer::AtOnce = recorder.history_answer {
+            sink(recorder.kept_history.clone());
+        }
     }
 
     fn save(&mut self, entries: &[HistoryEntry]) {
@@ -412,6 +425,7 @@ pub(super) struct Harness {
 /// The services of a harness that differ between the tests.
 struct FakeServices {
     kept_history: Vec<HistoryEntry>,
+    history_answer: HistoryAnswer,
     self_update: SelfUpdate,
     build_kind: BuildKind,
 }
@@ -420,6 +434,7 @@ impl Default for FakeServices {
     fn default() -> Self {
         Self {
             kept_history: Vec::new(),
+            history_answer: HistoryAnswer::AtOnce,
             self_update: SelfUpdate::Unsupported,
             build_kind: BuildKind::Release,
         }
@@ -502,6 +517,17 @@ impl Harness {
         Self::start(settings, default_startup(), services)
     }
 
+    /// Starts with the `kept_history` of a store that answers its load only when the test calls
+    /// [`Harness::answer_history_load`].
+    pub(super) fn with_slow_history(settings: Settings, kept_history: Vec<HistoryEntry>) -> Self {
+        let services = FakeServices {
+            kept_history,
+            history_answer: HistoryAnswer::Later,
+            ..FakeServices::default()
+        };
+        Self::start(settings, default_startup(), services)
+    }
+
     /// Starts an installed copy of TypeAlike, which can install a new release by itself.
     pub(super) fn installed(settings: Settings) -> Self {
         let services = FakeServices {
@@ -527,6 +553,7 @@ impl Harness {
     fn start(settings: Settings, startup: Startup, services: FakeServices) -> Self {
         let recorder = Rc::new(RefCell::new(Recorder {
             kept_history: services.kept_history,
+            history_answer: services.history_answer,
             ..Recorder::default()
         }));
         let deliveries = Arc::new(Mutex::new(Vec::new()));
@@ -555,7 +582,7 @@ impl Harness {
                 commit: "1a2b3c4",
             },
         };
-        Self {
+        let mut harness = Self {
             controller: Controller::new(settings, services, startup, &deliver),
             shell: FakeShell {
                 field: Field::Open,
@@ -574,7 +601,9 @@ impl Harness {
             },
             recorder,
             deliveries,
-        }
+        };
+        harness.deliver_answers();
+        harness
     }
 
     pub(super) fn press(&mut self, key: Key) -> Disposition {
@@ -667,6 +696,18 @@ impl Harness {
         self.deliver_answers();
     }
 
+    /// Answers the last load of the earlier writing with the kept entries, through the sink of the
+    /// load.
+    pub(super) fn answer_history_load(&mut self) {
+        let (sink, entries) = {
+            let recorder = self.recorder.borrow();
+            let sink = Arc::clone(recorder.history_loads.last().expect("a history load"));
+            (sink, recorder.kept_history.clone())
+        };
+        sink(entries);
+        self.deliver_answers();
+    }
+
     /// Makes each later install of a release fail.
     pub(super) fn fail_installs(&mut self) {
         self.recorder.borrow_mut().install_result = Some(Err(ReleaseInstallFailed));
@@ -746,7 +787,7 @@ impl Harness {
     }
 
     pub(super) fn history_loads(&self) -> usize {
-        self.recorder.borrow().history_loads
+        self.recorder.borrow().history_loads.len()
     }
 
     pub(super) fn history_saves(&self) -> Vec<Vec<HistoryEntry>> {
@@ -790,6 +831,7 @@ impl Harness {
     pub(super) fn press_button(&mut self, id: &'static str) {
         let input = SettingsInput::Pressed(ControlId::new(id));
         self.controller.on_settings_input(&input, &mut self.shell);
+        self.deliver_answers();
     }
 
     pub(super) fn toggle(&mut self, id: &'static str, is_on: bool) {
@@ -798,6 +840,7 @@ impl Harness {
             is_on,
         };
         self.controller.on_settings_input(&input, &mut self.shell);
+        self.deliver_answers();
     }
 
     pub(super) fn pick(&mut self, id: &'static str, index: usize) {
@@ -806,6 +849,7 @@ impl Harness {
             index,
         };
         self.controller.on_settings_input(&input, &mut self.shell);
+        self.deliver_answers();
     }
 
     pub(super) fn install(&mut self, file: ModelFile) {

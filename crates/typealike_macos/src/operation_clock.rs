@@ -13,7 +13,7 @@ use typealike_core::{
     SUGGESTION_LOG_TARGET, SuggestionLog,
     controller::Services,
     diagnostics::operation_times,
-    history::{HistoryEntry, WritingHistory},
+    history::{HistoryEntry, HistorySink, WritingHistory},
     settings::{Settings, SettingsStore},
     spelling::{OsDictionaries, SpellChecker},
 };
@@ -154,8 +154,8 @@ impl SettingsStore for Timed<Box<dyn SettingsStore>> {
 
 #[cfg(feature = "suggestion-log")]
 impl WritingHistory for Timed<Box<dyn WritingHistory>> {
-    fn load(&mut self) -> Vec<HistoryEntry> {
-        self.service.load()
+    fn load(&mut self, sink: &HistorySink) {
+        self.service.load(sink);
     }
 
     fn save(&mut self, entries: &[HistoryEntry]) {

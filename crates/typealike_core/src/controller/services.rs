@@ -4,7 +4,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::desktop::{EnergySaver, FullScreenActivity, GameActivity, ScreenRead};
-use crate::history::WritingHistory;
+use crate::history::{HistoryEntry, WritingHistory};
 use crate::hub::{HubEvent, ModelHub};
 use crate::inference::{Backend, InferenceEvent, ModelRunner};
 use crate::localization::UiLanguage;
@@ -89,6 +89,8 @@ pub enum Delivery {
     Release(Result<ReleaseTag, ReleaseReadFailed>),
     /// The downloaded release, which the About pane installs.
     ReleaseDownload(Result<DownloadedRelease, ReleaseDownloadFailed>),
+    /// The entries of the earlier writing that [`WritingHistory::load`] read.
+    History(Vec<HistoryEntry>),
 }
 
 /// Takes a delivery from any thread to the thread that runs the controller, and gives it to

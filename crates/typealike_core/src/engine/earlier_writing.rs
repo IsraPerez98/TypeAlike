@@ -3,7 +3,7 @@
 use std::mem;
 
 use crate::desktop::Desktop;
-use crate::history::{self, HistoryEntry, HistoryTables};
+use crate::history::{self, HistoryEntry, HistoryTables, TextOrigin};
 use crate::settings::{HistoryScope, KeptTexts, PersonalizationSettings, ReplyWords};
 
 use super::Engine;
@@ -30,6 +30,17 @@ impl Engine {
     /// Uses `entries`, the earlier writing of the user, oldest first, from the next session on.
     pub(crate) fn use_history(&mut self, entries: Vec<HistoryEntry>) {
         self.history = entries;
+        self.drop_reply_words_when_off();
+        self.refresh_tables();
+    }
+
+    /// Uses `entries`, the earlier writing that the store read, oldest first, with the texts that
+    /// the engine kept since the start of the load after them as the newest texts.
+    pub(crate) fn use_loaded_history(&mut self, entries: Vec<HistoryEntry>) {
+        let kept_since_load = mem::replace(&mut self.history, entries);
+        for entry in kept_since_load {
+            history::add(&mut self.history, entry, TextOrigin::Typed, &self.personalization);
+        }
         self.drop_reply_words_when_off();
         self.refresh_tables();
     }

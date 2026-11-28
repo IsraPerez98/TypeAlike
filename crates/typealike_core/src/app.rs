@@ -478,6 +478,12 @@ impl App {
         self.engine.use_history(entries);
     }
 
+    /// Uses `entries`, the earlier writing that the store read, oldest first, and keeps the texts
+    /// that the app kept since the start of the load after them.
+    pub fn use_loaded_history(&mut self, entries: Vec<HistoryEntry>) {
+        self.engine.use_loaded_history(entries);
+    }
+
     /// Returns the earlier writing of the user, oldest first, when it changed since the last call:
     /// a finished typing added a text, or [`forget_history_of`](Self::forget_history_of) dropped
     /// texts.

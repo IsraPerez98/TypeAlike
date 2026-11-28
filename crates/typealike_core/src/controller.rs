@@ -32,7 +32,7 @@ use crate::desktop::{
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{AfterAccept, Reaction};
-use crate::history::WritingHistory;
+use crate::history::{HistoryEntry, HistorySink, WritingHistory};
 use crate::hub::ModelFile;
 use crate::hub::{HubEvent, HubEventSink, HubRequest, ModelHub};
 use crate::inference::{Backend, InferenceEvent, InferenceEventSink, InferenceRequest, ModelRunner};
@@ -84,6 +84,22 @@ const UPDATE_CHECK_INTERVAL: Duration = Duration::from_hours(24);
 /// that differs from the clock of the service does not start the next check at once.
 const MIN_RATE_LIMIT_WAIT: Duration = Duration::from_mins(5);
 
+/// How far the load of the earlier writing is. The controller saves the earlier writing only after
+/// the answer of its load, so that a save never replaces the entries that the store did not read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum HistoryLoad {
+    /// The controller did not start the load.
+    NotStarted,
+    /// The controller waits for the answer of the load. The app forgets the texts of the
+    /// `forgotten_apps` again when the answer comes.
+    Waiting { forgotten_apps: Vec<String> },
+    /// The controller waits for the answer of the load, and the user deleted all earlier writing
+    /// after its start. The answer gives no entries.
+    WaitingAfterDelete,
+    /// The app has the entries of the store.
+    Done,
+}
+
 /// Something that the user did in a pane of the settings window.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum PaneAction {
@@ -123,8 +139,10 @@ pub struct Controller {
     releases: Box<dyn ReleaseFeed>,
     os_dictionaries: Box<dyn OsDictionaries>,
     dictionary_hub: Option<Box<dyn DictionaryHub>>,
-    /// Whether the app has the entries of `history`, which it reads only while the history is on.
-    is_history_loaded: bool,
+    /// How far the load of the entries of `history` is, which the controller reads only while the
+    /// history is on.
+    history_load: HistoryLoad,
+    history_sink: HistorySink,
     hub_sink: HubEventSink,
     dictionary_sink: DictionaryEventSink,
     playground_sink: InferenceEventSink,
@@ -230,7 +248,8 @@ impl Controller {
             releases,
             os_dictionaries,
             dictionary_hub,
-            is_history_loaded: false,
+            history_load: HistoryLoad::NotStarted,
+            history_sink: delivering_sink(deliver, Delivery::History),
             hub_sink: delivering_sink(deliver, Delivery::Hub),
             dictionary_sink: delivering_sink(deliver, Delivery::Dictionary),
             playground_sink: delivering_sink(deliver, Delivery::Playground),
@@ -852,6 +871,7 @@ impl Controller {
                 self.install_downloaded_release(shell);
                 self.render_settings(shell);
             }
+            Delivery::History(entries) => self.on_history_loaded(entries),
         }
     }
 
@@ -992,7 +1012,7 @@ impl Controller {
             PersonalizationChange::AppOff(app_id) => {
                 self.keep_pane_settings();
                 self.load_history();
-                self.app.forget_history_of(&app_id);
+                self.forget_history_of(app_id);
                 self.save_history();
             }
             PersonalizationChange::ReplyWordsOff => {
@@ -1003,6 +1023,9 @@ impl Controller {
             PersonalizationChange::DeleteAll => {
                 self.app.use_history(Vec::new());
                 self.history.delete();
+                if matches!(self.history_load, HistoryLoad::Waiting { .. }) {
+                    self.history_load = HistoryLoad::WaitingAfterDelete;
+                }
             }
         }
     }
@@ -1036,16 +1059,51 @@ impl Controller {
         }
     }
 
-    /// Gives the app the entries of the history store, when it does not have them yet.
+    /// Starts the load of the entries of the history store, when the controller did not start it
+    /// yet. The keys before the answer get suggestions without them.
     fn load_history(&mut self) {
-        if !self.is_history_loaded {
-            self.app.use_history(self.history.load());
-            self.is_history_loaded = true;
+        if self.history_load == HistoryLoad::NotStarted {
+            self.history_load = HistoryLoad::Waiting {
+                forgotten_apps: Vec::new(),
+            };
+            self.history.load(&self.history_sink);
         }
     }
 
-    /// Keeps the earlier writing of the user when it changed.
+    /// Gives the app the `entries` of the answer of the history load, with the texts that the app
+    /// kept since the start of the load, and saves them when they changed. After a delete of all
+    /// earlier writing, the app gets none of the `entries`.
+    fn on_history_loaded(&mut self, entries: Vec<HistoryEntry>) {
+        match mem::replace(&mut self.history_load, HistoryLoad::Done) {
+            HistoryLoad::Waiting { forgotten_apps } => {
+                self.app.use_loaded_history(entries);
+                for app_id in &forgotten_apps {
+                    self.app.forget_history_of(app_id);
+                }
+            }
+            HistoryLoad::WaitingAfterDelete => self.app.use_loaded_history(Vec::new()),
+            state @ (HistoryLoad::NotStarted | HistoryLoad::Done) => {
+                self.history_load = state;
+                return;
+            }
+        }
+        self.save_history();
+    }
+
+    /// Forgets the earlier writing of the app with `app_id`, also in the answer of a load that
+    /// runs.
+    fn forget_history_of(&mut self, app_id: String) {
+        self.app.forget_history_of(&app_id);
+        if let HistoryLoad::Waiting { forgotten_apps } = &mut self.history_load {
+            forgotten_apps.push(app_id);
+        }
+    }
+
+    /// Keeps the earlier writing of the user when it changed, after the answer of its load.
     fn save_history(&mut self) {
+        if self.history_load != HistoryLoad::Done {
+            return;
+        }
         if let Some(entries) = self.app.history_to_save() {
             self.history.save(entries);
         }

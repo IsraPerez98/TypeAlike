@@ -96,3 +96,13 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
   - A save after that keeps the copy. A newer copy replaces an older one.
   - "Delete all earlier writing" also deletes `history.bin.backup`.
 - Each save writes `history.bin.new`, waits until its bytes are on the disk, then replaces `history.bin` with it. Thus a power loss cannot leave an empty file.
+
+## Load
+
+- The controller starts the load when TypeAlike starts with "Use earlier writing" on, or when the user turns it on.
+- `HistoryFile` reads the key and the file on a thread of its own, and the entries come back as a service answer (`Delivery::History`). The read of the key can wait for the user, as a prompt of the keychain does, so it never blocks the keys of the system.
+- Also without a file, the load gets the key, or makes and keeps a new key. Thus the first save does not wait for the key vault on the main thread.
+- The keys before the answer get suggestions without earlier writing.
+- Before the answer, the controller saves nothing (`HistoryLoad`), so that a save never replaces the entries that the load did not read. Also a quit before the answer saves nothing. `HistoryFile` also keeps the file as it is when a save comes while its load runs.
+- At the answer, the texts that the user finished before it stay, as the newest texts after the entries of the file. Then the controller saves them.
+- An app that the user turned off before the answer also loses its texts of the answer. A delete of all earlier writing before the answer drops the entries of the answer.

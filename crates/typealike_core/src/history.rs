@@ -16,25 +16,31 @@ mod words;
 
 use std::fmt;
 use std::io;
+use std::sync::Arc;
 
 pub use context::typing_context;
 pub use entry::HistoryEntry;
 pub(crate) use examples::examples;
 pub(crate) use reply::reply_words;
 pub use reply::reply_words_of;
-pub(crate) use store::{FinishedText, HistoryPool, add, own_text, session_texts};
+pub(crate) use store::{FinishedText, HistoryPool, TextOrigin, add, own_text, session_texts};
 pub(crate) use tables::HistoryTables;
 pub use word_bias::word_bias_of_counts;
 pub(crate) use words::{is_apostrophe, is_within_edits};
 
+/// Takes the entries of a [`WritingHistory::load`] from any thread.
+pub type HistorySink = Arc<dyn Fn(Vec<HistoryEntry>) + Send + Sync>;
+
 /// Keeps the earlier writing of the user between runs, on this computer only.
 pub trait WritingHistory {
-    /// Returns the kept entries, oldest first. Returns none when the store has none or cannot read
-    /// them. The store reports its own failures.
-    fn load(&mut self) -> Vec<HistoryEntry>;
+    /// Starts to read the kept entries and returns at once, because the read can wait for the user,
+    /// as a prompt of the key vault does. The entries, oldest first, reach `sink` once: none when
+    /// the store has none or cannot read them. The store reports its own failures.
+    fn load(&mut self, sink: &HistorySink);
 
     /// Keeps `entries`, oldest first, in place of all the kept entries. The store keeps its entries
-    /// as they are when it could not read them. The store reports its own failures.
+    /// as they are when it could not read them, or when the answer of its load did not come yet.
+    /// The store reports its own failures.
     fn save(&mut self, entries: &[HistoryEntry]);
 
     /// Deletes all the kept entries, also when the store could not read them. The store reports its
