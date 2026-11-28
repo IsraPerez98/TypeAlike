@@ -19,7 +19,7 @@ use crate::desktop::{
     OcrRead, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
 };
 use crate::diagnostics::KeptItems;
-use crate::engine::{Engine, MirrorAnchor, Reaction, ScreenAnswer};
+use crate::engine::{Engine, HidingRule, MirrorAnchor, Reaction, ScreenAnswer};
 use crate::history::HistoryEntry;
 use crate::inference::{Completion, InferenceError, InferenceRequest};
 use crate::key::{Key, Press};
@@ -747,6 +747,11 @@ impl App {
     /// Handles the completion of the last [`Reaction::Request`].
     pub fn on_completion(&mut self, result: Result<Completion, InferenceError>) -> Reaction {
         self.engine.on_completion(result)
+    }
+
+    /// Returns the rule that hid the suggestion of the completion of the newest request, once.
+    pub fn take_hiding_rule(&mut self) -> Option<HidingRule> {
+        self.engine.take_hiding_rule()
     }
 
     /// Handles `text`, the text that the completion of the last [`Reaction::Request`] added so far.

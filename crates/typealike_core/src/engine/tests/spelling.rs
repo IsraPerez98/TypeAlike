@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::engine::{Engine, Reaction, WordFix};
+use crate::engine::{Engine, HidingRule, Reaction, WordFix};
 use crate::inference::{Completion, Correction, InferenceError, LogProbability, TypoCheck};
 use crate::key::{Key, Press};
 use crate::settings::{ClipboardAccess, HistoryAccess, HistoryApp, HistoryScope, Settings, WordChoice};
@@ -36,6 +36,16 @@ fn suggestion_ends_before_a_word_that_the_dictionary_does_not_know() {
     let reaction = reaction_after("Ya ", &["prostu"], "vamos prostu nie");
 
     assert_eq!(reaction, show("vamos"));
+}
+
+#[test]
+fn suggestion_that_starts_with_an_unknown_word_names_the_rule_that_hid_it() {
+    let mut engine = engine_typed(&Settings::default(), "Ya ", &["prostu"]);
+    engine.on_completion(completion("prostu nie"));
+
+    let rule = engine.take_hiding_rule();
+
+    assert_eq!(rule, Some(HidingRule::UnknownWord));
 }
 
 #[test]

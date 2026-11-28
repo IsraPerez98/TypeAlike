@@ -5,6 +5,7 @@ use std::time::Duration;
 use super::{Ghost, GhostView};
 use crate::app::{BadgeView, TrayView};
 use crate::desktop::{AfterCaret, Desktop, Permission, ScreenPixels, ScreenReadId, ScreenRect, ScreenSource};
+use crate::engine::HidingRule;
 use crate::settings::{ClipboardAccess, OcrLevel};
 use crate::settings_window::view::SettingsView;
 use crate::setup::SetupView;
@@ -116,6 +117,10 @@ pub trait Shell: Desktop {
 
     /// Hides the ghost text at once.
     fn hide_ghost(&mut self);
+
+    /// Notes the `rule` that hid the suggestion of the newest completion, so that a missing ghost
+    /// text has a known cause. The default does nothing, for a shell without a suggestion log.
+    fn record_hidden_suggestion(&mut self, _rule: HidingRule) {}
 
     /// Hides the badge at once.
     fn hide_badge(&mut self);

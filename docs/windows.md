@@ -250,6 +250,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - `read the screen`: the id, the source and the lines of each screen read, with the time that it waited for the reader (`waited_ms`) and the time of the read (`duration_ms`). `cursor_blocks` is the count of the blocks that the look at the cursor of the read found, when the read looked.
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret or in the mirror, with its wrapped lines, and the kind and the frame of the anchor of the mirror.
   - `Tab inserted text`: the text that Tab types, and the number of characters that it deletes first.
+  - `hid the suggestion`: the rule of core that hid the suggestion of the newest completion (`rule`, `HidingRule` in `docs/core/suggestions.md`).
   - `resource usage`: the resources of the process when TypeAlike starts, then each minute (`RECORD_INTERVAL`, a window timer), and after each model load. It holds numbers only.
     - `private_mb` is the memory that only the process uses, which Task Manager shows. `working_set_mb` and `peak_working_set_mb` are the working set and its highest value since the start (`GetProcessMemoryInfo`). A megabyte has 1024 × 1024 bytes.
     - `user_cpu_s` and `system_cpu_s` are the CPU times since the start (`GetProcessTimes`). `cpu_percent` is the percent of one core since the record before, so it can be above 100. The first record of a run has none (`CpuWindow`).

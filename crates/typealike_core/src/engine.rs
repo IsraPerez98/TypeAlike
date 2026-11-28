@@ -40,6 +40,7 @@ use suggestion::{ends_with_typo, fix_after_delimiter, typed_after_letters};
 pub use cursor_anchor::{MirrorAnchor, MirrorAnchorKind};
 pub(crate) use preface::ScreenAnswer;
 pub use reaction::{AfterAccept, Reaction, WordFix};
+pub use suggestion::HidingRule;
 pub(crate) use suggestion::split_next_part;
 
 /// Tracks the text at the caret and the model's suggestion for it.
@@ -94,6 +95,8 @@ pub(crate) struct Engine {
     /// The last key that the user pressed. After a dead key, its accent waits in the app for the
     /// next key.
     last_key: Option<Key>,
+    /// The rule that hid the suggestion of the completion of the newest request.
+    hiding_rule: Option<HidingRule>,
 }
 
 impl Default for Engine {
@@ -129,6 +132,7 @@ impl Default for Engine {
             is_field_paused: false,
             is_suggestion_due: false,
             last_key: None,
+            hiding_rule: None,
         };
         engine.use_settings(&settings);
         engine

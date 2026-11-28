@@ -700,6 +700,11 @@ impl Shell for AppKitShell {
         self.mirror.hide();
     }
 
+    #[cfg(feature = "suggestion-log")]
+    fn record_hidden_suggestion(&mut self, rule: typealike_core::engine::HidingRule) {
+        self.records.hidden_suggestion(rule);
+    }
+
     fn hide_badge(&mut self) {
         self.badge.hide();
     }

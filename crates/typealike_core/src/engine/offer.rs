@@ -7,10 +7,10 @@ use crate::settings::TypoFix;
 
 use super::spelling::{DictionaryFix, WrittenWords, known_start, typed_letters_fix};
 use super::suggestion::{
-    before_frame_copy_start, complete_words, is_bad_suggestion, suggestion_after, suggestion_after_typed,
-    through_finished_word, typed_after_word, word_fix,
+    before_frame_copy_start, complete_words, hiding_rule, hiding_rule_after_typed, is_bad_suggestion,
+    suggestion_after, suggestion_after_typed, through_finished_word, typed_after_word, word_fix,
 };
-use super::{Engine, Reaction, WordFix};
+use super::{Engine, HidingRule, Reaction, WordFix};
 
 #[derive(Default)]
 pub(super) enum Offer {
@@ -127,6 +127,7 @@ impl Engine {
     /// for. A failed completion gets nothing.
     pub(crate) fn on_completion(&mut self, result: Result<Completion, InferenceError>) -> Reaction {
         self.unanswered_requests = self.unanswered_requests.saturating_sub(1);
+        self.hiding_rule = None;
         if self.unanswered_requests > 0 {
             return self.offer.reaction();
         }
@@ -360,7 +361,11 @@ impl Engine {
         let fixed_before = format!("{before_typo}{}", correction.fixed);
         let suggestion = suggestion_after(&fixed_before, text, &session.text_after).unwrap_or_default();
         let has_word = suggestion.chars().any(char::is_alphanumeric);
-        if has_word && is_bad_suggestion(&suggestion, &fixed_before, &session.text_after, &session.preface) {
+        let rule = has_word
+            .then(|| hiding_rule(&suggestion, &fixed_before, &session.text_after, &session.preface))
+            .flatten();
+        if rule.is_some() {
+            self.hiding_rule = rule;
             return None;
         }
         let written = WrittenWords {
@@ -449,8 +454,8 @@ impl Engine {
 
     /// Makes the ghost text the text of `completion`, from the newest request, after the typed
     /// text, when it has text there, and keeps it in the shown suggestions of the session. A bad
-    /// suggestion empties the ghost text, and the dictionary cuts it before a made-up word.
-    /// Returns whether the ghost text changed.
+    /// suggestion empties the ghost text, and the dictionary cuts it before a made-up word. Notes
+    /// the rule that empties the ghost text. Returns whether the ghost text changed.
     fn grow(&mut self, completion: &str) -> bool {
         let word_bias = self.session_word_bias();
         let (Some(session), Offer::Growing { typed, shown, .. }) = (&mut self.session, &mut self.offer)
@@ -478,12 +483,28 @@ impl Engine {
             &written,
         )
         .to_owned();
+        self.hiding_rule = if suggestion.is_empty() {
+            hiding_rule_after_typed(
+                &session.text_before,
+                &session.text_after,
+                typed,
+                completion,
+                &session.preface,
+            )
+        } else {
+            grown.is_empty().then_some(HidingRule::UnknownWord)
+        };
         if grown == *shown {
             return false;
         }
         session.shown_suggestions.record(&session.text_before, &grown);
         *shown = grown;
         true
+    }
+
+    /// Returns the rule that hid the suggestion of the completion of the newest request, once.
+    pub(crate) fn take_hiding_rule(&mut self) -> Option<HidingRule> {
+        self.hiding_rule.take()
     }
 
     pub(super) fn dismiss(&mut self) -> Reaction {

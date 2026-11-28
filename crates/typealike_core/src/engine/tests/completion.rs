@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::engine::{Engine, Reaction};
+use crate::engine::{Engine, HidingRule, Reaction};
 use crate::inference::InferenceError;
 use crate::key::{Key, Press};
 use crate::localization::UiLanguage;
@@ -141,6 +141,44 @@ fn bad_completion_hides() {
     let reactions = cases.map(|(context, text)| engine_waiting_for(context).on_completion(completion(text)));
 
     assert_eq!(reactions, cases.map(|_| Reaction::Hide));
+}
+
+#[test]
+fn bad_completion_names_the_rule_that_hid_it() {
+    let cases = [
+        ("Best", ",", HidingRule::NoWord),
+        ("Best ", ", regards", HidingRule::ClosesAfterSpace),
+        ("I think", " no no no", HidingRule::RepeatsAPattern),
+    ];
+
+    let rules = cases.map(|(context, text, _)| {
+        let mut engine = engine_waiting_for(context);
+        engine.on_completion(completion(text));
+        engine.take_hiding_rule()
+    });
+
+    assert_eq!(rules, cases.map(|(_, _, rule)| Some(rule)));
+}
+
+#[test]
+fn completion_of_an_older_request_names_no_hiding_rule() {
+    let mut engine = engine_waiting_for("I think");
+    engine.on_partial_completion(" no no no ");
+    press(&mut engine, Key::Char('s'));
+
+    engine.on_completion(completion(" no no no"));
+
+    assert_eq!(engine.take_hiding_rule(), None);
+}
+
+#[test]
+fn shown_completion_names_no_hiding_rule() {
+    let mut engine = engine_waiting_for("Best");
+    engine.on_completion(completion(" regards"));
+
+    let rule = engine.take_hiding_rule();
+
+    assert_eq!(rule, None);
 }
 
 #[test]

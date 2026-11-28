@@ -9,7 +9,7 @@ use crate::controller::{
     GhostPlacement, Timer,
 };
 use crate::desktop::{AfterCaret, Field};
-use crate::engine::WordFix;
+use crate::engine::{HidingRule, WordFix};
 use crate::inference::{InferenceError, InferenceEvent, InferenceRequest};
 use crate::key::{Disposition, Key, Press};
 use crate::settings::{Settings, SuggestionDisplay};
@@ -777,4 +777,19 @@ fn lost_context_hides_ghost_and_badge() {
     harness.controller.on_context_lost(&mut harness.shell);
 
     assert_eq!(harness.take_calls(), hidden_ghost_and_badge());
+}
+
+#[test]
+fn hidden_completion_gives_the_shell_the_rule_that_hid_it() {
+    let mut harness = Harness::new(Settings::default());
+    harness.press(Key::Char('B'));
+    harness.take_calls();
+
+    harness.answer(completed(","));
+
+    assert!(
+        harness
+            .take_calls()
+            .contains(&Call::HiddenSuggestion(HidingRule::NoWord))
+    );
 }

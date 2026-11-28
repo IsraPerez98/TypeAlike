@@ -7,6 +7,7 @@ use std::time::Duration;
 use typealike_core::SUGGESTION_LOG_TARGET;
 use typealike_core::controller::{Ghost, GhostView};
 use typealike_core::desktop::{ScreenRead, ScreenSource};
+use typealike_core::engine::HidingRule;
 
 /// Writes the lines of the screen read `answer` from `source`, which waited `waited` in the queue
 /// of the reader and then took `duration`, and the count of the blocks that its look at the cursor
@@ -59,6 +60,11 @@ pub(crate) fn ghost(view: &GhostView) {
             "showed a fix"
         ),
     }
+}
+
+/// Writes the `rule` that hid the suggestion of the newest completion.
+pub(crate) fn hidden_suggestion(rule: HidingRule) {
+    tracing::info!(target: SUGGESTION_LOG_TARGET, ?rule, "hid the suggestion");
 }
 
 /// Writes the `text` that Tab types in place of the `deleted` characters before the caret.

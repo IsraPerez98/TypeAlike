@@ -159,6 +159,10 @@ The length of the suggestions, the typo rule and fix, the languages and their di
 
 ## Suggestions that do not show
 
+- When a rule of core hides the suggestion of the newest completion, core gives the name of that rule to the platform (`HidingRule`, `Shell::record_hidden_suggestion`), and the suggestion log writes it (`hid the suggestion`). Thus a missing ghost text has a known cause.
+  - A bad shape gives the name of its check, such as `CopiesFrameLine` or `NamesTheClipboard`. A first word that no dictionary knows gives `UnknownWord`.
+  - A fix that does not show because of a bad shape of the suggestion after it also gives its rule, when no other request follows.
+  - A stop of the model gives no rule, because the `completed` record of the runner tells its `stop` (`docs/llm.md`).
 - A suggestion of the model does not show when it copies the frame of its prompt (`copies_frame_line`): it holds a run of a frame line, or the line of the caret starts as a frame line starts (its first 5 words, or all the words of a shorter line of at least 3).
 - A run is 5 words in a row of a frame line, or all the words of a label of 3 or 4 words, such as "Text on my clipboard:" (`copy_run_words`). Thus "…based on the text on my clipboard" does not show.
 - A label ends with a colon. The other short frame lines hold text that the writer can type: the name line with a name of one word ("My name is Sara.") and the age of an earlier text ("(2 days ago)"). Thus "I sent it 2 days ago" shows.

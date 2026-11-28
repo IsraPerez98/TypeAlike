@@ -1171,11 +1171,18 @@ impl Controller {
     }
 
     fn on_suggestion_event(&mut self, event: InferenceEvent, shell: &mut dyn Shell) {
+        let is_completed = matches!(event, InferenceEvent::Completed(_));
         let reaction = match event {
             InferenceEvent::Partial(text) => self.app.on_partial_completion(&text),
             InferenceEvent::Completed(result) => Some(self.app.on_completion(result)),
             InferenceEvent::Loaded { .. } | InferenceEvent::GpuMemory { .. } => None,
         };
+        if is_completed
+            && matches!(reaction, Some(Reaction::Hide))
+            && let Some(rule) = self.app.take_hiding_rule()
+        {
+            shell.record_hidden_suggestion(rule);
+        }
         match reaction {
             // A completion does not move the caret, so it must not change the wait for the caret.
             Some(Reaction::Show(text)) if self.caret_wait.is_timer_pending() => {

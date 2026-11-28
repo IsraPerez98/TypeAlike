@@ -51,6 +51,36 @@ const CLOSING_QUOTE: char = '”';
 /// The brackets that open a note about a text, such as its translation, after the end of a sentence.
 const NOTE_BRACKETS: [char; 2] = ['(', '（'];
 
+/// The rule that hid a suggestion of the model. The names are the names of the checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HidingRule {
+    /// The suggestion has no letter and no digit.
+    NoWord,
+    /// The suggestion starts with closing punctuation after a space.
+    ClosesAfterSpace,
+    /// The suggestion writes the start of the text after the caret again.
+    RepeatsTextAfter,
+    /// The suggestion copies the last words before the caret.
+    CopiesLastWords,
+    /// The suggestion repeats a few words in a loop.
+    RepeatsAPattern,
+    /// The suggestion copies a line of the frame of the prompt.
+    CopiesFrameLine,
+    /// The suggestion names the clipboard label of the prompt.
+    NamesTheClipboard,
+    /// The suggestion holds the age of an earlier text in brackets.
+    HoldsAgeFrame,
+    /// The suggestion copies a label of the frame of the prompt before a colon.
+    CopiesFrameLabel,
+    /// The suggestion puts the name of the writer after a greeting.
+    GreetsTheWriter,
+    /// The suggestion opens a bracket after the end of a sentence.
+    OpensNoteAfterSentence,
+    /// The first word of the suggestion is a word that no dictionary knows and that the writer
+    /// did not write.
+    UnknownWord,
+}
+
 /// Returns the first line of `completion` up to a placeholder, up to a note after the end of a
 /// sentence, and up to where it writes `text_after` again, as ghost text after `context`, or
 /// `None` when it has no text. Spaces that would double the space at the end of `context`, or
@@ -176,32 +206,79 @@ pub(super) fn suggestion_after_typed(
     Some(rest.to_owned())
 }
 
-/// Whether `suggestion` after `context` has a shape that is wrong almost each time: no letter or
-/// digit, closing punctuation after a space, the start of `text_after` again, a copy of the last
-/// words of `context`, a loop of a few words, a copy of a line or of a label of the frame of
-/// `preface`, the word of the clipboard label, the name of the writer after a greeting, or a
-/// bracket after the end of a sentence, which opens a note about the text and not the text.
+/// Returns the rule that hides the ghost text of `completion` after the `typed` text, as
+/// [`suggestion_after_typed`] finds a bad suggestion, or `None` when no rule hides it.
+pub(super) fn hiding_rule_after_typed(
+    text_before: &str,
+    text_after: &str,
+    typed: &str,
+    completion: &str,
+    preface: &Preface,
+) -> Option<HidingRule> {
+    let context = text_before.strip_suffix(typed)?;
+    let suggestion = suggestion_after(context, completion, text_after)?;
+    let suggestion = without_sign_off(&suggestion, context, typed.len(), preface);
+    hiding_rule(suggestion, context, text_after, preface)
+}
+
+/// Whether `suggestion` after `context` has a shape that is wrong almost each time
+/// ([`hiding_rule`]).
 pub(super) fn is_bad_suggestion(
     suggestion: &str,
     context: &str,
     text_after: &str,
     preface: &Preface,
 ) -> bool {
-    let has_no_word = !suggestion.chars().any(char::is_alphanumeric);
-    let closes_after_space =
-        context.ends_with(char::is_whitespace) && suggestion.starts_with(CLOSING_PUNCTUATION);
+    hiding_rule(suggestion, context, text_after, preface).is_some()
+}
+
+/// Returns the first rule of the shapes of `suggestion` after `context` that are wrong almost each
+/// time: no letter or digit, closing punctuation after a space, the start of `text_after` again, a
+/// copy of the last words of `context`, a loop of a few words, a copy of a line or of a label of
+/// the frame of `preface`, the word of the clipboard label, the name of the writer after a
+/// greeting, or a bracket after the end of a sentence, which opens a note about the text and not
+/// the text.
+pub(super) fn hiding_rule(
+    suggestion: &str,
+    context: &str,
+    text_after: &str,
+    preface: &Preface,
+) -> Option<HidingRule> {
     let suggested = words(suggestion).collect::<Vec<_>>();
-    has_no_word
-        || closes_after_space
-        || repeats_text_after(&suggested, text_after)
-        || copies_last_words(&suggested, context)
-        || repeats_a_pattern(&suggested)
-        || copies_frame_line(&suggested, suggestion, context, &preface.frame_lines)
-        || names_the_clipboard(&suggested, context, text_after, preface)
-        || holds_age_frame(suggestion)
-        || copies_frame_label(suggestion, context, &preface.frame_lines)
-        || greets_the_writer(suggestion, context, preface)
-        || opens_note_after_sentence(suggestion, context)
+    let rules: [(HidingRule, &dyn Fn() -> bool); 11] = [
+        (HidingRule::NoWord, &|| {
+            !suggestion.chars().any(char::is_alphanumeric)
+        }),
+        (HidingRule::ClosesAfterSpace, &|| {
+            context.ends_with(char::is_whitespace) && suggestion.starts_with(CLOSING_PUNCTUATION)
+        }),
+        (HidingRule::RepeatsTextAfter, &|| {
+            repeats_text_after(&suggested, text_after)
+        }),
+        (HidingRule::CopiesLastWords, &|| {
+            copies_last_words(&suggested, context)
+        }),
+        (HidingRule::RepeatsAPattern, &|| repeats_a_pattern(&suggested)),
+        (HidingRule::CopiesFrameLine, &|| {
+            copies_frame_line(&suggested, suggestion, context, &preface.frame_lines)
+        }),
+        (HidingRule::NamesTheClipboard, &|| {
+            names_the_clipboard(&suggested, context, text_after, preface)
+        }),
+        (HidingRule::HoldsAgeFrame, &|| holds_age_frame(suggestion)),
+        (HidingRule::CopiesFrameLabel, &|| {
+            copies_frame_label(suggestion, context, &preface.frame_lines)
+        }),
+        (HidingRule::GreetsTheWriter, &|| {
+            greets_the_writer(suggestion, context, preface)
+        }),
+        (HidingRule::OpensNoteAfterSentence, &|| {
+            opens_note_after_sentence(suggestion, context)
+        }),
+    ];
+    rules
+        .into_iter()
+        .find_map(|(rule, applies)| applies().then_some(rule))
 }
 
 /// Whether `suggested`, the words of a suggestion after `context`, holds the last word of the

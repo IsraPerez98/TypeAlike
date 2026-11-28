@@ -15,6 +15,7 @@ use crate::desktop::{
     CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity, OcrAvailability,
     Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource, Surroundings, Timestamp,
 };
+use crate::engine::HidingRule;
 use crate::history::{HistoryEntry, HistorySink, WritingHistory};
 use crate::hub::{ByteSize, HubEvent, HubEventSink, HubRequest, ModelFile, ModelHub, SizedFile};
 use crate::inference::{
@@ -57,6 +58,7 @@ pub(super) enum Call {
         taken_part: String,
     },
     HideGhost,
+    HiddenSuggestion(HidingRule),
     HideBadge,
     ReplaceText(usize, String),
     StartTimer(Timer, Duration),
@@ -172,6 +174,10 @@ impl Shell for FakeShell {
     fn hide_ghost(&mut self) {
         self.ghost_view = None;
         self.calls.push(Call::HideGhost);
+    }
+
+    fn record_hidden_suggestion(&mut self, rule: HidingRule) {
+        self.calls.push(Call::HiddenSuggestion(rule));
     }
 
     fn hide_badge(&mut self) {

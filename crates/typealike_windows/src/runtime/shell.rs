@@ -245,6 +245,11 @@ impl Shell for Win32Shell {
         self.overlay.hide();
     }
 
+    #[cfg(feature = "suggestion-log")]
+    fn record_hidden_suggestion(&mut self, rule: typealike_core::engine::HidingRule) {
+        crate::suggestion_log::hidden_suggestion(rule);
+    }
+
     fn hide_badge(&mut self) {
         self.badge.hide();
     }

@@ -8,6 +8,7 @@ use objc2_application_services::AXUIElement;
 use tracing::Span;
 use typealike_core::controller::{Delivery, Ghost, GhostView};
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
+use typealike_core::engine::HidingRule;
 use typealike_core::inference::InferenceEvent;
 use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
@@ -208,6 +209,16 @@ impl ShellRecords {
                 "showed a fix"
             ),
         }
+    }
+
+    /// Writes the `rule` that hid the suggestion of the newest completion.
+    pub(crate) fn hidden_suggestion(&self, rule: HidingRule) {
+        tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            parent: &self.completion,
+            ?rule,
+            "hid the suggestion"
+        );
     }
 
     /// Writes the `text` that Tab types in place of the `deleted` characters before the caret.
