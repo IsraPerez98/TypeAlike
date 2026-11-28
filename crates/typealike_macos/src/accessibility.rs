@@ -37,16 +37,18 @@ const DOM_CLASS_LIST_ATTRIBUTE: &str = "AXDOMClassList";
 const CHILDREN_ATTRIBUTE: &str = "AXChildren";
 const QUERY_TIMEOUT_SECONDS: f32 = 0.1;
 /// The roles of the controls that take no typed text. Chromium gives some of them text, as if they
-/// were fields.
-const CONTROL_ROLES: [&str; 8] = [
+/// were fields. A cell is not one, because it can be the cell of a spreadsheet.
+const CONTROL_ROLES: [&str; 10] = [
     "AXButton",
     "AXCheckBox",
     "AXLink",
     "AXMenuButton",
     "AXMenuItem",
+    "AXOutline",
     "AXPopUpButton",
     "AXRadioButton",
     "AXRow",
+    "AXSlider",
 ];
 
 /// Returns whether TypeAlike may use Accessibility, without a prompt.
@@ -89,7 +91,11 @@ pub(crate) fn is_search_field(element: &AXUIElement) -> bool {
 pub(crate) fn is_focused_control(system_wide: &AXUIElement) -> bool {
     copy_element(system_wide, FOCUSED_ELEMENT_ATTRIBUTE)
         .and_then(|element| copy_string(&element, ROLE_ATTRIBUTE))
-        .is_some_and(|role| CONTROL_ROLES.contains(&role.as_str()))
+        .is_some_and(|role| is_control_role(&role))
+}
+
+fn is_control_role(role: &str) -> bool {
+    CONTROL_ROLES.contains(&role)
 }
 
 /// Whether the focused element of `system_wide` can hide its text: a password field, or an
@@ -328,6 +334,20 @@ mod tests {
         ];
 
         assert_eq!(reads.map(can_hide_text), [true; 2]);
+    }
+
+    #[test]
+    fn slider_outline_button_and_row_take_no_typed_text() {
+        let roles = ["AXSlider", "AXOutline", "AXButton", "AXRow"];
+
+        assert_eq!(roles.map(is_control_role), [true; 4]);
+    }
+
+    #[test]
+    fn text_area_web_area_and_cell_can_take_typed_text() {
+        let roles = ["AXTextArea", "AXTextField", "AXWebArea", "AXCell"];
+
+        assert_eq!(roles.map(is_control_role), [false; 4]);
     }
 
     #[test]
