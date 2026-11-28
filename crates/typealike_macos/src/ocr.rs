@@ -364,7 +364,8 @@ struct FieldWindow {
     visible_part: CGRect,
     /// The title of the window. Two windows of one app can have the same frame.
     title: Option<String>,
-    /// The frame of the content that holds the field, for an OCR of [`OcrArea::Content`].
+    /// The frame of the content that holds the field for an OCR of [`OcrArea::Content`], or of the
+    /// field for an OCR of [`OcrArea::Field`].
     content: Option<CGRect>,
 }
 
@@ -381,6 +382,7 @@ impl FieldWindow {
             content: match area {
                 OcrArea::Window => None,
                 OcrArea::Content => content_frame(field),
+                OcrArea::Field => Some(field.frame),
             },
         }
     }

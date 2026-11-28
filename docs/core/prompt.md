@@ -117,6 +117,18 @@ These changes of the prompt did not ship:
 - It gives no labels, because its label tells a screen reader how to read the text.
 - Its screen read always asks for an OCR, because the tree misses its text.
 
+#### Pane of a terminal
+
+- A field that shows its text only on the screen and gives no caret, as a terminal of Ghostty or the window of Herdr, holds all of its text. Thus its OCR reads only the field (`OcrArea::Field`, "Screen reads"). In a split of Ghostty, the field is the focused pane, so the other panes and the title of the window stay out of the prompt.
+  - An OCR of the whole window joined a row of one pane and the row of the other pane next to it into one line. In 12 captures with the focus in the right pane of a split of Ghostty, 36 lines were such joins.
+- The window of Herdr is one field, with a sidebar and panels beside the terminal. Thus core keeps only the lines in the pane of the block cursor (`screen::in_field_pane`). A line wholly left or right of the pane goes.
+  - The pane is the column from the start of the typed line to the cursor, with each line that reaches into that column. The typed line is the line that ends at most 2 cells before the cursor on its row (`MAX_TYPED_LINE_GAP_IN_CELLS`). Thus a cursor far right of the other lines of its pane still gets them.
+  - The pane of the cursor counts only when a line of the field is wholly left of it. A terminal starts its lines at its left edge, so the text at its right edge, such as the status of a shell prompt, stays.
+  - Without a cursor, the pane is the column of the field. Herdr then keeps each line.
+  - The cursor is the cursor that the session found in a field with the frame of the read, else the single block of the read (`docs/core/ghost-text.md`, "Mirror and card below the caret"). Thus the lines of a read do not change after the read.
+- Checked on 2026-11-28 with 64 captures of Ghostty with its default configuration (28 of them of a split with made-up text in one pane) and 1 capture of Herdr: no line of the focused pane went, and each line of the other pane, of the sidebar and of the right panel of Herdr went. The tab label above the pane of Herdr and the items of its status bar below the pane stay.
+- In a pane with only short lines, a line at the right edge of the pane that no other line reaches also goes, such as the status at the right of a shell prompt. When the lines of 9 captures of a shell went into a wider window with a sidebar line, 18 of 124 lines of the pane went, and each of them was such a status.
+
 ### Budget of the lines
 
 - The nearest lines to the caret fill the budget of the screen text, up to the first line that does not fit.
@@ -165,6 +177,7 @@ These changes of the prompt did not ship:
   - In a chat or an email app, core keeps the column of the field itself ("Scope of the lines"). The name in the header of a chat or the address of an email can be outside of the content of the field there, for example in a toolbar.
   - The platform finds the content (`docs/macos.md`, "Screen text"). When it finds none, it reads the whole window.
   - Thus the OCR of a native app leaves out the other panes of a split view, such as a sidebar, but a panel inside a web page stays.
+- A field that shows its text only on the screen, as a terminal, gets an OCR of the field only (`OcrArea::Field`, "Pane of a terminal").
 - The cost of these lines, measured on `cases/window_chrome.jsonl` (23 cases of `recall` and `tuning` with made-up lines of tabs, an address, 10 bookmarks, a ribbon or a sidebar, Gemma 4 E4B on Metal, 2026-11-08):
   - No case changed its match (0 helped, 0 harmed). The log probability of the next word changed by +0.04 (95% interval −0.11 to +0.18), and 6 suggestions changed their words.
   - The prompts got 49 more tokens (173 to 222), and the median time of the first key went from 267 ms to 379 ms. On the CPU with the short length, it went from 1030 ms to 1477 ms, also with no change of a match.

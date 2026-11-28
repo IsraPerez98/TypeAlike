@@ -57,6 +57,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The OCR captures the window of the app that holds the middle of the visible part. It reads a band from 600 pt above the visible part to 600 pt below it (`BAND_POINTS`).
 - Two windows of one app can have the same frame. Of the windows that hold that point, the OCR captures the window with the longest title that starts the window title, else the first one (`picked_window`). Chrome gives its name after the title of the page only in the AX title.
 - When the frame of the AX window is unknown, or the field has no part in it, the OCR uses the full frame of the field.
+- An OCR of the field (`OcrArea::Field`) reads only the visible part of the field: the focused pane of a split of Ghostty, or the whole window of Herdr.
 - An OCR of the content (`OcrArea::Content`) reads only the part of the window that holds the content of the field (`content_frame`, `content_position`). The read looks at 64 elements at most on the way up from the field to its window (`MAX_CONTENT_DEPTH`).
   - The content is the outermost web area above the field: the page of a browser tab, without the tabs, the address bar and the bookmarks bar. A field in a frame of the page gets the whole page.
   - Else it is the nearest pane of a split group above the field, such as the editor of Notes without its toolbar, its sidebar and its list of notes.
@@ -105,6 +106,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - Herdr (`dev.herdr.`, an app for coding agents with gpui and libghostty) draws its whole window itself. Its focused element is the `AXWindow`, whose content is one `AXGroup` without children, value or selection. `AXManualAccessibility` and `AXEnhancedUserInterface` change nothing (checked with Herdr 0.1.16 on 2026-11-21).
   - Thus a field of these apps without a caret gives no field text and has unreadable text, and core reads its text from the OCR of the screen (`docs/core/prompt.md`, "Field that hides its text").
   - Its field frame is the frame of the focused element, also without a text selection. In Herdr, that is the frame of the window. The OCR, the mirror and the badge use it.
+  - In a split of Ghostty, the focused element is the `AXTextArea` of the focused pane, with the frame of that pane. No `AXSplitGroup` is above it (checked with Ghostty 1.4.1 on 2026-11-28).
   - When such an app gives a caret, its field text counts again.
   - Herdr is not in the terminals of the settings, so the earlier writing keeps its text by default.
 - The hidden input box of a terminal of xterm.js (the terminal of VS Code) never holds the text of the terminal. Thus it also gives no field text and has unreadable text, and core reads the terminal from the OCR.

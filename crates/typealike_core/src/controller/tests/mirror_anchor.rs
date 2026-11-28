@@ -5,9 +5,11 @@
 use super::harness::{Call, Harness, completed};
 use crate::controller::{CaretLook, CaretRead, Delivery, FocusChange};
 use crate::desktop::{
-    CursorLook, OcrAvailability, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, ScreenText, Surroundings,
+    Confidence, CursorLook, OcrAvailability, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
+    ScreenText, Surroundings,
 };
 use crate::engine::{MirrorAnchor, MirrorAnchorKind};
+use crate::inference::InferenceRequest;
 use crate::key::Key;
 use crate::settings::Settings;
 
@@ -117,6 +119,58 @@ fn anchor_after_a_session_read(
         .expect("a tree without text gets an OCR read");
     answer_read(harness, ocr_read, Some(ScreenText::default()), blocks);
     shown_anchor(harness)
+}
+
+const SIDEBAR_LINE: &str = "Garden planner";
+const PANE_LINE: &str = "Water the herbs before nine";
+const PANEL_LINE: &str = "Compost bins are full";
+
+/// The lines of a window with a sidebar, a terminal pane with [`CURSOR`] and a panel at the right.
+fn window_with_panes() -> ScreenText {
+    let line = |text: &str, left: i32, right: i32| ScreenLine {
+        text: text.to_owned(),
+        frame: ScreenRect {
+            left,
+            top: 300,
+            right,
+            bottom: 315,
+        },
+        confidence: Confidence::CERTAIN,
+    };
+    ScreenText {
+        lines: vec![
+            line(SIDEBAR_LINE, 18, 200),
+            line(PANE_LINE, 260, 1157),
+            line(PANEL_LINE, 1212, 1400),
+        ],
+        caret: None,
+        field: WINDOW,
+    }
+}
+
+/// Types "D" in `harness`, answers the read of the accessibility tree of the key without text,
+/// then the OCR read after it with `text` and a look that found `blocks`, and returns the prompt
+/// of the newest request.
+fn prompt_after_a_session_read(
+    harness: &mut Harness,
+    text: ScreenText,
+    blocks: Option<Vec<ScreenRect>>,
+) -> String {
+    harness.press(Key::Char('D'));
+    let (tree_read, _) = screen_reads(harness)
+        .into_iter()
+        .next()
+        .expect("the first key reads the screen");
+    answer_read(harness, tree_read, None, None);
+    let (ocr_read, _) = screen_reads(harness)
+        .into_iter()
+        .find(|(_, source)| matches!(source, ScreenSource::Ocr(_)))
+        .expect("a tree without text gets an OCR read");
+    answer_read(harness, ocr_read, Some(text), blocks);
+    match harness.last_request() {
+        Some(InferenceRequest::Complete { prompt, .. }) => prompt.0,
+        request => panic!("the read asks for a completion again: {request:?}"),
+    }
 }
 
 /// Shows a suggestion after the typed text, and returns the anchor of the mirror of the view.
@@ -321,14 +375,15 @@ fn new_session_drops_the_cursor_of_the_session_before() {
 }
 
 #[test]
-fn found_cursor_does_not_change_the_prompt() {
+fn found_cursor_keeps_only_the_screen_lines_of_its_pane() {
     let prompts = [None, Some(vec![CURSOR])].map(|blocks| {
         let mut harness = harness_in(terminal());
-        anchor_after_a_session_read(&mut harness, blocks);
-        harness.last_request().expect("a request")
+        prompt_after_a_session_read(&mut harness, window_with_panes(), blocks)
     });
 
-    assert_eq!(prompts[0], prompts[1]);
+    let shown = prompts.map(|prompt| [SIDEBAR_LINE, PANE_LINE, PANEL_LINE].map(|line| prompt.contains(line)));
+
+    assert_eq!(shown, [[true, true, true], [false, true, false]]);
 }
 
 #[test]

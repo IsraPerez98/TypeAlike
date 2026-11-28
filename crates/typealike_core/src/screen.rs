@@ -46,6 +46,9 @@ const KEPT_LINES_SLACK_PERCENT: u32 = 25;
 /// The sign between the part of a line that the prompt keeps and the part that does not fit, so
 /// that the model reads the part as a part.
 const CUT_MARK: &str = "…";
+/// The most cells between the end of the typed line of a terminal and its block cursor. Before the
+/// terminal writes a key back, the cursor is one space after the prompt mark.
+const MAX_TYPED_LINE_GAP_IN_CELLS: i32 = 2;
 
 /// What the prompt knows of the text of the focused field, for the lines of the screen.
 #[derive(Debug, Clone, Copy)]
@@ -179,13 +182,42 @@ impl LineScope {
     }
 }
 
+/// Returns `screen` without the lines wholly left or right of the pane of its field, for a field
+/// that shows its text only on the screen, as a terminal. In Herdr, that field is the whole window,
+/// with a sidebar and other panes beside the terminal. The pane is the column of `cursor`, the
+/// block cursor of the terminal ([`Column::of_cursor`]), when a line of the field is wholly left
+/// of that column: then the field holds more than the pane. Else it is the column of the field,
+/// which in Ghostty is the focused pane of a split. A terminal starts its lines at its left edge,
+/// and the text at its right, such as the status of a shell prompt, stays.
+pub(crate) fn in_field_pane(mut screen: ScreenText, cursor: Option<ScreenRect>) -> ScreenText {
+    let Some(field) = Column::of_frame(screen.field) else {
+        return screen;
+    };
+    let pane = cursor
+        .filter(|cursor| field.holds(*cursor))
+        .map(|cursor| Column::of_cursor(&screen.lines, cursor, field))
+        .filter(|pane| {
+            screen
+                .lines
+                .iter()
+                .any(|line| field.holds(line.frame) && line.frame.right <= pane.left)
+        })
+        .unwrap_or(field);
+    screen.lines.retain(|line| pane.holds(line.frame));
+    screen
+}
+
 /// Returns the part of the window that an OCR reads for the field of `surroundings`. A browser
 /// shows its tabs, its address bar and its bookmarks around the page, so the OCR reads the content
 /// of the field there, and also outside of a chat or an email app. In a chat or an email app, the
-/// name in the header of a chat or the address of an email can be outside of that content.
+/// name in the header of a chat or the address of an email can be outside of that content. A
+/// field that shows its text only on the screen, as a terminal, holds all of its text, so the OCR
+/// reads only the field. Text recognition joins the rows of two panes of a split into one line.
 pub(crate) fn ocr_area(surroundings: &Surroundings) -> OcrArea {
     let is_browser = Format::of_place(surroundings.app_id.as_deref(), None) == Some(Format::WebPage);
-    if is_browser || LineScope::of(surroundings) == LineScope::Window {
+    if surroundings.shows_text_only_on_screen {
+        OcrArea::Field
+    } else if is_browser || LineScope::of(surroundings) == LineScope::Window {
         OcrArea::Content
     } else {
         OcrArea::Window
@@ -204,18 +236,51 @@ struct Column {
 impl Column {
     /// Returns the column of the field of `screen`, or `None` when the field has no width.
     fn of(screen: &ScreenText) -> Option<Self> {
-        let field = Self {
-            left: screen.field.left,
-            right: screen.field.right,
+        let field = Self::of_frame(screen.field)?;
+        Some(field.with_reaching(&screen.lines))
+    }
+
+    /// Returns the span of `frame` from left to right, or `None` when it has no width.
+    fn of_frame(frame: ScreenRect) -> Option<Self> {
+        (frame.left < frame.right).then_some(Self {
+            left: frame.left,
+            right: frame.right,
+        })
+    }
+
+    /// Returns the column of the pane of `cursor` in `field`: the span from the start of the line
+    /// before the cursor on its row to the cursor, with the `lines` that reach into that span, as
+    /// far as `field` goes. The line before the cursor is the typed line, so that a cursor far
+    /// right of the other lines of its pane still gets them.
+    fn of_cursor(lines: &[ScreenLine], cursor: ScreenRect, field: Self) -> Self {
+        let max_gap = (cursor.right - cursor.left).saturating_mul(MAX_TYPED_LINE_GAP_IN_CELLS);
+        let typed_line_left = lines
+            .iter()
+            .map(|line| line.frame)
+            .filter(|frame| is_on_the_row_of(*frame, cursor) && frame.left < cursor.left)
+            .filter(|frame| cursor.left - frame.right <= max_gap)
+            .max_by_key(|frame| frame.right)
+            .map_or(cursor.left, |frame| frame.left);
+        let typed_span = Self {
+            left: typed_line_left,
+            right: cursor.right,
         };
-        if field.left >= field.right {
-            return None;
+        let pane = typed_span.with_reaching(lines);
+        Self {
+            left: pane.left.max(field.left),
+            right: pane.right.min(field.right),
         }
-        let reaching_lines = screen.lines.iter().filter(|line| field.holds(line.frame));
-        Some(reaching_lines.fold(field, |column, line| Self {
-            left: column.left.min(line.frame.left),
-            right: column.right.max(line.frame.right),
-        }))
+    }
+
+    /// Returns this column with each of `lines` that reaches into it.
+    fn with_reaching(self, lines: &[ScreenLine]) -> Self {
+        lines
+            .iter()
+            .filter(|line| self.holds(line.frame))
+            .fold(self, |column, line| Self {
+                left: column.left.min(line.frame.left),
+                right: column.right.max(line.frame.right),
+            })
     }
 
     /// Whether a part of `frame` is in the column.
@@ -1625,6 +1690,128 @@ mod tests {
         let lines = chat_lines_after(&[KAYAKS, COOLER], &messages);
 
         assert_eq!(lines, above_the_field(&[CABIN, FRIDAY, KAYAKS, COOLER]));
+    }
+
+    /// A window that shows its text only on the screen, as the window of Herdr: a sidebar, the
+    /// pane of a terminal and a panel at the right.
+    const WINDOW_FIELD: ScreenRect = rect(0, 0, 1512, 882);
+    /// The block cursor on the input line of the terminal pane.
+    const PANE_CURSOR: ScreenRect = rect(276, 578, 285, 598);
+
+    fn terminal_screen(field: ScreenRect, lines: Vec<ScreenLine>) -> ScreenText {
+        ScreenText {
+            lines,
+            caret: None,
+            field,
+        }
+    }
+
+    fn texts_in_pane(screen: ScreenText, cursor: Option<ScreenRect>) -> Vec<String> {
+        in_field_pane(screen, cursor)
+            .lines
+            .into_iter()
+            .map(|line| line.text)
+            .collect()
+    }
+
+    #[test]
+    fn pane_of_the_cursor_keeps_only_the_lines_of_its_pane() {
+        let screen = terminal_screen(
+            WINDOW_FIELD,
+            vec![
+                line("Spaces", rect(18, 62, 60, 74)),
+                line("Deploy the staging server first", rect(260, 110, 1157, 125)),
+                line("ok", rect(277, 172, 300, 184)),
+                line("12 files changed", rect(925, 705, 1040, 717)),
+                line("Changes", rect(1212, 73, 1316, 86)),
+                line("Agents working", rect(19, 507, 120, 517)),
+            ],
+        );
+
+        let lines = texts_in_pane(screen, Some(PANE_CURSOR));
+
+        assert_eq!(
+            lines,
+            texts(&["Deploy the staging server first", "ok", "12 files changed"])
+        );
+    }
+
+    #[test]
+    fn pane_of_a_cursor_after_typed_text_reaches_from_the_typed_line() {
+        let screen = terminal_screen(
+            WINDOW_FIELD,
+            vec![
+                line("Spaces", rect(18, 100, 200, 115)),
+                line("ls", rect(300, 100, 320, 115)),
+                line("notes.txt", rect(300, 120, 380, 135)),
+                line("$ echo the garden is ready", rect(300, 140, 560, 155)),
+            ],
+        );
+
+        let lines = texts_in_pane(screen, Some(rect(560, 138, 569, 157)));
+
+        assert_eq!(lines, texts(&["ls", "notes.txt", "$ echo the garden is ready"]));
+    }
+
+    #[test]
+    fn pane_without_a_cursor_is_the_column_of_the_field() {
+        let screen = terminal_screen(
+            rect(0, 32, 723, 856),
+            vec![
+                line("Last login on the console", rect(2, 40, 300, 55)),
+                line("cat", rect(60, 600, 90, 615)),
+                line("Garden planner release notes", rect(726, 40, 1000, 55)),
+            ],
+        );
+
+        let lines = texts_in_pane(screen, None);
+
+        assert_eq!(lines, texts(&["Last login on the console", "cat"]));
+    }
+
+    #[test]
+    fn ocr_of_a_field_that_shows_its_text_only_on_the_screen_reads_only_the_field() {
+        let areas = [true, false].map(|shows_text_only_on_screen| {
+            ocr_area(&Surroundings {
+                app_id: Some("com.mitchellh.ghostty".to_owned()),
+                has_unreadable_text: true,
+                shows_text_only_on_screen,
+                ..Surroundings::default()
+            })
+        });
+
+        assert_eq!(areas, [OcrArea::Field, OcrArea::Content]);
+    }
+
+    #[test]
+    fn pane_of_a_cursor_with_no_line_left_of_it_is_the_column_of_the_field() {
+        let screen = terminal_screen(
+            rect(0, 32, 1448, 856),
+            vec![
+                line("hello world", rect(2, 100, 120, 115)),
+                line("12:04:10", rect(1339, 120, 1422, 135)),
+                line("the quick brown fox", rect(2, 140, 200, 155)),
+            ],
+        );
+
+        let lines = texts_in_pane(screen, Some(rect(202, 138, 210, 157)));
+
+        assert_eq!(lines, texts(&["hello world", "12:04:10", "the quick brown fox"]));
+    }
+
+    #[test]
+    fn window_field_without_a_cursor_keeps_every_line() {
+        let screen = terminal_screen(
+            WINDOW_FIELD,
+            vec![
+                line("Spaces", rect(18, 62, 60, 74)),
+                line("Deploy the staging server first", rect(260, 110, 1157, 125)),
+            ],
+        );
+
+        let lines = texts_in_pane(screen, None);
+
+        assert_eq!(lines, texts(&["Spaces", "Deploy the staging server first"]));
     }
 
     #[test]

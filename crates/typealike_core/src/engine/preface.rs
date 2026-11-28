@@ -214,7 +214,7 @@ impl Engine {
     /// preface changes. The session then has its final screen text. The next session also gets
     /// the new text.
     pub(crate) fn on_screen_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> ScreenAnswer {
-        if !self.screen_reads.answer(read, desktop.now()) {
+        if !self.screen_reads.answer(self.in_field_pane(read), desktop.now()) {
             return ScreenAnswer::Dropped;
         }
         let is_preface_changed = self.add_screen_to_session(desktop);

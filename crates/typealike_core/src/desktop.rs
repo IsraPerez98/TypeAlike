@@ -272,6 +272,9 @@ pub enum OcrArea {
     /// browser or the pane of the window: not the tabs, the address bar, the bookmarks bar or a
     /// sidebar. Else the whole window.
     Content,
+    /// Only the focused field, for a field that shows its text only on the screen, such as a
+    /// pane of a terminal: not the other panes of a split or the title of the window.
+    Field,
 }
 
 /// Whether the platform can read the screen with OCR now.
