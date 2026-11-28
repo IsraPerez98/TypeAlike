@@ -108,6 +108,7 @@ fn general_change_applies_to_suggestions() {
         prompt_preparation: PromptPreparation::OnFirstKey,
         ..Settings::default()
     });
+    harness.focus_empty_field();
     harness.toggle(PREPARATION, true);
 
     harness.settle_input();

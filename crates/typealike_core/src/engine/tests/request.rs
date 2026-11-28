@@ -1,5 +1,6 @@
 //! Tests the requests that the settings and the preparation give.
 
+use crate::desktop::Surroundings;
 use crate::engine::{Engine, Reaction};
 use crate::inference::{
     Backend, InferenceError, InferenceRequest, LogProbability, SentenceEnd, TokenCount, TypoCheck,
@@ -9,7 +10,7 @@ use crate::settings::{Settings, SuggestionLength, TypoFix, TypoRule};
 use crate::test_support::{ExpectedRequest, completion, preparation_request};
 
 use super::support::{
-    FakeDesktop, cpu_text_limits, engine_showing, engine_waiting_for, engine_with, press, request, show,
+    FakeDesktop, cpu_text_limits, engine_waiting_for, engine_with, press, request, show,
     word_checking_request_for,
 };
 
@@ -183,9 +184,38 @@ fn preparing_decodes_the_field_text_and_adds_no_tokens() {
 fn preparing_an_empty_field_decodes_the_preface() {
     let mut engine = Engine::default();
 
-    let request = engine.prepare(&FakeDesktop::default());
+    let request = engine.prepare(&FakeDesktop::with_field_text(""));
 
     assert_eq!(request, preparation(""));
+}
+
+#[test]
+fn preparing_a_field_that_holds_text_decodes_its_prompt() {
+    let unreadable = Surroundings {
+        has_unreadable_text: true,
+        ..Surroundings::default()
+    };
+    let only_on_screen = Surroundings {
+        shows_text_only_on_screen: true,
+        ..Surroundings::default()
+    };
+    let desktops = [unreadable, only_on_screen].map(|surroundings| FakeDesktop {
+        surroundings,
+        ..FakeDesktop::default()
+    });
+
+    let requests = desktops.map(|desktop| Engine::default().prepare(&desktop));
+
+    assert_eq!(requests, [preparation(""), preparation("")]);
+}
+
+#[test]
+fn preparing_an_element_without_text_does_nothing() {
+    let mut engine = Engine::default();
+
+    let request = engine.prepare(&FakeDesktop::default());
+
+    assert_eq!(request, None);
 }
 
 #[test]
@@ -228,7 +258,9 @@ fn preparing_while_a_completion_runs_does_nothing() {
 
 #[test]
 fn preparing_an_idle_session_decodes_its_prompt() {
-    let mut engine = engine_showing("h", "ello");
+    let mut engine = Engine::default();
+    engine.on_key(Key::Char('h'), Press::First, &FakeDesktop::with_field_text(""));
+    engine.on_completion(completion("ello"));
 
     let request = engine.prepare(&FakeDesktop::with_field_text("Hello"));
 

@@ -28,6 +28,7 @@ fn settings_keeping_suggestions_in_full_screen() -> Settings {
 
 fn harness_in_full_screen() -> Harness {
     let mut harness = Harness::new(suggestion_settings());
+    harness.focus_empty_field();
     harness.change_full_screen(FullScreenActivity::InFront);
     harness
 }
@@ -348,6 +349,7 @@ fn idle_timeout_during_the_full_screen_delay_unloads_the_model() {
 #[test]
 fn settled_input_after_the_idle_timeout_and_a_short_full_screen_loads_the_model() {
     let mut harness = Harness::new(suggestion_settings());
+    harness.focus_empty_field();
     harness.run_out_idle_timeout();
     harness.change_full_screen(FullScreenActivity::InFront);
     harness.change_full_screen(FullScreenActivity::None);
@@ -482,6 +484,7 @@ fn end_of_the_full_screen_of_the_start_keeps_the_model_unloaded() {
 #[test]
 fn settled_input_after_the_full_screen_of_the_start_keeps_the_model_unloaded() {
     let mut harness = Harness::with_full_screen(suggestion_settings(), FullScreenActivity::InFront);
+    harness.focus_empty_field();
     harness.change_full_screen(FullScreenActivity::None);
 
     harness.settle_input();

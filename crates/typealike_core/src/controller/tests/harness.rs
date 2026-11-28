@@ -813,6 +813,11 @@ impl Harness {
             .on_delivery(Delivery::Hub(installed), &mut self.shell);
     }
 
+    /// Puts the focus in an empty text field of an app without an id.
+    pub(super) fn focus_empty_field(&mut self) {
+        self.shell.surroundings.field_text = Some(FieldText::default());
+    }
+
     /// Puts the focus in the text field of an app.
     pub(super) fn focus_text_field_of(&mut self, app_id: &str, app_name: &str) {
         self.shell.surroundings = Surroundings {

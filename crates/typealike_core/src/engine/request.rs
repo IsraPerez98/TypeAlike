@@ -26,14 +26,15 @@ const INSIDE_LINE_TOKEN_FACTOR: u32 = 2;
 impl Engine {
     /// Starts the session for the focused field of `desktop` when none runs, and returns the
     /// request that decodes its prompt before the next key. Its completion adds no text. `None`
-    /// when a completion of the session runs or the field gets no suggestions.
+    /// when a completion of the session runs, the field gets no suggestions, or the field holds no
+    /// text, as a dialog without a text field. An empty field holds text.
     pub(crate) fn prepare(&mut self, desktop: &dyn Desktop) -> Option<InferenceRequest> {
         let is_completing = self.session.is_some() && self.unanswered_requests > 0;
         if is_completing {
             return None;
         }
         let session = self.start_session(desktop);
-        if session.field.is_excluded {
+        if session.field.is_excluded || !session.field.holds_text() {
             return None;
         }
         let prompt = prompt::prompt(&session.preface.text, &session.text_before);

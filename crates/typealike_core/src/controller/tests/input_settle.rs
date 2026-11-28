@@ -31,6 +31,7 @@ fn settled_input_prepares_prompt_when_preparing_on_focus() {
         ..Settings::default()
     };
     let mut harness = Harness::new(settings);
+    harness.focus_empty_field();
 
     harness.settle_input();
 

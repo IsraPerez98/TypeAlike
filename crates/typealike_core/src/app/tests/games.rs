@@ -1,10 +1,10 @@
 //! Tests of the stop while a game is in front.
 
-use super::fixtures::{FakeDesktop, MAIL, app_preparing_on_focus};
+use super::fixtures::{EmptyField, MAIL, app_preparing_on_focus};
 use crate::app::{
     App, BadgeView, GAME_UNLOAD_DELAY, SettledWork, Status, StopReason, TrayCommand, TrayGlyph, UnloadWait,
 };
-use crate::desktop::{EnergySaver, Field, GameActivity};
+use crate::desktop::{EnergySaver, GameActivity};
 use crate::engine::Reaction;
 use crate::key::{Key, Press};
 use crate::settings::{EnergySavingSettings, GameRule, Settings};
@@ -134,7 +134,7 @@ fn settled_input_after_a_game_prepares_nothing() {
     app.end_unload_wait();
     app.use_game(GameActivity::None);
 
-    let work = app.on_input_settled(&FakeDesktop(Field::Open));
+    let work = app.on_input_settled(&EmptyField);
 
     assert_eq!(work, None);
 }
@@ -145,7 +145,7 @@ fn settled_input_after_a_short_game_prepares_the_open_field() {
     app.use_game(GameActivity::InFront);
     app.use_game(GameActivity::None);
 
-    let work = app.on_input_settled(&FakeDesktop(Field::Open));
+    let work = app.on_input_settled(&EmptyField);
 
     assert!(matches!(work, Some(SettledWork::Prepare(_))));
 }

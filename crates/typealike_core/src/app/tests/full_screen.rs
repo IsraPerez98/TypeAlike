@@ -1,11 +1,11 @@
 //! Tests of the stop while an app in full screen is in front.
 
-use super::fixtures::{FakeDesktop, MAIL, app_preparing_on_focus};
+use super::fixtures::{EmptyField, MAIL, app_preparing_on_focus};
 use crate::app::{
     App, BadgeView, FULL_SCREEN_UNLOAD_DELAY, GAME_UNLOAD_DELAY, Status, StopReason, TrayCommand, TrayGlyph,
     UnloadWait,
 };
-use crate::desktop::{Field, FullScreenActivity, GameActivity};
+use crate::desktop::{FullScreenActivity, GameActivity};
 use crate::engine::Reaction;
 use crate::key::{Key, Press};
 use crate::settings::{EnergySavingSettings, FullScreenRule, Settings};
@@ -286,7 +286,7 @@ fn settled_input_after_full_screen_prepares_nothing() {
     app.end_unload_wait();
     app.use_full_screen(FullScreenActivity::None);
 
-    let work = app.on_input_settled(&FakeDesktop(Field::Open));
+    let work = app.on_input_settled(&EmptyField);
 
     assert_eq!(work, None);
 }

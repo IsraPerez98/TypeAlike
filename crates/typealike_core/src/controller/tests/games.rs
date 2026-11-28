@@ -28,6 +28,7 @@ fn settings_keeping_suggestions_during_games() -> Settings {
 
 fn harness_during_a_game() -> Harness {
     let mut harness = Harness::new(suggestion_settings());
+    harness.focus_empty_field();
     harness.change_game(GameActivity::InFront);
     harness
 }

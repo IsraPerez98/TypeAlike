@@ -1,10 +1,10 @@
 //! Tests of the stops that save energy: the energy saver of the computer and the idle timeout.
 
-use super::fixtures::{FakeDesktop, MAIL, app_preparing_on_focus};
+use super::fixtures::{EmptyField, MAIL, app_preparing_on_focus};
 use crate::app::{
     App, BadgeView, SettledWork, Status, StopReason, TrayCommand, TrayGlyph, TrayItem, TrayView,
 };
-use crate::desktop::{EnergySaver, Field};
+use crate::desktop::EnergySaver;
 use crate::engine::Reaction;
 use crate::key::{Key, Press};
 use crate::localization::UiLanguage;
@@ -274,7 +274,7 @@ fn settled_input_after_the_idle_timeout_prepares_the_open_field() {
     let mut app = app_preparing_on_focus();
     app.on_idle();
 
-    let work = app.on_input_settled(&FakeDesktop(Field::Open));
+    let work = app.on_input_settled(&EmptyField);
 
     assert!(matches!(work, Some(SettledWork::Prepare(_))));
 }

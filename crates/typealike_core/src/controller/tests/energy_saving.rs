@@ -353,6 +353,7 @@ fn resume_ends_the_idle_stop_and_loads_the_model() {
 #[test]
 fn settled_input_after_the_idle_timeout_loads_the_model_before_its_preparation() {
     let mut harness = Harness::new(suggestion_settings());
+    harness.focus_empty_field();
     harness.run_out_idle_timeout();
     let earlier = harness.requests().len();
 

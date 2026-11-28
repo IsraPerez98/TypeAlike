@@ -23,6 +23,26 @@ impl Desktop for FakeDesktop {
     }
 }
 
+/// An empty text field of an app without an id.
+pub(super) struct EmptyField;
+
+impl Desktop for EmptyField {
+    fn field(&self) -> Field {
+        Field::Open
+    }
+
+    fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            field_text: Some(FieldText::default()),
+            ..Surroundings::default()
+        }
+    }
+
+    fn copied_text(&self) -> Option<CopiedText> {
+        None
+    }
+}
+
 /// A text field of the app `app_id`, on the website `domain` if any.
 pub(super) struct TextField {
     pub(super) app_id: &'static str,

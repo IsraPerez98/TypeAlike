@@ -1,8 +1,8 @@
 //! Tests of the suggestions, the prompt preparation and the pause of the app.
 
 use super::fixtures::{
-    FakeDesktop, MAIL, app_preparing_on_first_key, app_preparing_on_focus, app_showing_complete_suggestions,
-    request, type_key,
+    EmptyField, FakeDesktop, MAIL, app_preparing_on_first_key, app_preparing_on_focus,
+    app_showing_complete_suggestions, request, type_key,
 };
 use crate::app::{App, SettledWork, TrayCommand};
 use crate::desktop::{CopiedText, Desktop, Field, FieldText, ScreenRead, Surroundings};
@@ -167,7 +167,7 @@ fn settings_give_the_writer_notes() {
 fn settled_input_prepares_the_open_field() {
     let mut app = app_preparing_on_focus();
 
-    let request = app.on_input_settled(&FakeDesktop(Field::Open));
+    let request = app.on_input_settled(&EmptyField);
 
     assert_eq!(request, Some(SettledWork::Prepare(preparation_request(&[], ""))));
 }
@@ -176,7 +176,7 @@ fn settled_input_prepares_the_open_field() {
 fn settled_input_prepares_nothing_when_preparation_waits_for_the_first_key() {
     let mut app = app_preparing_on_first_key();
 
-    let request = app.on_input_settled(&FakeDesktop(Field::Open));
+    let request = app.on_input_settled(&EmptyField);
 
     assert_eq!(request, None);
 }
@@ -195,7 +195,7 @@ fn paused_app_prepares_nothing() {
     let mut app = app_preparing_on_focus();
     app.on_tray_command(TrayCommand::TogglePause);
 
-    let request = app.on_input_settled(&FakeDesktop(Field::Open));
+    let request = app.on_input_settled(&EmptyField);
 
     assert_eq!(request, None);
 }

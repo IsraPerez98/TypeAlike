@@ -176,3 +176,5 @@ These changes of the prompt did not ship:
 
 - With the preparation at the first key (the switch "Prepare suggestions early" off), TypeAlike still prepares the prompt when the input settles in a place where the earlier writing has a text.
 - After a game or an app in full screen unloads the suggestion model, TypeAlike prepares no prompt. The first key loads the model again (`docs/core/settings-window.md`, "Games").
+- TypeAlike prepares no prompt in a field that holds no text (`Engine::prepare`, `SessionField::holds_text`), as a dialog without a text field or a web page that the user cannot edit. In the log of one day, 168 of 1,258 prepared prompts came from such fields, and they got no Tab.
+  - An empty field holds text, so it keeps its prepared prompt. A field with text that the platform cannot read, or with text that shows only on the screen, also keeps it.
