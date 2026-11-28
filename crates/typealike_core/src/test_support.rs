@@ -112,9 +112,9 @@ pub(crate) fn word_checking_request(lines: &[&str], text_before: &str) -> Infere
     .into()
 }
 
-/// The request for a suggestion after `text_before` when its last word has fewer than 3
-/// characters, which has no typo rule with a dictionary.
-pub(crate) fn short_word_request(lines: &[&str], text_before: &str) -> InferenceRequest {
+/// The request for a suggestion after `text_before` without the typo rule, as with a dictionary
+/// when its last word has fewer than 3 characters or the dictionary knows it.
+pub(crate) fn request_without_typo_rule(lines: &[&str], text_before: &str) -> InferenceRequest {
     ExpectedRequest {
         typo_check: TypoCheck::Off,
         finished_word_fix: None,

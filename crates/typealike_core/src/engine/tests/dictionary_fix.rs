@@ -94,7 +94,7 @@ fn known_word_unfinished_word_or_two_spaces_get_no_accent_fix() {
     assert_eq!(
         reactions,
         [
-            word_checking_request_for("Ayer como "),
+            request("Ayer como "),
             request("Ayer comi"),
             request("Ayer comi  ")
         ]

@@ -8,7 +8,7 @@ use crate::inference::{InferenceRequest, TokenCount};
 use crate::key::Key;
 use crate::settings::{PromptPreparation, Settings, SuggestionPlaces};
 use crate::test_support::{
-    MAIL_APP, active_badge, short_word_request, suggestion_app, suggestion_request, word_checking_request,
+    MAIL_APP, active_badge, request_without_typo_rule, suggestion_app, suggestion_request,
 };
 
 #[test]
@@ -205,7 +205,7 @@ fn key_before_the_pause_after_enter_continues_the_new_line() {
 
     assert_eq!(
         harness.last_request(),
-        Some(short_word_request(&[], "Best regards,\nS"))
+        Some(request_without_typo_rule(&[], "Best regards,\nS"))
     );
 }
 
@@ -306,7 +306,7 @@ fn settled_input_asks_again_for_the_word_that_the_app_corrected() {
 
     assert_eq!(
         harness.last_request(),
-        Some(word_checking_request(&[], "I receive "))
+        Some(suggestion_request(&[], "I receive "))
     );
 }
 
@@ -321,7 +321,7 @@ fn settled_input_asks_again_when_the_session_takes_a_field_with_text() {
 
     assert_eq!(
         harness.last_request(),
-        Some(short_word_request(&[], "Dear Ana,\nH"))
+        Some(request_without_typo_rule(&[], "Dear Ana,\nH"))
     );
 }
 

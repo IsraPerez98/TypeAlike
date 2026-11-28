@@ -3,7 +3,7 @@
 use super::harness::{Harness, field_around};
 use crate::key::Key;
 use crate::settings::Settings;
-use crate::test_support::suggestion_request;
+use crate::test_support::request_without_typo_rule;
 
 #[test]
 fn held_enter_asks_for_no_suggestion_when_the_caret_settles() {
@@ -41,5 +41,8 @@ fn held_key_asks_for_a_suggestion_when_the_input_settles() {
 
     harness.settle_input();
 
-    assert_eq!(harness.last_request(), Some(suggestion_request(&[], "Hel")));
+    assert_eq!(
+        harness.last_request(),
+        Some(request_without_typo_rule(&[], "Hel"))
+    );
 }

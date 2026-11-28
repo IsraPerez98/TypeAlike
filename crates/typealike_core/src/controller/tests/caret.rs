@@ -13,7 +13,7 @@ use crate::engine::WordFix;
 use crate::inference::{InferenceError, InferenceEvent, InferenceRequest};
 use crate::key::{Disposition, Key, Press};
 use crate::settings::{Settings, SuggestionDisplay};
-use crate::test_support::{active_badge, short_word_request, suggestion_request};
+use crate::test_support::{active_badge, request_without_typo_rule};
 
 #[test]
 fn key_in_open_field_requests_suggestion() {
@@ -131,7 +131,7 @@ fn completion_that_asks_again_during_caret_wait_submits_the_new_request() {
 
     let request = harness.last_request();
 
-    assert_eq!(request, Some(short_word_request(&[], "Be")));
+    assert_eq!(request, Some(request_without_typo_rule(&[], "Be")));
 }
 
 #[test]
@@ -284,7 +284,10 @@ fn tab_on_the_last_part_submits_the_request_for_the_next_suggestion() {
 
     harness.press(Key::Tab);
 
-    assert_eq!(harness.last_request(), Some(suggestion_request(&[], "Best")));
+    assert_eq!(
+        harness.last_request(),
+        Some(request_without_typo_rule(&[], "Best"))
+    );
 }
 
 #[test]

@@ -14,7 +14,7 @@ use crate::test_support::{
 
 use super::support::{
     FakeDesktop, engine_waiting_for, engine_waiting_with, engine_with, engine_with_history, history_settings,
-    press, request, show, type_text, type_waiting, word_checking_request_for,
+    press, request, show, type_text, type_waiting,
 };
 
 /// Returns an engine with `settings` that typed `typed`, and a dictionary without the `unknown`
@@ -330,7 +330,7 @@ fn request_for_three_unchecked_characters_or_after_a_typed_space_keeps_the_typo_
         [
             request("see you on WEd"),
             request("see you on 2O2"),
-            word_checking_request_for("before ")
+            request("before ")
         ]
     );
 }
@@ -362,10 +362,21 @@ fn request_for_a_typed_word_that_the_dictionary_does_not_know_keeps_the_typo_rul
 }
 
 #[test]
-fn request_for_a_known_typed_word_after_fewer_than_three_checked_words_keeps_the_typo_rule() {
-    let reaction = reaction_to_the_last_key("see you on Friday", Some(FakeSpellChecker::default()));
+fn request_after_fewer_than_three_checked_words_has_no_typo_rule_only_for_a_known_typed_word() {
+    let texts = ["see you on Friday", "see you on Fridya"];
 
-    assert_eq!(reaction, request("see you on Friday"));
+    let reactions = texts.map(|text| {
+        let dictionary = FakeSpellChecker::without(&["Fridya"]);
+        reaction_to_the_last_key(text, Some(dictionary))
+    });
+
+    assert_eq!(
+        reactions,
+        [
+            request_without_typo_rule("see you on Friday"),
+            request("see you on Fridya")
+        ]
+    );
 }
 
 /// Returns the reaction to the last key of `typed` in an engine with the two dictionaries of
@@ -388,6 +399,13 @@ fn request_for_a_typed_word_that_only_another_language_knows_keeps_the_typo_rule
     let reactions = texts.map(reaction_with_two_languages);
 
     assert_eq!(reactions, texts.map(request));
+}
+
+#[test]
+fn request_for_a_word_of_any_language_after_fewer_than_three_checked_words_has_no_typo_rule() {
+    let reaction = reaction_with_two_languages("la reunion");
+
+    assert_eq!(reaction, request_without_typo_rule("la reunion"));
 }
 
 #[test]
