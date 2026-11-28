@@ -42,7 +42,7 @@ use crate::test_support::{self, FakeSpellChecker, completion, mail_history_app};
 const GHOST_CHAR_WIDTH: i32 = 10;
 /// A word that the dictionary of the harness does not know.
 pub(super) const MADE_UP_WORD: &str = "zorbly";
-/// A typo that the dictionary of the harness does not know.
+/// A typo that the dictionary of the harness does not know as a word or as the start of a word.
 pub(super) const TYPO: &str = "teh";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -292,7 +292,11 @@ impl OsDictionaries for FakeOsDictionaries {
 
     fn open(&self, languages: &[String]) -> Box<dyn SpellChecker> {
         self.0.borrow_mut().opened_dictionaries.push(languages.to_vec());
-        Box::new(FakeSpellChecker::without(&[MADE_UP_WORD, TYPO]))
+        Box::new(FakeSpellChecker {
+            unknown: vec![MADE_UP_WORD, TYPO],
+            unknown_starts: vec![TYPO],
+            ..FakeSpellChecker::default()
+        })
     }
 }
 

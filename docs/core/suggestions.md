@@ -70,6 +70,7 @@ The length of the suggestions, the typo rule and fix, the languages and their di
 - "The dictionary" here means the dictionaries of the languages that the user writes together (see "Languages and dictionaries").
 - When a completion stops for a typo in typed letters that the dictionary of the OS knows as a word or as the start of a word (`SpellChecker::is_word_start`), or that it does not check (fewer than 3 letters, a digit or a sign inside), core asks again without the rule (`TypoCheck::Off`).
 - A fix of letters that the dictionary knows as a word also asks again.
+- A fix of fewer than 5 typed letters at the caret that the dictionary knows as the start of a word also asks again (`MIN_FIXED_START_LETTERS`). The runner fixes so few letters only after a stop for a typo, and such a stop often takes the correct start of a longer word for a typo, as "pag" for "pase". A finished word before a typed space must be a whole word, so its fix shows.
 - Thus a correct word that the model did not expect, such as "Friday" after "before", gets a suggestion.
 - With a dictionary, a last word of fewer than 3 characters asks without the rule at once (`typo_check_at_caret`). A stop for a typo there always asks again, and the runner gives no fix for so few letters. Thus the answer is the same, without a second request.
 - Other letters that the dictionary does not check keep the rule, because the runner can fix them, such as "WEdnesday" to "Wednesday".
@@ -82,7 +83,7 @@ The length of the suggestions, the typo rule and fix, the languages and their di
   - With the rule first, core keeps its fix of the known letters, asks again without the rule, and shows the kept fix.
   - Without the rule first, core asks again with the rule, and shows its fix. This request asks nothing again.
   - Thus the same fixes show in both orders, and only these rare answers need a second request.
-- Core asks for the start of a word only after such a stop, because that query costs some milliseconds on macOS. It asks for the last word as a whole word before each request, and keeps each answer. A new word costs about 0.16 ms on macOS with English and Spanish (`spelling_eval`).
+- Core asks for the start of a word only after such a stop or such a fix, because that query costs some milliseconds on macOS. It asks for the last word as a whole word before each request, and keeps each answer. A new word costs about 0.16 ms on macOS with English and Spanish (`spelling_eval`).
 - For a fix, only the dictionaries of the language of the text count (`Dictionary::knows_typed_word`).
   - The dictionary of a language fits the text when it knows at least half of the last 30 checked words that the writer finished before the caret. With fewer than 3 such words, or when no dictionary fits, the dictionary of each language counts.
   - Thus "reunion" in a Spanish text, which only the English dictionary knows, keeps its fix "reunión".

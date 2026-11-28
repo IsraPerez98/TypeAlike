@@ -596,6 +596,59 @@ fn fix_to_an_unknown_word_before_a_typed_space_asks_again_without_the_typo_rule(
 }
 
 #[test]
+fn fix_of_fewer_than_five_letters_that_start_a_known_word_asks_again_without_the_typo_rule() {
+    let mut engine = engine_typed(&Settings::default(), "the pag", &["pag"]);
+
+    let reaction = engine.on_completion(correction(" pag", " pas", "e"));
+
+    assert_eq!(reaction, request_without_typo_rule("the pag"));
+}
+
+/// Returns an engine that typed `typed` with a dictionary without the `unknown` words and the
+/// `unknown_starts` of a word.
+fn engine_without_starts(typed: &str, unknown: &[&'static str], unknown_starts: &[&'static str]) -> Engine {
+    let mut engine = engine_waiting_for(typed);
+    engine.use_spell_checkers(vec![Box::new(FakeSpellChecker {
+        unknown: unknown.to_vec(),
+        unknown_starts: unknown_starts.to_vec(),
+        ..FakeSpellChecker::default()
+    })]);
+    engine
+}
+
+#[test]
+fn fix_of_fewer_than_five_letters_that_start_no_known_word_shows() {
+    let mut engine = engine_without_starts("the dlei", &["dlei"], &["dlei"]);
+
+    let reaction = engine.on_completion(correction(" dlei", " deli", "very"));
+
+    assert_eq!(
+        reaction,
+        Reaction::ShowFix(WordFix {
+            typo: "dlei".to_owned(),
+            word: "delivery".to_owned(),
+            rest: String::new(),
+        })
+    );
+}
+
+#[test]
+fn fix_of_a_known_word_start_before_a_typed_space_shows() {
+    let mut engine = engine_typed(&Settings::default(), "see thr ", &["thr"]);
+
+    let reaction = engine.on_completion(correction(" thr ", " the ", "best"));
+
+    assert_eq!(
+        reaction,
+        Reaction::ShowFix(WordFix {
+            typo: "thr ".to_owned(),
+            word: "the ".to_owned(),
+            rest: "best".to_owned(),
+        })
+    );
+}
+
+#[test]
 fn fix_of_letters_that_only_start_a_known_word_shows() {
     let mut engine = engine_typed(&Settings::default(), "los premi", &["premi"]);
 
@@ -677,7 +730,7 @@ fn fix_of_a_word_after_too_few_words_for_a_language_asks_again_without_the_typo_
 
 #[test]
 fn rest_after_a_typo_fix_ends_before_an_unknown_word() {
-    let mut engine = engine_typed(&Settings::default(), "the dlei", &["dlei", "zorbly"]);
+    let mut engine = engine_without_starts("the dlei", &["dlei", "zorbly"], &["dlei"]);
 
     let reaction = engine.on_completion(correction(" dlei", " deli", "very soon zorbly"));
 
@@ -696,8 +749,7 @@ fn fix_to_a_word_that_the_dictionary_does_not_know_hides() {
     let cases = [(&["sbaa", "sabado"][..], "do o no"), (&["sbaa", "saba"], " o no")];
 
     let reactions = cases.map(|(unknown, text)| {
-        engine_typed(&Settings::default(), "el sbaa", unknown)
-            .on_completion(correction(" sbaa", " saba", text))
+        engine_without_starts("el sbaa", unknown, &["sbaa"]).on_completion(correction(" sbaa", " saba", text))
     });
 
     assert_eq!(reactions, [Reaction::Hide, Reaction::Hide]);

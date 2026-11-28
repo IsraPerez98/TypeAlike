@@ -33,6 +33,10 @@ const MAX_TYPO_GUESSES: usize = 3;
 /// letters have many words one edit away, and the model can continue a short guess into another
 /// word, such as "pge" through "pre" to "preterir".
 const MIN_GUESSED_LETTERS: usize = 5;
+/// The fewest typed letters at the caret whose fix shows when the dictionary knows them as the
+/// start of a word. The runner fixes fewer letters only after a stop for a typo, which often takes
+/// the correct start of a longer word for a typo, such as "pag" for "pase".
+const MIN_FIXED_START_LETTERS: usize = 5;
 
 /// The dictionaries of the languages that the user writes, with the answers that they gave. A
 /// word is known when the dictionary of any language knows it. Without a dictionary, it knows each
@@ -205,6 +209,14 @@ impl Dictionary {
     /// with fewer than 3 letters, count as known.
     pub(super) fn knows_typed_start(&mut self, text_before: &str) -> bool {
         typed_letters(text_before).is_none_or(|letters| self.knows_start(letters))
+    }
+
+    /// Whether the dictionary checks the typed letters of the last word of `text_before`, they are
+    /// fewer than [`MIN_FIXED_START_LETTERS`], and it knows them as a word or the start of a word.
+    pub(super) fn knows_short_typed_start(&mut self, text_before: &str) -> bool {
+        typed_letters(text_before).is_some_and(|letters| {
+            letters.chars().count() < MIN_FIXED_START_LETTERS && self.knows_start(letters)
+        })
     }
 }
 
