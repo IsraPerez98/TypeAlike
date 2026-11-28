@@ -237,6 +237,8 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - With the `suggestion-log` feature, `suggestion_log` writes these records:
   - `read the field`: the app, the window title, the domain, whether the field is outside each web page, the labels, the Accessibility role and subrole, the frame and the text length of each field that the focus tracker reads: at most one record for each event ("Fields").
   - `read the screen`: the id, the source and the lines of each screen read, with the time that it waited for the reader (`waited_ms`) and the time of the read (`duration_ms`). The source tells whether the time is for the Accessibility tree, for the OCR, or for a look at the cursor without OCR (`Cursor`). `cursor_blocks` is the count of the blocks that the look at the cursor of the read found, when the read looked.
+    - `line_frames` gives the frame of each line, in the order of `lines`. `field` and `caret` are the frames of the field and of the caret of the read. Thus a later log can tell the row and the pane of each line.
+    - `cursor_block_frames` gives the frame of each block that the look found, and `cursor_field` the frame of the field of the look. Thus a later log can tell which block was the cursor.
   - `ran OCR`: the steps of each OCR, before the `read the screen` record of its read. Its `span` names that read: `"span":{"read":"ScreenReadId(N)","name":"screen read"}`. It holds numbers only.
     - `level` and `area` are the level of Vision and the part of the window.
     - `capture_ms` is the time of the capture by ScreenCaptureKit, also when it failed. `width` and `height` give the size of the image in pixels. Without them, the capture failed, for example after its limit of 3 s.

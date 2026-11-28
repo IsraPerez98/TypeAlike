@@ -53,18 +53,28 @@ pub(crate) fn field(
 }
 
 /// Writes the lines of the screen read `answer` from `source`, which waited `waited` in the queue
-/// of the reader and then took `duration`.
+/// of the reader and then took `duration`, with the frames of the lines, of the field and of the
+/// caret, and the blocks of its look at the cursor.
 pub(crate) fn screen_read(answer: &ScreenRead, source: ScreenSource, waited: Duration, duration: Duration) {
+    let text = answer.text.as_ref();
+    let cursor = answer.cursor.as_ref();
     tracing::info!(
         target: SUGGESTION_LOG_TARGET,
         read = ?answer.id,
         ?source,
         waited_ms = waited.as_secs_f64() * 1000.0,
         duration_ms = duration.as_secs_f64() * 1000.0,
-        lines = answer.text.as_ref().map(|text| {
+        lines = text.map(|text| {
             tracing::field::debug(text.lines.iter().map(|line| line.text.as_str()).collect::<Vec<_>>())
         }),
-        cursor_blocks = answer.cursor.as_ref().map(|look| look.blocks.len()),
+        line_frames = text.map(|text| {
+            tracing::field::debug(text.lines.iter().map(|line| line.frame).collect::<Vec<_>>())
+        }),
+        field = text.map(|text| tracing::field::debug(text.field)),
+        caret = text.and_then(|text| text.caret).map(tracing::field::debug),
+        cursor_blocks = cursor.map(|look| look.blocks.len()),
+        cursor_block_frames = cursor.map(|look| tracing::field::debug(&look.blocks)),
+        cursor_field = cursor.map(|look| tracing::field::debug(look.field)),
         "read the screen"
     );
 }
