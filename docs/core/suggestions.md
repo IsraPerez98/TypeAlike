@@ -130,7 +130,7 @@ The length of the suggestions, the typo rule and fix, the languages and their di
 - Other terminal text needs no rule. A path or an option with a sign inside, such as `src/main.rs` or `--format=json`, has no checked word. The text before the caret often holds the names of the commands and the files, so these names count as written. A command name that the text does not hold, such as `tsc` after `npx`, still stops a suggestion.
 - The first word counts with the typed letters before it, so an unknown first word hides the suggestion.
 - The fixed word of a typo fix also needs the dictionary, so an unknown fixed word hides the fix. Thus a fix never shows only a part of a word, such as "saba" for "sabado", which the Spanish dictionary of macOS knows only as "sábado".
-- The engine keeps each answer of the dictionary, because each answer costs a call to the OS.
+- The engine keeps each answer of the dictionary, because each answer costs a call to the OS. The answers for the words and the guesses of each language, and for the starts of a word, each have a limit of 10,000 (`MAX_KEPT_ANSWERS`). At a limit, the engine forgets all the answers of that kind and asks again. `dictionary_answers` of the `resource usage` record adds all these answers, so it stays below 10,000 × (2 × the count of the languages + 1).
 - The phrases of the earlier writing and the shown suggestions need no dictionary.
 - The cut has no switch: it removes only a word that no dictionary knows and that the user never wrote, such as a word that the model made up.
 

@@ -528,6 +528,16 @@ mod tests {
     }
 
     #[test]
+    fn dictionary_forgets_its_answers_when_it_keeps_the_most() {
+        let mut dictionary = dictionary_of(FakeSpellChecker::default());
+        (0..MAX_KEPT_ANSWERS).for_each(|word| _ = dictionary.knows(&format!("word{word}")));
+
+        dictionary.knows("zorbly");
+
+        assert_eq!(dictionary.kept_answers(), 1);
+    }
+
+    #[test]
     fn dictionary_asks_about_the_same_start_once() {
         let checked_words = Rc::new(Cell::new(0));
         let mut dictionary = dictionary_of(FakeSpellChecker {
