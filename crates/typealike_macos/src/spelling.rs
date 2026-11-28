@@ -3,6 +3,7 @@
 
 use std::ptr;
 
+use dispatch2::DispatchQueue;
 use objc2::rc::Retained;
 use objc2_app_kit::NSSpellChecker;
 use objc2_foundation::{NSNotFound, NSRange, NSString};
@@ -10,6 +11,10 @@ use typealike_core::language::closest_languages;
 use typealike_core::spelling::{OsDictionaries, SpellChecker};
 
 use crate::language::preferred_languages;
+
+/// A text that no dictionary knows, which the warm-up checks in each language. A check of an
+/// unknown text makes macOS load the dictionary of the language.
+const WARM_UP_TEXT: &str = "qzxv";
 
 /// The spelling dictionary of macOS for the preferred languages of the user, in Language & Region.
 /// It also knows the words that the user taught it with "Learn Spelling".
@@ -29,9 +34,20 @@ impl SpellingDictionary {
     }
 
     /// Connects to the spelling service of macOS for `languages`, each a language that macOS has a
-    /// dictionary for. Call it on the main thread.
+    /// dictionary for. Call it on the main thread. When the run loop of the main thread is free,
+    /// it checks one text in each language, so that the first check after a key does not wait
+    /// while macOS loads the dictionaries.
     #[must_use]
     pub fn with_languages(languages: &[String]) -> Self {
+        let languages = languages.to_vec();
+        DispatchQueue::main().exec_async({
+            let languages = languages.clone();
+            move || Self::of(&languages).warm_up()
+        });
+        Self::of(&languages)
+    }
+
+    fn of(languages: &[String]) -> Self {
         Self {
             checker: NSSpellChecker::sharedSpellChecker(),
             languages: languages
@@ -39,6 +55,32 @@ impl SpellingDictionary {
                 .map(|language| NSString::from_str(language))
                 .collect(),
         }
+    }
+
+    /// Checks [`WARM_UP_TEXT`] in each language, which loads the dictionary of each language.
+    fn warm_up(&self) {
+        let text = NSString::from_str(WARM_UP_TEXT);
+        for language in &self.languages {
+            self.knows_in(&text, language);
+        }
+    }
+
+    /// Whether the dictionary of `language` knows `word`.
+    fn knows_in(&self, word: &NSString, language: &NSString) -> bool {
+        let not_found = usize::try_from(NSNotFound).expect("NSNotFound is positive");
+        // SAFETY: a null word count tells the checker not to count the words.
+        let misspelled = unsafe {
+            self.checker
+                .checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
+                    word,
+                    0,
+                    Some(language),
+                    false,
+                    0,
+                    ptr::null_mut(),
+                )
+        };
+        misspelled.location == not_found
     }
 }
 
@@ -82,22 +124,9 @@ impl SpellChecker for SpellingDictionary {
             return true;
         }
         let word = NSString::from_str(word);
-        let not_found = usize::try_from(NSNotFound).expect("NSNotFound is positive");
-        self.languages.iter().any(|language| {
-            // SAFETY: a null word count tells the checker not to count the words.
-            let misspelled = unsafe {
-                self.checker
-                    .checkSpellingOfString_startingAt_language_wrap_inSpellDocumentWithTag_wordCount(
-                        &word,
-                        0,
-                        Some(language),
-                        false,
-                        0,
-                        ptr::null_mut(),
-                    )
-            };
-            misspelled.location == not_found
-        })
+        self.languages
+            .iter()
+            .any(|language| self.knows_in(&word, language))
     }
 
     fn is_word_start(&self, letters: &str) -> bool {

@@ -212,6 +212,9 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - Each language that macOS 27 can check has an entry of `WRITING_LANGUAGES`, or uses the main entry of its language (`en_NZ` uses English (United States)). Thus the user can pick it, and it is in the list of the user's languages when it is a language of Language & Region. Only Najdi Arabic (`ars`) has no entry.
 - A start of a word (`is_word_start`) is a known word, else a word that `completionsForPartialWordRange` gives in a language (it also gives "después" for "despues").
 - The guesses of a word (`guesses`) are the words that `guessesForWordRange` gives in each language.
+- When the controller opens the dictionaries, `SpellingDictionary::with_languages` also puts a warm-up on the main queue: one check of a text that no dictionary knows (`WARM_UP_TEXT`) in each language. It runs on the first free pass of the run loop after the start, never inside a key. The first check after a start can take almost a second while macOS starts its spelling service and loads the dictionaries, and without the warm-up a key waited for it.
+  - `NSSpellChecker` stays on the main thread.
+  - With the spelling service already running, the first check of a word took 0.6 ms and the next one 0.2 ms (English and Spanish, macOS 27).
 
 ## Setup window
 
