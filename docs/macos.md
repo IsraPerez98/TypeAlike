@@ -190,6 +190,9 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 ## Mirror
 
 - The mirror is a panel below the frame of the field, or above it, with the typed word in `labelColor` and the semibold system font, and the ghost text in `labelColor` at 60% opacity (`secondaryLabelColor` with Increase Contrast).
+- The mirror shows on the screen that holds the bottom row of points of its anchor, else on the nearest screen (`visible_frame_of`). The anchor at the bottom edge of a field has no height, so its row is the row above that edge, inside the field.
+  - A field at the bottom of a display has its bottom edge on the bottom edge of the display, and no screen holds that edge. The left edge and the top edge of a screen are in the screen, the right edge and the bottom edge are not.
+  - When the lookup used the top left corner of the anchor, the mirror did not show there. In the log of one day, the mirror at the field bottom on a display left of the main display drew nothing in 99 of 99 cases.
 - A control without a text selection gets no mirror, except in an app that gives no caret ("Fields").
 - When text follows the caret on its line, the mirror shows the typed word and the ghost text below the line of the caret, with the first letter of the ghost text under the caret, or above the line.
 

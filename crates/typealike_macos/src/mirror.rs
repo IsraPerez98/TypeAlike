@@ -64,7 +64,7 @@ impl Mirror {
             self.hide();
             return;
         };
-        let Some(screen) = visible_frame_at(anchor.origin, primary_screen_height, self.main_thread) else {
+        let Some(screen) = visible_frame_at(anchor, primary_screen_height, self.main_thread) else {
             self.hide();
             return;
         };
@@ -154,22 +154,51 @@ fn caret_line(caret: Caret, typed_width: CGFloat) -> CGRect {
     )
 }
 
-/// The visible frame of the screen that holds `point`, in global points with a top-left origin.
+/// The frame of a screen and its visible frame, in global points with a top-left origin.
+#[derive(Debug, Clone, Copy)]
+struct ScreenFrames {
+    frame: CGRect,
+    visible: CGRect,
+}
+
+/// The visible frame of the screen of `anchor`, in global points with a top-left origin.
 fn visible_frame_at(
-    point: CGPoint,
+    anchor: CGRect,
     primary_screen_height: CGFloat,
     main_thread: MainThreadMarker,
 ) -> Option<CGRect> {
-    NSScreen::screens(main_thread)
+    let screens = NSScreen::screens(main_thread)
         .iter()
-        .map(|screen| {
-            (
-                top_left_frame(screen.frame(), primary_screen_height),
-                top_left_frame(screen.visibleFrame(), primary_screen_height),
-            )
+        .map(|screen| ScreenFrames {
+            frame: top_left_frame(screen.frame(), primary_screen_height),
+            visible: top_left_frame(screen.visibleFrame(), primary_screen_height),
         })
-        .find(|(frame, _)| contains(*frame, point))
-        .map(|(_, visible_frame)| visible_frame)
+        .collect::<Vec<_>>();
+    visible_frame_of(anchor, &screens)
+}
+
+/// The visible frame of the screen of `anchor` in `screens`: the screen that holds the bottom row
+/// of points of `anchor`, else the screen nearest to it. An anchor without height is the bottom
+/// edge of a field, so its row is the row above it, which the field holds. A field at the bottom
+/// of a display has that edge on the bottom edge of the display, which no screen holds.
+fn visible_frame_of(anchor: CGRect, screens: &[ScreenFrames]) -> Option<CGRect> {
+    let point = CGPoint::new(anchor.origin.x, anchor.origin.y + anchor.size.height - 1.0);
+    screens
+        .iter()
+        .find(|screen| contains(screen.frame, point))
+        .or_else(|| {
+            screens.iter().min_by(|first, second| {
+                distance(first.frame, point).total_cmp(&distance(second.frame, point))
+            })
+        })
+        .map(|screen| screen.visible)
+}
+
+/// The distance from `point` to the nearest point of `frame`.
+fn distance(frame: CGRect, point: CGPoint) -> CGFloat {
+    let horizontal = (frame.min().x - point.x).max(point.x - frame.max().x).max(0.0);
+    let vertical = (frame.min().y - point.y).max(point.y - frame.max().y).max(0.0);
+    horizontal.hypot(vertical)
 }
 
 /// The frame of a mirror of `size` below `field`, or above it when it does not fit below on
@@ -233,6 +262,43 @@ mod tests {
         let frame = mirror_frame(caret_line(caret, 20.0), SIZE, SCREEN);
 
         assert_eq!(frame.origin, CGPoint::new(573.0, 222.0));
+    }
+
+    /// The main display, with a menu bar and a Dock.
+    const MAIN: ScreenFrames = ScreenFrames {
+        frame: CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(1512.0, 982.0)),
+        visible: CGRect::new(CGPoint::new(0.0, 33.0), CGSize::new(1512.0, 882.0)),
+    };
+    /// A display left of the main display, without a Dock.
+    const LEFT: ScreenFrames = ScreenFrames {
+        frame: CGRect::new(CGPoint::new(-1920.0, -98.0), CGSize::new(1920.0, 1080.0)),
+        visible: CGRect::new(CGPoint::new(-1920.0, -73.0), CGSize::new(1920.0, 1055.0)),
+    };
+    /// A display below the main display.
+    const BELOW: ScreenFrames = ScreenFrames {
+        frame: CGRect::new(CGPoint::new(0.0, 982.0), CGSize::new(1512.0, 982.0)),
+        visible: CGRect::new(CGPoint::new(0.0, 982.0), CGSize::new(1512.0, 982.0)),
+    };
+
+    #[test]
+    fn anchor_on_the_bottom_edge_of_a_display_gets_that_display() {
+        let anchors = [
+            CGRect::new(CGPoint::new(-1920.0, 982.0), CGSize::new(1920.0, 0.0)),
+            CGRect::new(CGPoint::new(0.0, 982.0), CGSize::new(1512.0, 0.0)),
+        ];
+
+        let screens = anchors.map(|anchor| visible_frame_of(anchor, &[MAIN, LEFT, BELOW]));
+
+        assert_eq!(screens, [Some(LEFT.visible), Some(MAIN.visible)]);
+    }
+
+    #[test]
+    fn anchor_outside_each_display_gets_the_nearest_display() {
+        let caret_line = CGRect::new(CGPoint::new(-30.0, 200.0), CGSize::new(0.0, 18.0));
+
+        let screen = visible_frame_of(caret_line, &[MAIN, BELOW]);
+
+        assert_eq!(screen, Some(MAIN.visible));
     }
 
     #[test]
