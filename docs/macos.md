@@ -77,6 +77,8 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 
 ## Fields
 
+- One event reads the focused field at most once (`AppKitShell::surroundings`). Core asks for the field up to 8 times in one event, and each read is many AX queries on the main thread. The next event reads the field again, and so does a call after `Shell::refresh_focus` or `Shell::wake_field_text` in the same event.
+  - In the log of one day, TypeAlike read the field 2.26 times for each key down, and 61 percent of the reads came within 15 ms of a read of the same field (about 26 s for each day on the main thread).
 - Chromium browsers and Electron apps build the AX tree of their web content only after an assistive app asks for it. When an app comes to the front, the focus tracker sets `AXEnhancedUserInterface` on a Chromium browser and `AXManualAccessibility` on any other app (`wake_web_accessibility`).
 - An Electron app that still starts answers that request with `CannotComplete`, and then it builds no tree. Thus the tracker asks again at each key and each settled input until the app answers (`FrontmostApp::is_web_content_asleep`). The request waits at most as long as the other AX queries (`bound_queries`).
 - Word builds the text area of a document only after an assistive app reads the tree of its window. Until then, the focused element is an `AXSplitGroup` and the page is an empty `AXLayoutArea`. Word refuses `AXManualAccessibility` and `AXEnhancedUserInterface` (`AttributeUnsupported`, `NotImplemented`), and they do not help.
@@ -228,7 +230,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 ## Suggestion log
 
 - With the `suggestion-log` feature, `suggestion_log` writes these records:
-  - `read the field`: the app, the window title, the domain, whether the field is outside each web page, the labels, the Accessibility role and subrole, the frame and the text length of each field that the focus tracker reads.
+  - `read the field`: the app, the window title, the domain, whether the field is outside each web page, the labels, the Accessibility role and subrole, the frame and the text length of each field that the focus tracker reads: at most one record for each event ("Fields").
   - `read the screen`: the id, the source and the lines of each screen read, with the time that it waited for the reader (`waited_ms`) and the time of the read (`duration_ms`). The source tells whether the time is for the Accessibility tree, for the OCR, or for a look at the cursor without OCR (`Cursor`). `cursor_blocks` is the count of the blocks that the look at the cursor of the read found, when the read looked.
   - `ran OCR`: the steps of each OCR, before the `read the screen` record of its read. Its `span` names that read: `"span":{"read":"ScreenReadId(N)","name":"screen read"}`. It holds numbers only.
     - `level` and `area` are the level of Vision and the part of the window.
