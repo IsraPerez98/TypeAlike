@@ -59,6 +59,10 @@ pub(crate) fn start(build: Build) {
     if let Some(main_log) = main_log {
         main_log.log_run_start(build, suggestion_log);
     }
+    #[cfg(feature = "suggestion-log")]
+    if suggestion_log.is_on() {
+        suggestion_log::log_start(build);
+    }
 }
 
 /// The terminal and `TypeAlike.log` of a development build.
@@ -227,8 +231,25 @@ mod suggestion_log {
     use tracing_subscriber::fmt;
     use tracing_subscriber::registry::LookupSpan;
     use typealike_core::SUGGESTION_LOG_TARGET;
+    use typealike_core::release::Build;
 
     const FILE: &str = "suggestions.jsonl";
+
+    /// Writes the start of the run of `build` to the suggestion log, as the main log does: the
+    /// version and the commit of the build, the process and the GPU features. A build that writes
+    /// no main log, such as a logging disk image, also gets it.
+    pub(super) fn log_start(build: Build) {
+        tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            version = %build.version(),
+            commit = build.commit,
+            process = std::process::id(),
+            vulkan = cfg!(feature = "vulkan"),
+            cuda = cfg!(feature = "cuda"),
+            suggestion_log = true,
+            "TypeAlike started"
+        );
+    }
 
     /// The layer that appends the records of the suggestion log to its file, or `None` when the
     /// file does not exist in the data folder: the user makes the file to start the log, and
@@ -267,6 +288,7 @@ mod suggestion_log {
         use std::io::Write as _;
 
         use tracing_subscriber::layer::SubscriberExt as _;
+        use typealike_core::release::BuildKind;
 
         use super::*;
         use crate::logging::tests::temporary_folder;
@@ -325,6 +347,24 @@ mod suggestion_log {
                 ),
                 ("", true)
             );
+        }
+
+        #[test]
+        fn start_record_goes_to_the_suggestion_log_with_the_build() {
+            let build = Build {
+                kind: BuildKind::Release,
+                commit: "1a2b3c4",
+            };
+
+            let (main_log, suggestion_log) = logged_lines("suggestion-start", || log_start(build));
+
+            let has_fields = [
+                r#""message":"TypeAlike started""#,
+                r#""commit":"1a2b3c4""#,
+                r#""cuda":"#,
+            ]
+            .map(|field| suggestion_log.contains(field));
+            assert_eq!((main_log.as_str(), has_fields), ("", [true; 3]));
         }
 
         #[test]
