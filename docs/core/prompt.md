@@ -207,8 +207,11 @@ These changes of the prompt did not ship:
   - When the accurate reads are slower, it reads at the fast level. After each 20 fast reads, one read is at the accurate level again (`FAST_READS_BEFORE_TRIAL`). When that read is within the budget, the accurate level comes back, and the kept times start again from it. Thus a busy period of the computer does not keep the fast level until TypeAlike quits.
   - When the warm-up fails, the automatic choice reads at the fast level.
   - The load of the model does not count as a read. A slow computer thus pays the load once, off the reads, and then about one accurate read in 21.
-- The budget comes from the times of 5 captures with ground truth on an Apple M5 while other programs compiled (2026-11-28): the accurate reads took 93 ms (median) and 140 ms (90th percentile), the first read after the warm-up 111 ms. With `taskpolicy -b`, which keeps the process on the slow cores, they took 387 ms and 566 ms, so that run reads at the fast level.
-  - With `taskpolicy -b`, the fast reads were not faster than the accurate reads: 397 ms (median) and 807 ms (90th percentile) in runs of one level, but 168 ms (median) in a run of both levels in turn. The budget still picks the fast level there.
+- The budget comes from the times of 5 captures with ground truth on an Apple M5 (2026-11-28):
+  - On a quiet computer, the accurate reads took 100 ms (median) and 148 ms (90th percentile), the fast reads 76 ms and 142 ms. The first read after the warm-up took 119 ms, and 206 ms for a whole Herdr window.
+  - While the suggestion model generated on the GPU, the accurate reads took 127 ms and 192 ms (at most 225 ms), the fast reads 94 ms and 164 ms. Thus the M5 keeps the accurate level in real use, with about 25% to spare.
+  - With `taskpolicy -b`, which keeps the process on the slow cores, the accurate reads took 342 ms and 471 ms, so that run reads at the fast level.
+  - With `taskpolicy -b`, the fast reads were not faster than the accurate reads: 367 ms (median) and 758 ms (90th percentile). The budget still picks the fast level there.
   - `taskpolicy` slows only the processor, not the neural engine, so it is a weak stand-in for a slower Mac. The times of a slower Mac are not measured.
 - For a fixed accurate level, the controller asks the shell to load it when TypeAlike starts with it and when the user picks it. Its reads wait for the load.
 

@@ -82,9 +82,9 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The warm-up starts when the controller asks for it (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR"). It runs once in each process. The log shows its time at the debug level.
 - When its recognition gives lines, the warm-up tells core that it ended (`OcrTime::AccurateWarmedUp`). A warm-up that fails or gives no lines can leave the model unloaded, so it tells core that it failed (`OcrTime::AccurateWarmUpFailed`).
 - Vision makes each other recognition of the process wait for the load of the accurate model, also at the fast level. Measured on 2026-11-28 on an Apple M5 with a test program and made-up captures:
-  - The first accurate load of a new program path took 23.7 to 27.7 s. During it, a fast read on another queue waited 27.5 s. `ANECompilerService` used 20 to 24 s of CPU for that load, and the program 3.2 s. A rebuilt test program at the same path loaded at once. This is one observation, not checked for TypeAlike.
-  - In a later process, the warm-up image took 69 ms (median of 5 processes), and 206 ms with `taskpolicy -b`.
-  - The footprint of a process was 70 MB after its first fast read and 88 MB after its first accurate read.
+  - The first accurate load of a new program took 23.7 to 27.9 s, also for a rebuilt test program at the same path. Thus each new build and each update of TypeAlike likely pays it once. During it, a fast read on another queue waited 27.5 s. `ANECompilerService` used 20 to 24 s of CPU for that load, and the program 3.2 s.
+  - In a later process, the warm-up image took 77 to 80 ms (median of 5 processes, quiet computer), and 247 ms with `taskpolicy -b`. This is the time without OCR after the first answer that needs one, also for a capture of a Herdr window of 1512 x 882 pt.
+  - The footprint of a test process with 5 captures was 132 MB after 50 fast reads and 181 MB after 50 more accurate reads. Thus the accurate model adds about 50 MB, also on a computer whose automatic choice stays at the fast level.
 - Each recognition by Vision gives its time to core (`OcrTime::Read`), before the answer of its read. A read whose pixels did not change runs no recognition and gives no time.
 
 ## Fields
