@@ -77,15 +77,15 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - In a field that shows its text only on the screen and gives no caret, the OCR read also looks for the block cursor in its capture (`cursor_look`, `docs/core/ghost-text.md`). A look without OCR (`look_at_cursor`) captures only the band around the field.
   - The look takes one pixel for each point of the field: the top left pixel of the point (`field_pixels`). It reads the order of the color bytes from the alpha and the byte order of the image (`ChannelOffsets`).
   - The pixels and the search for the blocks took about 14 ms for each capture of a Herdr window of 1512 x 882 pt in a release build, on the queue of the screen reads.
-- Vision loads the model of the accurate level at its first recognition in a process. In a new program, such as a new build, the first load took 24 to 53 s. Each later process of that program took about 75 ms. The screen reads of a fixed accurate level wait for the load.
+- The OCR reads at the accurate level of Vision, because the fast level reads only 6 languages (`recognize`, `docs/core/prompt.md`, "Level of the OCR").
+- Vision loads the model of the accurate level at its first recognition in a process. In a new program, such as a new build, the first load took 24 to 53 s. Each later process of that program took about 75 ms. Each screen read waits for the load.
 - Thus the accurate level gets a warm-up (`AccurateWarmUp`): a recognition of the letters "HI", drawn as black bars in a small image, on a dispatch queue with a low priority. A blank image does not load the model that reads the letters.
 - The warm-up starts when the controller asks for it (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR"). It runs once in each process. The log shows its time at the debug level.
-- When its recognition gives lines, the warm-up tells core that it ended (`OcrTime::AccurateWarmedUp`). A warm-up that fails or gives no lines can leave the model unloaded, so it tells core that it failed (`OcrTime::AccurateWarmUpFailed`).
-- Vision makes each other recognition of the process wait for the load of the accurate model, also at the fast level. Measured on 2026-11-28 on an Apple M5 with a test program and made-up captures:
+- When it ends, the warm-up tells core (`Delivery::OcrWarmUpEnded`), also when it fails or gives no lines. Such a warm-up can leave the model unloaded, so the next read can load it.
+- Vision makes each other recognition of the process wait for the load of the accurate model. Measured on 2026-11-28 on an Apple M5 with a test program and made-up captures:
   - The first accurate load of a new program took 23.7 to 27.9 s, also for a rebuilt test program at the same path. Thus each new build and each update of TypeAlike likely pays it once. During it, a fast read on another queue waited 27.5 s. `ANECompilerService` used 20 to 24 s of CPU for that load, and the program 3.2 s.
   - In a later process, the warm-up image took 77 to 80 ms (median of 5 processes, quiet computer), and 247 ms with `taskpolicy -b`. This is the time without OCR after the first answer that needs one, also for a capture of a Herdr window of 1512 x 882 pt.
-  - The footprint of a test process with 5 captures was 132 MB after 50 fast reads and 181 MB after 50 more accurate reads. Thus the accurate model adds about 50 MB, also on a computer whose automatic choice stays at the fast level.
-- Each recognition by Vision gives its time to core (`OcrTime::Read`), before the answer of its read. A read whose pixels did not change runs no recognition and gives no time.
+  - The footprint of a test process with 5 captures was 132 MB after 50 fast reads and 181 MB after 50 more accurate reads. Thus the accurate model adds about 50 MB.
 
 ## Fields
 
@@ -256,9 +256,9 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - `line_frames` gives the frame of each line, in the order of `lines`. `field` and `caret` are the frames of the field and of the caret of the read. Thus a later log can tell the row and the pane of each line.
     - `cursor_block_frames` gives the frame of each block that the look found, and `cursor_field` the frame of the field of the look. Thus a later log can tell which block was the cursor.
   - `ran OCR`: the steps of each OCR, before the `read the screen` record of its read. Its `span` names that read: `"span":{"read":"ScreenReadId(N)","name":"screen read"}`. It holds numbers only.
-    - `level` and `area` are the level of Vision and the part of the window.
+    - `area` is the part of the window.
     - `capture_ms` is the time of the capture by ScreenCaptureKit, also when it failed. `width` and `height` give the size of the image in pixels. Without them, the capture failed, for example after its limit of 3 s.
-    - `hash_ms` is the time of the hash of the pixels. `is_unchanged` tells that the last OCR had the same pixels at the same level, so that Vision did not run.
+    - `hash_ms` is the time of the hash of the pixels. `is_unchanged` tells that the last OCR had the same pixels, so that Vision did not run.
     - `vision_ms` is the time of the recognition by Vision, also when it failed. `lines` counts the lines that the OCR gives. Without it, the OCR gave no text.
   - `warmed up OCR`: the time (`duration_ms`) and the lines of the warm-up of the Accurate level, which loads the model of Vision once.
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret, with its wrapped lines and its placement. Each record comes after the draw:

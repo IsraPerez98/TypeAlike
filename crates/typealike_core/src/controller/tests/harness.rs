@@ -13,7 +13,7 @@ use crate::controller::{
 };
 use crate::desktop::{
     CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity, OcrAvailability,
-    OcrLevels, Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource, Surroundings, Timestamp,
+    OcrStart, Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource, Surroundings, Timestamp,
 };
 use crate::engine::HidingRule;
 use crate::history::{HistoryEntry, HistorySink, WritingHistory};
@@ -28,8 +28,8 @@ use crate::release::{
     ReleaseInstallFailed, ReleaseReadFailed, ReleaseSink, ReleaseTag, SelfUpdate,
 };
 use crate::settings::{
-    Autostart, ClipboardAccess, HistoryAccess, HistoryScope, KeptTexts, OcrLevel, PersonalizationSettings,
-    ReplyWords, Settings, SettingsStore, Setup, WordChoice, WriterName,
+    Autostart, ClipboardAccess, HistoryAccess, HistoryScope, KeptTexts, PersonalizationSettings, ReplyWords,
+    Settings, SettingsStore, Setup, WordChoice, WriterName,
 };
 use crate::settings_window::view::{ControlId, SettingsInput, SettingsView};
 use crate::setup::{SetupView, TrayPlace};
@@ -71,7 +71,7 @@ pub(super) enum Call {
     CloseSetup,
     UseClipboardAccess(ClipboardAccess),
     ReadScreen(ScreenReadId, ScreenSource),
-    WarmUpOcr(OcrLevel),
+    WarmUpOcr,
     AskForPermission(Permission),
     OpenWebPage(String),
     Quit,
@@ -82,7 +82,7 @@ pub(super) struct FakeShell {
     pub(super) surroundings: Surroundings,
     pub(super) focus_change: FocusChange,
     pub(super) ocr: OcrAvailability,
-    pub(super) ocr_levels: OcrLevels,
+    pub(super) ocr_start: OcrStart,
     pub(super) permissions: Vec<(Permission, PermissionState)>,
     calls: Vec<Call>,
     pub(super) ghost_view: Option<GhostView>,
@@ -116,8 +116,8 @@ impl Desktop for FakeShell {
         self.ocr
     }
 
-    fn ocr_levels(&self) -> OcrLevels {
-        self.ocr_levels
+    fn ocr_start(&self) -> OcrStart {
+        self.ocr_start
     }
 
     fn permissions(&self) -> Vec<(Permission, PermissionState)> {
@@ -234,8 +234,8 @@ impl Shell for FakeShell {
         self.calls.push(Call::ReadScreen(read, source));
     }
 
-    fn warm_up_ocr(&mut self, level: OcrLevel) {
-        self.calls.push(Call::WarmUpOcr(level));
+    fn warm_up_ocr(&mut self) {
+        self.calls.push(Call::WarmUpOcr);
     }
 
     fn wake_field_text(&mut self) {
@@ -600,7 +600,7 @@ impl Harness {
                 surroundings: Surroundings::default(),
                 focus_change: FocusChange::Unchanged,
                 ocr: OcrAvailability::Unsupported,
-                ocr_levels: OcrLevels::One,
+                ocr_start: OcrStart::Immediate,
                 permissions: Vec::new(),
                 calls: Vec::new(),
                 ghost_view: None,

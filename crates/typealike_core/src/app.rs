@@ -16,7 +16,7 @@ use field_place::{FieldPlace, ReadField};
 
 use crate::desktop::{
     AfterCaret, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow, OcrAvailability,
-    OcrLevels, OcrRead, OcrTime, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
+    OcrRead, OcrStart, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{Engine, HidingRule, MirrorAnchor, Reaction, ScreenAnswer};
@@ -24,12 +24,12 @@ use crate::history::HistoryEntry;
 use crate::inference::{Completion, InferenceError, InferenceRequest};
 use crate::key::{Key, Press};
 use crate::localization::Translations;
-use crate::ocr_speed::{OcrSpeed, WarmUp};
+use crate::ocr_warm_up::OcrWarmUp;
 use crate::place;
 use crate::screen::{self, LineScope};
 use crate::settings::{
-    EnergySaverRule, FullScreenRule, GameRule, OcrLevel, PromptPreparation, ScreenTextApp,
-    ScreenTextSettings, Settings, SuggestionDisplay, SuggestionPlaces,
+    EnergySaverRule, FullScreenRule, GameRule, PromptPreparation, ScreenTextApp, ScreenTextSettings,
+    Settings, SuggestionDisplay, SuggestionPlaces,
 };
 use crate::spelling::SpellChecker;
 
@@ -182,7 +182,7 @@ pub struct App {
     prompt_preparation: PromptPreparation,
     suggestion_display: SuggestionDisplay,
     screen_text: ScreenTextSettings,
-    ocr_speed: OcrSpeed,
+    ocr_warm_up: OcrWarmUp,
     suggestion_places: SuggestionPlaces,
     /// The place of the field where the user types while suggestions are paused or off there,
     /// which then has no session.
@@ -573,14 +573,9 @@ impl App {
     /// In a place where suggestions are off, it only keeps the screen text.
     pub fn on_screen_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> Option<SettledWork> {
         let is_active = self.is_screen_read_active(desktop);
-        let ocr = self
-            .is_ocr_due(&read, desktop)
-            .then(|| self.ocr_speed.level(self.screen_text.ocr_level))
-            .flatten()
-            .map(|level| OcrRead {
-                level,
-                area: screen::ocr_area(&desktop.surroundings()),
-            });
+        let ocr = (self.is_ocr_due(&read, desktop) && self.ocr_warm_up.allows_reads()).then(|| OcrRead {
+            area: screen::ocr_area(&desktop.surroundings()),
+        });
         if let Some(ocr) = ocr
             && let Some(ocr_read) = self.engine.start_ocr_after(read.id, read.text.clone(), ocr)
         {
@@ -597,25 +592,22 @@ impl App {
         }
     }
 
-    /// Keeps a time of the OCR of the platform, from which the automatic choice of the screen text
-    /// settings picks the level of the next OCR reads.
-    /// When the time ends the warm-up of the Accurate level, the session reads the screen again at
-    /// its next key, because it read no OCR during the warm-up.
-    pub fn on_ocr_time(&mut self, time: OcrTime) {
-        if self.ocr_speed.on_time(time) == WarmUp::Ended {
+    /// Ends the warm-up of the OCR, with its success or its failure. When a warm-up ran, the
+    /// session reads the screen again at its next key, because it read no OCR during the warm-up.
+    pub fn on_ocr_warm_up_end(&mut self) {
+        if self.ocr_warm_up.end() {
             self.engine.read_screen_again();
         }
     }
 
-    /// Starts the warm-up of the Accurate level of the automatic choice when `read` is the first
-    /// answer after which an OCR is due, on a platform whose OCR has levels, and returns the level
-    /// that the OCR must load. Until the warm-up ends, [`App::on_screen_read`] starts no OCR read
-    /// for the automatic choice.
-    pub fn start_ocr_warm_up(&mut self, read: &ScreenRead, desktop: &dyn Desktop) -> Option<OcrLevel> {
-        let is_due = desktop.ocr_levels() == OcrLevels::Selectable && self.is_ocr_due(read, desktop);
-        is_due
-            .then(|| self.ocr_speed.start_warm_up(self.screen_text.ocr_level))
-            .flatten()
+    /// Starts the warm-up of the OCR when `read` is the first answer after which an OCR is due, on
+    /// a platform whose OCR reads only after a warm-up ([`OcrStart::AfterWarmUp`]). Tells whether
+    /// the platform must start it now. Until the warm-up ends, [`App::on_screen_read`] starts no
+    /// OCR read.
+    pub fn start_ocr_warm_up(&mut self, read: &ScreenRead, desktop: &dyn Desktop) -> bool {
+        desktop.ocr_start() == OcrStart::AfterWarmUp
+            && self.is_ocr_due(read, desktop)
+            && self.ocr_warm_up.start()
     }
 
     /// Whether a screen read in the focused field of `desktop` goes into a session that offers

@@ -1,7 +1,7 @@
 //! The fake desktops and the requests that the app tests share.
 
 use crate::app::App;
-use crate::desktop::{CopiedText, Desktop, Field, FieldText, OcrAvailability, OcrLevels, Surroundings};
+use crate::desktop::{CopiedText, Desktop, Field, FieldText, OcrAvailability, OcrStart, Surroundings};
 use crate::engine::Reaction;
 use crate::key::{Key, Press};
 use crate::settings::{PromptPreparation, Settings, SuggestionDisplay};
@@ -49,7 +49,7 @@ pub(super) struct TextField {
     pub(super) domain: Option<&'static str>,
     pub(super) field: Field,
     pub(super) ocr: OcrAvailability,
-    pub(super) ocr_levels: OcrLevels,
+    pub(super) ocr_start: OcrStart,
     pub(super) has_readable_text: bool,
     pub(super) has_unreadable_text: bool,
 }
@@ -77,8 +77,8 @@ impl Desktop for TextField {
         self.ocr
     }
 
-    fn ocr_levels(&self) -> OcrLevels {
-        self.ocr_levels
+    fn ocr_start(&self) -> OcrStart {
+        self.ocr_start
     }
 }
 
@@ -87,7 +87,7 @@ pub(super) const MAIL: TextField = TextField {
     domain: None,
     field: Field::Open,
     ocr: OcrAvailability::Unsupported,
-    ocr_levels: OcrLevels::One,
+    ocr_start: OcrStart::Immediate,
     has_readable_text: true,
     has_unreadable_text: false,
 };

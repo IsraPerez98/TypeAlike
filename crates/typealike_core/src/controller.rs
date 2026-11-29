@@ -28,7 +28,7 @@ use crate::app::{
 };
 use crate::desktop::{
     AfterCaret, CopiedText, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow,
-    OcrAvailability, OcrLevels, Permission, PermissionState, ScreenRead, ScreenRect, Surroundings, Timestamp,
+    OcrAvailability, OcrStart, Permission, PermissionState, ScreenRead, ScreenRect, Surroundings, Timestamp,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{AfterAccept, Reaction};
@@ -350,14 +350,11 @@ impl Controller {
         self.app.tray_view(&self.translations)
     }
 
-    /// Shows the setup when TypeAlike starts, until the user finishes it, starts the wait for the
-    /// first check for a new version, and warms up the OCR of a fixed Accurate level. The platform
-    /// calls this one time, after it can show windows.
+    /// Shows the setup when TypeAlike starts, until the user finishes it, and starts the wait for
+    /// the first check for a new version. The platform calls this one time, after it can show
+    /// windows.
     pub fn on_launch(&mut self, shell: &mut dyn Shell) {
         shell.start_timer(Timer::UpdateCheck, FIRST_UPDATE_CHECK_DELAY);
-        if let Some(level) = self.screen_text.settings().ocr_level.level_to_warm_up() {
-            shell.warm_up_ocr(level);
-        }
         if self.needs_setup() {
             self.open_setup(shell);
         }
@@ -651,12 +648,6 @@ impl Controller {
             Some(PaneAction::ScreenText(ScreenTextAction::AskForOcrPermission)) => {
                 shell.ask_for_permission(Permission::ScreenRecording);
             }
-            Some(PaneAction::ScreenText(ScreenTextAction::SelectOcrLevel(choice))) => {
-                self.on_screen_text_action(ScreenTextAction::SelectOcrLevel(choice));
-                if let Some(level) = choice.level_to_warm_up() {
-                    shell.warm_up_ocr(level);
-                }
-            }
             Some(PaneAction::ScreenText(action)) => self.on_screen_text_action(action),
             Some(PaneAction::Personalization(action)) => self.on_personalization_action(action),
             Some(PaneAction::EnergySaving(action)) => self.on_energy_saving_action(action, shell),
@@ -863,7 +854,7 @@ impl Controller {
             Delivery::Suggestion(event) => self.on_suggestion_event(event, shell),
             Delivery::Recommendation(event) => self.on_recommendation_event(&event, shell),
             Delivery::Screen(read) => self.on_screen_read(read, shell),
-            Delivery::OcrTime(time) => self.app.on_ocr_time(time),
+            Delivery::OcrWarmUpEnded => self.app.on_ocr_warm_up_end(),
             Delivery::Release(release) => {
                 if let Err(ReleaseReadFailed::RateLimited { resets_in }) = release {
                     shell.start_timer(Timer::UpdateCheck, wait_after_rate_limit(resets_in));
@@ -1388,7 +1379,6 @@ impl Controller {
             self.screen_text
                 .page(
                     desktop.ocr_availability(),
-                    desktop.ocr_levels(),
                     self.suggestion_places.settings(),
                     translations,
                 )
@@ -1453,8 +1443,8 @@ impl Controller {
         let is_only_a_look = self.app.is_cursor_look(read.id);
         let is_anchor_moved = self.app.on_cursor_look(&read);
         if !is_only_a_look {
-            if let Some(level) = self.app.start_ocr_warm_up(&read, &*shell) {
-                shell.warm_up_ocr(level);
+            if self.app.start_ocr_warm_up(&read, &*shell) {
+                shell.warm_up_ocr();
             }
             let work = self.app.on_screen_read(read, &*shell);
             self.do_settled_work(work, shell);
@@ -1614,8 +1604,8 @@ impl Desktop for DesktopWithPendingRest<'_> {
         self.0.ocr_availability()
     }
 
-    fn ocr_levels(&self) -> OcrLevels {
-        self.0.ocr_levels()
+    fn ocr_start(&self) -> OcrStart {
+        self.0.ocr_start()
     }
 
     fn permissions(&self) -> Vec<(Permission, PermissionState)> {

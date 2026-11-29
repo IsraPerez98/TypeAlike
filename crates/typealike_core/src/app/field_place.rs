@@ -1,7 +1,7 @@
 //! The app and the website of the field where the user types, and a desktop whose field the app
 //! read already.
 
-use crate::desktop::{CopiedText, Desktop, Field, OcrAvailability, OcrLevels, Surroundings, Timestamp};
+use crate::desktop::{CopiedText, Desktop, Field, OcrAvailability, OcrStart, Surroundings, Timestamp};
 use crate::private_window;
 use crate::settings::{PrivateWindowRule, ScreenTextApp, SuggestionPlaces};
 
@@ -60,8 +60,8 @@ impl Desktop for ReadField<'_> {
         self.desktop.ocr_availability()
     }
 
-    fn ocr_levels(&self) -> OcrLevels {
-        self.desktop.ocr_levels()
+    fn ocr_start(&self) -> OcrStart {
+        self.desktop.ocr_start()
     }
 
     fn now(&self) -> Option<Timestamp> {

@@ -8,15 +8,14 @@ use crate::inference::{Backend, InferenceRequest, SentenceEnd};
 use crate::key::Key;
 use crate::localization::UiLanguage;
 use crate::settings::{
-    ClipboardAccess, OcrLevel, OcrLevelChoice, PromptPreparation, ScreenTextAccess, ScreenTextSettings,
-    Settings, SuggestionPlaces,
+    ClipboardAccess, PromptPreparation, ScreenTextAccess, ScreenTextSettings, Settings, SuggestionPlaces,
 };
 use crate::settings_window::general::{
     BACKEND, CLIPBOARD, PREPARATION, SUGGESTION_MODEL, UI_LANGUAGE, WRITER_NAME,
 };
 use crate::settings_window::models::SEARCH;
 use crate::settings_window::playground::MODEL;
-use crate::settings_window::screen_text::{OCR_LEVEL, SCREEN_TEXT};
+use crate::settings_window::screen_text::SCREEN_TEXT;
 use crate::settings_window::view::{ControlId, PageIcon, Row, SettingsInput, SettingsView};
 use crate::test_support::{mail_app, suggestion_app, suggestion_site, writing_rule_breaks};
 
@@ -90,67 +89,12 @@ fn general_change_gives_clipboard_access_to_shell() {
 }
 
 #[test]
-fn picked_accurate_level_warms_up_the_ocr_at_that_level() {
+fn launch_warms_up_no_ocr() {
     let mut harness = Harness::new(Settings::default());
 
-    harness.pick(OCR_LEVEL, 2);
+    harness.controller.on_launch(&mut harness.shell);
 
-    assert!(
-        harness
-            .take_calls()
-            .contains(&Call::WarmUpOcr(OcrLevel::Accurate))
-    );
-}
-
-#[test]
-fn picked_automatic_or_fast_level_warms_up_nothing() {
-    let picks = [
-        (0, OcrLevelChoice::Fixed(OcrLevel::Accurate)),
-        (1, OcrLevelChoice::Automatic),
-    ];
-
-    let warm_ups = picks.map(|(index, start)| {
-        let mut harness = Harness::new(Settings {
-            screen_text: ScreenTextSettings {
-                ocr_level: start,
-                ..ScreenTextSettings::default()
-            },
-            ..Settings::default()
-        });
-        harness.pick(OCR_LEVEL, index);
-        harness
-            .take_calls()
-            .into_iter()
-            .filter(|call| matches!(call, Call::WarmUpOcr(_)))
-            .count()
-    });
-
-    assert_eq!(warm_ups, [0, 0]);
-}
-
-#[test]
-fn launch_warms_up_only_a_fixed_accurate_level() {
-    let choices = [
-        OcrLevelChoice::Automatic,
-        OcrLevelChoice::Fixed(OcrLevel::Fast),
-        OcrLevelChoice::Fixed(OcrLevel::Accurate),
-    ];
-
-    let warm_ups = choices.map(|choice| {
-        let mut harness = Harness::new(Settings {
-            screen_text: ScreenTextSettings {
-                ocr_level: choice,
-                ..ScreenTextSettings::default()
-            },
-            ..Settings::default()
-        });
-        harness.controller.on_launch(&mut harness.shell);
-        harness
-            .take_calls()
-            .contains(&Call::WarmUpOcr(OcrLevel::Accurate))
-    });
-
-    assert_eq!(warm_ups, [false, false, true]);
+    assert!(!harness.take_calls().contains(&Call::WarmUpOcr));
 }
 
 #[test]

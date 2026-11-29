@@ -197,23 +197,22 @@ These changes of the prompt did not ship:
 
 ### Level of the OCR
 
-- The menu of the level in the Copied and screen text pane (automatic, fast or accurate) shows only when the OCR of the platform has levels (`OcrLevels`). The automatic choice is the default (`OcrLevelChoice`).
-- A fixed level is the level of each OCR read. The choice of the user always wins.
-- The automatic choice picks the level of each OCR read from the times that the platform measures on the user's own computer (`OcrSpeed`, `Delivery::OcrTime`). The count of the processor cores does not count.
-  - On a platform whose OCR has levels (`OcrLevels::Selectable`), the first answer after which an OCR is due starts the warm-up of the accurate level (`App::start_ocr_warm_up`, `Shell::warm_up_ocr`). Thus only a user whose apps need an OCR loads the accurate level. On a platform with one level, the automatic choice reads at once, without a warm-up.
-  - While the warm-up runs, the automatic choice reads no OCR, and the screen text keeps the lines of the tree. Vision makes each other recognition of the process wait for the load of the accurate model: a fast read waited 27.5 s while a new program loaded it (`docs/macos.md`, "Screen text"). When the model is ready on the disk, the load takes about 70 ms.
-  - When the warm-up ends or fails, the session reads the screen again at its next key, because it read no OCR during the warm-up.
-  - After the warm-up, it reads at the accurate level while the 90th percentile of the 10 newest accurate reads is at most 250 ms (`ACCURATE_BUDGET`). The percentile rounds down to a kept time, so one slow read does not change the level, also after only 2 reads. Before the first accurate read, it also reads at the accurate level. The times are of the recognition only, without the capture.
-  - When the accurate reads are slower, it reads at the fast level. After each 20 fast reads, one read is at the accurate level again (`FAST_READS_BEFORE_TRIAL`). When that read is within the budget, the accurate level comes back, and the kept times start again from it. Thus a busy period of the computer does not keep the fast level until TypeAlike quits.
-  - When the warm-up fails, the automatic choice reads at the fast level.
-  - The load of the model does not count as a read. A slow computer thus pays the load once, off the reads, and then about one accurate read in 21.
-- The budget comes from the times of 5 captures with ground truth on an Apple M5 (2026-11-28):
+- The OCR of macOS always reads at the accurate level of Vision. The settings have no level of the OCR.
+- The reason is the languages. On macOS 27 (Vision revision 3), the fast level reads 6 languages, all in the Latin script: English, French, Italian, German, Spanish and Portuguese. The accurate level reads 33, among them Chinese, Japanese, Korean, Russian, Ukrainian, Arabic, Thai, Vietnamese, Hindi, Turkish and Polish. The list changes with the version of macOS (`supportedRecognitionLanguages`).
+- Measured on 2026-11-29 with one made-up line in each of 10 languages, drawn in the system font, with the options of TypeAlike (language correction and automatic detection of the language):
+  - The accurate level read English, Spanish, Russian, Ukrainian, Japanese, Chinese, Korean and Arabic without an error, except another apostrophe in Ukrainian.
+  - The fast level read English, but lost the accents of Spanish ("manana" for "mañana"). It gave no text for Japanese and Chinese, and Latin letters for Russian, Ukrainian, Korean and Arabic.
+  - Neither level read Greek or Hebrew.
+- The fast level also made more errors on made-up captures (2026-11-28): 34.5% of the words of 4 Ghostty windows ("r" read as "p"), against 2.3% at the accurate level, and 4.9% against 0% on 6 chat pages in Chrome. A misread word goes into the prompt and counts as a known word for the typo rule.
+- On a platform whose OCR loads a model before its first read (`OcrStart::AfterWarmUp`), the first answer after which an OCR is due starts the warm-up of the OCR (`App::start_ocr_warm_up`, `Shell::warm_up_ocr`). Thus only a user whose apps need an OCR loads the model. TypeAlike starts no warm-up when it starts. On a platform whose OCR reads at once, no warm-up runs.
+  - While the warm-up runs, TypeAlike reads no OCR, and the screen text keeps the lines of the tree (`OcrWarmUp`). Vision makes each other recognition of the process wait for the load of the accurate model: a read waited 27.5 s while a new program loaded it (`docs/macos.md`, "Screen text"). When the model is ready on the disk, the load takes about 70 ms.
+  - When the warm-up ends, also when it failed, the session reads the screen again at its next key, because it read no OCR during the warm-up (`Delivery::OcrWarmUpEnded`). After a failed warm-up, a read can load the model.
+- The cost of the accurate level, from 5 captures with ground truth on an Apple M5 (2026-11-28):
   - On a quiet computer, the accurate reads took 100 ms (median) and 148 ms (90th percentile), the fast reads 76 ms and 142 ms. The first read after the warm-up took 119 ms, and 206 ms for a whole Herdr window.
-  - While the suggestion model generated on the GPU, the accurate reads took 127 ms and 192 ms (at most 225 ms), the fast reads 94 ms and 164 ms. Thus the M5 keeps the accurate level in real use, with about 25% to spare.
-  - With `taskpolicy -b`, which keeps the process on the slow cores, the accurate reads took 342 ms and 471 ms, so that run reads at the fast level.
-  - With `taskpolicy -b`, the fast reads were not faster than the accurate reads: 367 ms (median) and 758 ms (90th percentile). The budget still picks the fast level there.
-  - `taskpolicy` slows only the processor, not the neural engine, so it is a weak stand-in for a slower Mac. The times of a slower Mac are not measured.
-- For a fixed accurate level, the controller asks the shell to load it when TypeAlike starts with it and when the user picks it. Its reads wait for the load.
+  - While the suggestion model generated on the GPU, the accurate reads took 127 ms and 192 ms (at most 225 ms), the fast reads 94 ms and 164 ms.
+  - While other programs compiled, an accurate read used 117 ms of CPU (median), and a fast read 75 ms.
+  - With `taskpolicy -b`, which keeps the process on the slow cores, the accurate reads took 342 ms and 471 ms, and the fast reads 367 ms and 758 ms. `taskpolicy` slows only the processor, not the neural engine, so it is a weak stand-in for a slower Mac. The times of a slower Mac are not measured.
+  - The screen reads run on a queue of their own, so a slow OCR does not delay a key. The session uses the stored screen text until the answer comes.
 
 ## Preparation of the prompt
 

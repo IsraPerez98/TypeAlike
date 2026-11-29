@@ -3,9 +3,9 @@
 use super::*;
 use typealike_core::settings::{
     EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, HistoryAccess, HistoryApp, HistoryScope,
-    IdleTimeout, KeptTexts, OcrLevel, OcrLevelChoice, PersonalizationSettings, PrivateWindowRule, ReplyWords,
-    ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SpellingSettings, SuggestionApp, SuggestionPlaces,
-    SuggestionSite, WordChoice,
+    IdleTimeout, KeptTexts, PersonalizationSettings, PrivateWindowRule, ReplyWords, ScreenTextAccess,
+    ScreenTextApp, ScreenTextSettings, SpellingSettings, SuggestionApp, SuggestionPlaces, SuggestionSite,
+    WordChoice,
 };
 
 fn model_file() -> ModelFile {
@@ -166,77 +166,25 @@ fn screen_text_reads_its_switch_and_its_apps() {
                     is_on: true,
                 },
             ],
-            ..ScreenTextSettings::default()
         })
     );
 }
 
 #[test]
-fn settings_file_without_an_ocr_level_reads_as_automatic() {
-    let json = r#"{ "screen_text": { "access": "allowed", "apps": [] } }"#;
+fn settings_file_with_the_ocr_level_of_an_older_version_still_loads() {
+    let json = r#"{ "screen_text": { "access": "denied", "apps": [], "ocr_choice": "fast", "ocr_level": "accurate" } }"#;
 
-    let level = parse(json).map(|settings| settings.screen_text.ocr_level).ok();
+    let access = parse(json).map(|settings| settings.screen_text.access).ok();
 
-    assert_eq!(level, Some(OcrLevelChoice::Automatic));
+    assert_eq!(access, Some(ScreenTextAccess::Denied));
 }
 
 #[test]
-fn old_fast_level_becomes_automatic_and_old_accurate_level_stays() {
-    let files = [
-        r#"{ "screen_text": { "access": "allowed", "apps": [], "ocr_level": "fast" } }"#,
-        r#"{ "screen_text": { "access": "allowed", "apps": [], "ocr_level": "accurate" } }"#,
-    ];
-
-    let levels = files.map(|json| parse(json).map(|settings| settings.screen_text.ocr_level).ok());
-
-    assert_eq!(
-        levels,
-        [
-            Some(OcrLevelChoice::Automatic),
-            Some(OcrLevelChoice::Fixed(OcrLevel::Accurate))
-        ]
-    );
-}
-
-#[test]
-fn ocr_choice_wins_over_the_old_level() {
-    let json = r#"{ "screen_text": { "access": "allowed", "apps": [], "ocr_choice": "fast", "ocr_level": "accurate" } }"#;
-
-    let level = parse(json).map(|settings| settings.screen_text.ocr_level).ok();
-
-    assert_eq!(level, Some(OcrLevelChoice::Fixed(OcrLevel::Fast)));
-}
-
-#[test]
-fn ocr_choice_survives_a_save_and_a_load() {
-    let choices = [
-        OcrLevelChoice::Automatic,
-        OcrLevelChoice::Fixed(OcrLevel::Fast),
-        OcrLevelChoice::Fixed(OcrLevel::Accurate),
-    ];
-
-    let loaded = choices.map(|ocr_level| {
-        let settings = Settings {
-            screen_text: ScreenTextSettings {
-                ocr_level,
-                ..ScreenTextSettings::default()
-            },
-            ..Settings::default()
-        };
-        parse(&to_json(&settings))
-            .map(|loaded| loaded.screen_text.ocr_level)
-            .ok()
-    });
-
-    assert_eq!(loaded, choices.map(Some));
-}
-
-#[test]
-fn saved_settings_hold_no_old_ocr_level() {
+fn saved_settings_hold_no_ocr_level() {
     let json = to_json(&Settings::default());
 
     assert!(
-        json.contains(r#""ocr_choice": "automatic""#) && !json.contains("ocr_level"),
+        !json.contains("ocr_choice") && !json.contains("ocr_level"),
         "{json}"
     );
 }

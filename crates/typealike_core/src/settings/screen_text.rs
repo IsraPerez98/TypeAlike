@@ -40,46 +40,6 @@ impl ScreenTextApp {
     }
 }
 
-/// How the OCR recognizes the text in a capture of a window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OcrLevel {
-    /// Fast, for clean text in a few languages.
-    Fast,
-    /// Slower, with fewer errors and more languages.
-    Accurate,
-}
-
-/// The level of the OCR that the user picks in the Copied and screen text pane.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum OcrLevelChoice {
-    /// TypeAlike reads at the Accurate level while its reads on this computer stay fast enough,
-    /// else at the Fast level.
-    #[default]
-    Automatic,
-    /// TypeAlike always reads at this level.
-    Fixed(OcrLevel),
-}
-
-impl OcrLevelChoice {
-    /// The level that the OCR loads when TypeAlike starts with this choice or the user picks it,
-    /// so that the first read does not wait for the load. The automatic choice loads the Accurate
-    /// level only before its first OCR read, and reads at the Fast level until the load ends.
-    ///
-    /// ```
-    /// use typealike_core::settings::{OcrLevel, OcrLevelChoice};
-    ///
-    /// assert_eq!(OcrLevelChoice::Fixed(OcrLevel::Accurate).level_to_warm_up(), Some(OcrLevel::Accurate));
-    /// assert_eq!(OcrLevelChoice::Automatic.level_to_warm_up(), None);
-    /// ```
-    #[must_use]
-    pub fn level_to_warm_up(self) -> Option<OcrLevel> {
-        match self {
-            Self::Fixed(OcrLevel::Accurate) => Some(OcrLevel::Accurate),
-            Self::Fixed(OcrLevel::Fast) | Self::Automatic => None,
-        }
-    }
-}
-
 /// Where TypeAlike reads the text near the text field on the screen.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ScreenTextSettings {
@@ -87,8 +47,6 @@ pub struct ScreenTextSettings {
     pub access: ScreenTextAccess,
     /// The apps where the user typed, in alphabetical order of their names.
     pub apps: Vec<ScreenTextApp>,
-    /// How the OCR recognizes the text of a window that gives no text.
-    pub ocr_level: OcrLevelChoice,
 }
 
 impl ScreenTextSettings {
@@ -188,7 +146,6 @@ mod tests {
                 screen_text_app("com.apple.mail", "Mail", false),
                 screen_text_app("com.1password.1password", "1Password", true),
             ],
-            ..ScreenTextSettings::default()
         };
 
         let allowed = ["com.apple.mail", "com.1password.1password", "com.apple.notes"]
@@ -202,7 +159,6 @@ mod tests {
         let settings = ScreenTextSettings {
             access: ScreenTextAccess::Denied,
             apps: vec![screen_text_app("com.apple.mail", "Mail", true)],
-            ..ScreenTextSettings::default()
         };
 
         let allowed = ["com.apple.mail", "com.apple.notes"].map(|app_id| settings.allows(app_id));
@@ -237,7 +193,6 @@ mod tests {
         let mut settings = ScreenTextSettings {
             access: ScreenTextAccess::Allowed,
             apps: vec![screen_text_app("com.apple.mail", "Mail", false)],
-            ..ScreenTextSettings::default()
         };
 
         let added = settings.add(&screen_text_app("com.apple.mail", "Mail", true));

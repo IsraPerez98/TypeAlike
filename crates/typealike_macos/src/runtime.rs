@@ -21,13 +21,13 @@ use typealike_core::controller::{
     GhostPlacement, GhostView, PlaygroundPage, Services, Shell, Startup, Timer,
 };
 use typealike_core::desktop::{
-    CopiedText, Desktop, EnergySaver, Field, OcrAvailability, OcrLevels, Permission, PermissionState,
+    CopiedText, Desktop, EnergySaver, Field, OcrAvailability, OcrStart, Permission, PermissionState,
     ScreenReadId, ScreenSource, Surroundings, Timestamp,
 };
 use typealike_core::diagnostics::Operation;
 use typealike_core::inference::Backend;
 use typealike_core::key::{BadgeClickFilter, Disposition, Key, ReleaseFilter};
-use typealike_core::settings::{ClipboardAccess, OcrLevel, Settings};
+use typealike_core::settings::{ClipboardAccess, Settings};
 use typealike_core::settings_window::view::{SettingsInput, SettingsView};
 use typealike_core::setup::SetupView;
 use typealike_core::setup::TrayPlace;
@@ -623,9 +623,9 @@ impl Desktop for AppKitShell {
         permissions::states()
     }
 
-    /// Vision reads at the level `.fast` or `.accurate`.
-    fn ocr_levels(&self) -> OcrLevels {
-        OcrLevels::Selectable
+    /// Vision loads the model of the Accurate level at the first recognition of a process.
+    fn ocr_start(&self) -> OcrStart {
+        OcrStart::AfterWarmUp
     }
 
     fn now(&self) -> Option<Timestamp> {
@@ -806,8 +806,8 @@ impl Shell for AppKitShell {
             .read(read, source, self.focus.frontmost_process());
     }
 
-    fn warm_up_ocr(&mut self, level: OcrLevel) {
-        self.ocr_warm_up.start_for(level);
+    fn warm_up_ocr(&mut self) {
+        self.ocr_warm_up.start();
     }
 
     fn ask_for_permission(&mut self, permission: Permission) {

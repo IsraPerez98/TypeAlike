@@ -130,8 +130,6 @@ pub enum RowIcon {
     Monitor,
     /// A person in a circle, for the access of TypeAlike to the text fields of other apps.
     Accessibility,
-    /// A gauge, for a choice between speed and accuracy.
-    Gauge,
     /// A clock with an arrow around it, for the earlier writing of the user.
     ClockArrow,
     /// A floppy disk, for what TypeAlike saves.

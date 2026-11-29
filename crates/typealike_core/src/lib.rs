@@ -15,7 +15,7 @@ pub mod inference;
 pub mod key;
 pub mod language;
 pub mod localization;
-mod ocr_speed;
+mod ocr_warm_up;
 mod place;
 mod private_window;
 mod prompt;

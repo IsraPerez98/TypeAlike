@@ -96,7 +96,6 @@ pub(super) fn row_glyph(icon: RowIcon) -> &'static str {
         RowIcon::Note => "\u{E70B}",
         RowIcon::Monitor => "\u{E7F4}",
         RowIcon::Accessibility => "\u{E776}",
-        RowIcon::Gauge => "\u{EC4A}",
         RowIcon::ClockArrow => "\u{E81C}",
         RowIcon::FloppyDisk => "\u{E74E}",
         RowIcon::Letters => "\u{E8D2}",

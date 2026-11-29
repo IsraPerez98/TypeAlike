@@ -8,14 +8,13 @@ use crate::engine::{Engine, Reaction, ScreenAnswer};
 use crate::excerpt::estimated_tokens;
 use crate::inference::{Backend, InferenceRequest};
 use crate::key::{Key, Press};
-use crate::settings::{OcrLevel, PromptPreparation, Settings, SuggestionLength};
+use crate::settings::{PromptPreparation, Settings, SuggestionLength};
 use crate::test_support::completion;
 
 use super::support::{FakeDesktop, engine_waiting_for, engine_with, press, request, request_with};
 
 const CHAT_APP: &str = "com.tinyspeck.slackmacgap";
-const FAST_OCR: OcrRead = OcrRead {
-    level: OcrLevel::Fast,
+const WINDOW_OCR: OcrRead = OcrRead {
     area: OcrArea::Window,
 };
 const MINUTE: u64 = 60;
@@ -480,7 +479,7 @@ fn ocr_read_starts_after_the_newest_read() {
     let mut engine = Engine::default();
     let read = engine.start_screen_read().expect("no session runs");
 
-    let ocr = engine.start_ocr_after(read, None, FAST_OCR);
+    let ocr = engine.start_ocr_after(read, None, WINDOW_OCR);
 
     assert!(ocr.is_some());
 }
@@ -491,7 +490,7 @@ fn no_ocr_read_starts_after_an_older_read() {
     let older = engine.start_screen_read().expect("no session runs");
     engine.start_screen_read();
 
-    let ocr = engine.start_ocr_after(older, None, FAST_OCR);
+    let ocr = engine.start_ocr_after(older, None, WINDOW_OCR);
 
     assert_eq!(ocr, None);
 }
@@ -501,10 +500,10 @@ fn no_ocr_read_starts_after_an_ocr_read() {
     let mut engine = Engine::default();
     let read = engine.start_screen_read().expect("no session runs");
     let ocr = engine
-        .start_ocr_after(read, None, FAST_OCR)
+        .start_ocr_after(read, None, WINDOW_OCR)
         .expect("the read is the newest");
 
-    let next = engine.start_ocr_after(ocr, None, FAST_OCR);
+    let next = engine.start_ocr_after(ocr, None, WINDOW_OCR);
 
     assert_eq!(next, None);
 }
@@ -513,7 +512,7 @@ fn no_ocr_read_starts_after_an_ocr_read() {
 fn answer_to_the_read_before_an_ocr_read_is_dropped() {
     let mut engine = Engine::default();
     let read = engine.start_screen_read().expect("no session runs");
-    engine.start_ocr_after(read, None, FAST_OCR);
+    engine.start_ocr_after(read, None, WINDOW_OCR);
 
     let answer = answer_read(&mut engine, read, Some(screen_with("Dinner at 7?")));
 

@@ -3,11 +3,11 @@
 use super::harness::{Call, Harness};
 use crate::controller::{Delivery, SCROLL_SETTLE_DELAY, Timer};
 use crate::desktop::{
-    FieldLabels, FieldText, OcrAvailability, OcrLevels, OcrRead, OcrTime, ScreenRead, ScreenReadId,
-    ScreenSource, ScreenText, Surroundings,
+    FieldLabels, FieldText, OcrAvailability, OcrStart, ScreenRead, ScreenReadId, ScreenSource, ScreenText,
+    Surroundings,
 };
 use crate::key::Key;
-use crate::settings::{OcrLevel, OcrLevelChoice, PromptPreparation, ScreenTextSettings, Settings};
+use crate::settings::{PromptPreparation, ScreenTextSettings, Settings};
 use crate::settings_window::view::{ControlId, SettingsInput};
 use crate::test_support::{mail_app, preparation_request};
 
@@ -37,23 +37,8 @@ fn first_key_in_a_text_field_reads_the_screen() {
     );
 }
 
-/// The calls of the controller after a screen answer without lines in Mail, with `settings` and
-/// the OCR times `ocr_times`.
-fn calls_after_an_empty_screen_answer(
-    settings: Settings,
-    levels: OcrLevels,
-    ocr_times: &[OcrTime],
-) -> Vec<Call> {
-    let mut harness = Harness::new(settings);
-    harness.shell.ocr = OcrAvailability::Ready;
-    harness.shell.ocr_levels = levels;
-    for &time in ocr_times {
-        harness
-            .controller
-            .on_delivery(Delivery::OcrTime(time), &mut harness.shell);
-    }
-    harness.focus_text_field_of("com.apple.mail", "Mail");
-    let read = harness.settle_input_to_read_screen();
+/// Gives the controller the answer to `read` without lines.
+fn answer_without_lines(harness: &mut Harness, read: ScreenReadId) {
     harness.controller.on_delivery(
         Delivery::Screen(ScreenRead {
             id: read,
@@ -62,22 +47,23 @@ fn calls_after_an_empty_screen_answer(
         }),
         &mut harness.shell,
     );
-    harness.take_calls()
 }
 
-fn fixed_level(level: OcrLevel) -> Settings {
-    Settings {
-        screen_text: ScreenTextSettings {
-            ocr_level: OcrLevelChoice::Fixed(level),
-            ..ScreenTextSettings::default()
-        },
-        ..Settings::default()
-    }
+/// The calls of the controller after a screen answer without lines in Mail, on a platform whose
+/// OCR starts at `start`.
+fn calls_after_an_empty_screen_answer(start: OcrStart) -> Vec<Call> {
+    let mut harness = Harness::new(Settings::default());
+    harness.shell.ocr = OcrAvailability::Ready;
+    harness.shell.ocr_start = start;
+    harness.focus_text_field_of("com.apple.mail", "Mail");
+    let read = harness.settle_input_to_read_screen();
+    answer_without_lines(&mut harness, read);
+    harness.take_calls()
 }
 
 #[test]
 fn screen_answer_without_lines_reads_the_screen_with_ocr() {
-    let calls = calls_after_an_empty_screen_answer(fixed_level(OcrLevel::Fast), OcrLevels::Selectable, &[]);
+    let calls = calls_after_an_empty_screen_answer(OcrStart::Immediate);
 
     assert!(
         matches!(calls[..], [Call::ReadScreen(_, ScreenSource::Ocr(_))]),
@@ -86,39 +72,10 @@ fn screen_answer_without_lines_reads_the_screen_with_ocr() {
 }
 
 #[test]
-fn first_ocr_of_the_automatic_choice_warms_up_the_accurate_level_and_reads_no_ocr() {
-    let calls = calls_after_an_empty_screen_answer(Settings::default(), OcrLevels::Selectable, &[]);
+fn first_ocr_after_a_warm_up_starts_the_warm_up_and_reads_no_ocr() {
+    let calls = calls_after_an_empty_screen_answer(OcrStart::AfterWarmUp);
 
-    assert!(
-        calls.contains(&Call::WarmUpOcr(OcrLevel::Accurate))
-            && !calls
-                .iter()
-                .any(|call| matches!(call, Call::ReadScreen(_, ScreenSource::Ocr(_)))),
-        "{calls:?}"
-    );
-}
-
-#[test]
-fn automatic_ocr_after_the_warm_up_reads_at_the_accurate_level() {
-    let calls = calls_after_an_empty_screen_answer(
-        Settings::default(),
-        OcrLevels::Selectable,
-        &[OcrTime::AccurateWarmedUp],
-    );
-
-    assert!(
-        matches!(
-            calls[..],
-            [Call::ReadScreen(
-                _,
-                ScreenSource::Ocr(OcrRead {
-                    level: OcrLevel::Accurate,
-                    ..
-                })
-            )]
-        ),
-        "{calls:?}"
-    );
+    assert_eq!(calls, [Call::WarmUpOcr]);
 }
 
 #[test]
@@ -179,51 +136,49 @@ fn key_read(harness: &mut Harness, key: Key) -> Option<ScreenReadId> {
     })
 }
 
-#[test]
-fn automatic_choice_of_an_ocr_with_one_level_reads_without_a_warm_up() {
-    let calls = calls_after_an_empty_screen_answer(Settings::default(), OcrLevels::One, &[]);
-
-    assert!(
-        matches!(calls[..], [Call::ReadScreen(_, ScreenSource::Ocr(_))]),
-        "{calls:?}"
-    );
-}
-
-/// Whether the key after the read of the first key reads the screen again, when the first answer
-/// starts the warm-up of the Accurate level and `end` then comes.
-fn key_reads_again_after(end: Option<OcrTime>) -> bool {
+/// A harness in Mail on a platform whose OCR reads after a warm-up, where the answer to the read of
+/// the first key had no lines and started the warm-up, and `deliveries` then came.
+fn harness_after_the_warm_up_start(deliveries: &[Delivery]) -> Harness {
     let mut harness = Harness::new(Settings::default());
     harness.shell.ocr = OcrAvailability::Ready;
-    harness.shell.ocr_levels = OcrLevels::Selectable;
+    harness.shell.ocr_start = OcrStart::AfterWarmUp;
     harness.focus_text_field_of("com.apple.mail", "Mail");
     let read = key_read(&mut harness, Key::Char('H')).expect("the first key reads the screen");
-    harness.controller.on_delivery(
-        Delivery::Screen(ScreenRead {
-            id: read,
-            text: None,
-            cursor: None,
-        }),
-        &mut harness.shell,
-    );
-    if let Some(time) = end {
+    answer_without_lines(&mut harness, read);
+    for delivery in deliveries {
         harness
             .controller
-            .on_delivery(Delivery::OcrTime(time), &mut harness.shell);
+            .on_delivery(delivery.clone(), &mut harness.shell);
     }
-    key_read(&mut harness, Key::Char('i')).is_some()
+    harness
 }
 
 #[test]
 fn key_after_the_end_of_the_ocr_warm_up_reads_the_screen_again() {
-    let ends = [
-        None,
-        Some(OcrTime::AccurateWarmedUp),
-        Some(OcrTime::AccurateWarmUpFailed),
+    let harnesses = [
+        harness_after_the_warm_up_start(&[]),
+        harness_after_the_warm_up_start(&[Delivery::OcrWarmUpEnded]),
     ];
 
-    let reads = ends.map(key_reads_again_after);
+    let reads = harnesses.map(|mut harness| key_read(&mut harness, Key::Char('i')).is_some());
 
-    assert_eq!(reads, [false, true, true]);
+    assert_eq!(reads, [false, true]);
+}
+
+#[test]
+fn answer_after_the_end_of_the_ocr_warm_up_reads_the_screen_with_ocr() {
+    let mut harness = harness_after_the_warm_up_start(&[Delivery::OcrWarmUpEnded]);
+    let read = key_read(&mut harness, Key::Char('i')).expect("the key after the warm-up reads the screen");
+
+    answer_without_lines(&mut harness, read);
+
+    let calls = harness.take_calls();
+    assert!(
+        calls
+            .iter()
+            .any(|call| matches!(call, Call::ReadScreen(_, ScreenSource::Ocr(_)))),
+        "{calls:?}"
+    );
 }
 
 #[test]

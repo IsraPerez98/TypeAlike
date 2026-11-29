@@ -3,21 +3,20 @@
 use super::fixtures::{FakeDesktop, MAIL, TextField, app_preparing_on_first_key, app_preparing_on_focus};
 use crate::app::{App, SettledWork, TrayCommand};
 use crate::desktop::{
-    Confidence, Field, OcrArea, OcrAvailability, OcrLevels, OcrRead, OcrTime, ScreenLine, ScreenRead,
-    ScreenReadId, ScreenRect, ScreenSource, ScreenText,
+    Confidence, Field, OcrArea, OcrAvailability, OcrStart, ScreenLine, ScreenRead, ScreenReadId, ScreenRect,
+    ScreenSource, ScreenText,
 };
 use crate::engine::Reaction;
 use crate::history::HistoryEntry;
 use crate::key::{Key, Press};
 use crate::settings::{
-    HistoryAccess, OcrLevel, OcrLevelChoice, PersonalizationSettings, PromptPreparation, ScreenTextAccess,
-    ScreenTextSettings, Settings,
+    HistoryAccess, PersonalizationSettings, PromptPreparation, ScreenTextAccess, ScreenTextSettings, Settings,
 };
 use crate::test_support::{completion, mail_app, preparation_request, suggestion_request};
 
 const MAIL_WITH_OCR: TextField = TextField {
     ocr: OcrAvailability::Ready,
-    ocr_levels: OcrLevels::Selectable,
+    ocr_start: OcrStart::AfterWarmUp,
     ..MAIL
 };
 
@@ -515,7 +514,7 @@ fn answer_without_lines_starts_an_ocr_read() {
     );
 }
 
-/// The step of the warm-up of the Accurate level before an answer that needs an OCR.
+/// The step of the warm-up of the OCR before an answer that needs an OCR.
 #[derive(Clone, Copy)]
 enum WarmUp {
     NotStarted,
@@ -523,9 +522,8 @@ enum WarmUp {
     Ended,
 }
 
-/// The level of the OCR read after an answer without lines, with the automatic choice at the
-/// step `warm_up`, or `None` when no OCR read starts.
-fn automatic_ocr_level(warm_up: WarmUp) -> Option<OcrLevel> {
+/// Whether an answer without lines starts an OCR read at the step `warm_up` of the warm-up.
+fn starts_ocr_read_at(warm_up: WarmUp) -> bool {
     let mut app = App::new();
     app.use_settings(&Settings::default());
     let read = screen_read(&mut app);
@@ -534,75 +532,46 @@ fn automatic_ocr_level(warm_up: WarmUp) -> Option<OcrLevel> {
         app.start_ocr_warm_up(&answer, &MAIL_WITH_OCR);
     }
     if matches!(warm_up, WarmUp::Ended) {
-        app.on_ocr_time(OcrTime::AccurateWarmedUp);
+        app.on_ocr_warm_up_end();
     }
-    match app.on_screen_read(answer, &MAIL_WITH_OCR) {
+    matches!(
+        app.on_screen_read(answer, &MAIL_WITH_OCR),
         Some(SettledWork::ReadScreen {
-            source: ScreenSource::Ocr(ocr),
+            source: ScreenSource::Ocr(_),
             ..
-        }) => Some(ocr.level),
-        _ => None,
-    }
+        })
+    )
 }
 
 #[test]
-fn automatic_ocr_reads_nothing_while_the_accurate_level_loads() {
+fn ocr_reads_nothing_while_its_warm_up_runs() {
     let steps = [WarmUp::NotStarted, WarmUp::Started, WarmUp::Ended];
 
-    let levels = steps.map(automatic_ocr_level);
+    let reads = steps.map(starts_ocr_read_at);
 
-    assert_eq!(levels, [Some(OcrLevel::Fast), None, Some(OcrLevel::Accurate)]);
+    assert_eq!(reads, [true, false, true]);
 }
 
 #[test]
-fn ocr_warm_up_starts_only_after_an_answer_that_needs_an_ocr() {
+fn ocr_warm_up_starts_once_after_an_answer_that_needs_an_ocr() {
     let mut app = App::new();
     app.use_settings(&Settings::default());
     let read = screen_read(&mut app);
     let message = "word ".repeat(40);
-
-    let one_level = TextField {
-        ocr_levels: OcrLevels::One,
+    let immediate_ocr = TextField {
+        ocr_start: OcrStart::Immediate,
         ..MAIL_WITH_OCR
     };
 
     let starts = [
         app.start_ocr_warm_up(&answer_with(read, &message), &MAIL_WITH_OCR),
         app.start_ocr_warm_up(&answer(read), &MAIL),
-        app.start_ocr_warm_up(&answer(read), &one_level),
+        app.start_ocr_warm_up(&answer(read), &immediate_ocr),
+        app.start_ocr_warm_up(&answer(read), &MAIL_WITH_OCR),
         app.start_ocr_warm_up(&answer(read), &MAIL_WITH_OCR),
     ];
 
-    assert_eq!(starts, [None, None, None, Some(OcrLevel::Accurate)]);
-}
-
-#[test]
-fn ocr_read_uses_the_level_of_the_settings() {
-    let mut app = App::new();
-    app.use_settings(&Settings {
-        screen_text: ScreenTextSettings {
-            ocr_level: OcrLevelChoice::Fixed(OcrLevel::Accurate),
-            ..ScreenTextSettings::default()
-        },
-        ..Settings::default()
-    });
-    let read = screen_read(&mut app);
-
-    let work = app.on_screen_read(answer(read), &MAIL_WITH_OCR);
-
-    assert!(
-        matches!(
-            work,
-            Some(SettledWork::ReadScreen {
-                source: ScreenSource::Ocr(OcrRead {
-                    level: OcrLevel::Accurate,
-                    ..
-                }),
-                ..
-            })
-        ),
-        "{work:?}"
-    );
+    assert_eq!(starts, [false, false, false, true, false]);
 }
 
 /// Returns the area of the OCR read that an answer without lines starts in `place`.

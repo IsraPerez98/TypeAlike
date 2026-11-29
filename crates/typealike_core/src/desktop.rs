@@ -9,8 +9,6 @@ pub use text_color::{GHOST_TEXT_ALPHA, TextColor};
 use std::fmt;
 use std::time::Duration;
 
-use crate::settings::OcrLevel;
-
 /// The most characters before the caret that a platform reads: the most that a session keeps on
 /// any backend. A suggestion uses fewer, because the text drops its oldest characters when it
 /// reaches the limit of the backend.
@@ -257,8 +255,6 @@ pub enum ScreenSource {
 /// How the platform reads the screen with OCR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OcrRead {
-    /// The level of the OCR.
-    pub level: OcrLevel,
     /// The part of the window that the OCR reads.
     pub area: OcrArea,
 }
@@ -275,25 +271,6 @@ pub enum OcrArea {
     /// Only the focused field, for a field that shows its text only on the screen, such as a
     /// pane of a terminal: not the other panes of a split or the title of the window.
     Field,
-}
-
-/// A time that the platform measured on its OCR. The automatic level of the OCR comes from these
-/// times on the user's own computer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OcrTime {
-    /// The warm-up of the Accurate level ended, so a read at that level no longer waits for the
-    /// load of its model.
-    AccurateWarmedUp,
-    /// The warm-up of the Accurate level failed, so a read at that level can still wait for the
-    /// load of its model.
-    AccurateWarmUpFailed,
-    /// The OCR recognized the text of a capture at `level` in `duration`, without the capture.
-    Read {
-        /// The level of the recognition.
-        level: OcrLevel,
-        /// The time of the recognition.
-        duration: Duration,
-    },
 }
 
 /// Whether the platform can read the screen with OCR now.
@@ -361,13 +338,15 @@ pub enum FullScreenActivity {
     InFront,
 }
 
-/// The recognition levels that the OCR of the platform has.
+/// When the OCR of the platform can read after TypeAlike starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OcrLevels {
-    /// The OCR has one level, so the user does not pick a level.
-    One,
-    /// The user picks the level of the OCR: [`OcrLevel::Fast`] or [`OcrLevel::Accurate`].
-    Selectable,
+pub enum OcrStart {
+    /// The OCR reads at once.
+    Immediate,
+    /// The first read loads a model, which can take seconds, and each other read waits for that
+    /// load. A warm-up loads the model before the reads
+    /// ([`Shell::warm_up_ocr`](crate::controller::Shell::warm_up_ocr)).
+    AfterWarmUp,
 }
 
 /// The text near the focused field on the screen, from one read of the focused window.
@@ -557,10 +536,10 @@ pub trait Desktop {
         OcrAvailability::Unsupported
     }
 
-    /// Tells which recognition levels the OCR of the platform has. A platform whose OCR has one
-    /// level, or that has no OCR, keeps this default.
-    fn ocr_levels(&self) -> OcrLevels {
-        OcrLevels::One
+    /// Tells when the OCR of the platform can read. A platform whose OCR reads at once, or that
+    /// has no OCR, keeps this default.
+    fn ocr_start(&self) -> OcrStart {
+        OcrStart::Immediate
     }
 
     /// Tells the state of each permission that the OS asks the user for, in the order of the

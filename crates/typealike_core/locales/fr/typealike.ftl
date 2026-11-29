@@ -204,11 +204,6 @@ screen-text-clipboard = Utiliser le texte copié
 screen-text-clipboard-description = Les suggestions peuvent utiliser le texte que vous copiez. TypeAlike le lit seulement pendant que vous utilisez un champ de texte, et ne l’enregistre pas.
 screen-text-switch = Utiliser le texte de l’écran
 screen-text-switch-description = TypeAlike lit le texte de l’écran dans chaque app dont l’option est activée dans la liste ci-dessous.
-screen-text-recognition = Reconnaissance de texte
-screen-text-recognition-description = Quand TypeAlike ne peut pas obtenir le texte d’une fenêtre, il le lit dans une image de la fenêtre. « Rapide » lit l’allemand, l’anglais, l’espagnol, le français, l’italien et le portugais. « Précis » lit plus de langues avec moins d’erreurs, mais il est plus lent. « Automatique » utilise « Précis » quand cet ordinateur est assez rapide.
-screen-text-recognition-automatic = Automatique (recommandé)
-screen-text-recognition-fast = Rapide
-screen-text-recognition-accurate = Précis
 screen-text-permission = Certaines apps ne donnent pas leur texte à TypeAlike. Pour lire leur texte dans une image de la fenêtre, TypeAlike a besoin de l’autorisation Enregistrement de l’écran et des sons du système.
 screen-text-open-system-settings = Ouvrir Réglages Système
 

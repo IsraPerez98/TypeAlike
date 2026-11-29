@@ -1,17 +1,12 @@
 //! The Copied and screen text pane of the settings window: where suggestions can use the text near the text
 //! field on the screen.
 
-use crate::desktop::{OcrAvailability, OcrLevels};
+use crate::desktop::OcrAvailability;
 use crate::localization::Translations;
-use crate::settings::{
-    OcrLevel, OcrLevelChoice, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SuggestionPlaces,
-};
-use crate::settings_window::controls::{
-    MenuText, SUGGESTED_APPS_FOOTER, app_list_section, picker, replace_if_changed,
-};
+use crate::settings::{ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SuggestionPlaces};
+use crate::settings_window::controls::{SUGGESTED_APPS_FOOTER, app_list_section, replace_if_changed};
 use crate::settings_window::view::{
-    AppSwitch, Button, ControlId, Message, Page, PageIcon, Picker, Row, RowIcon, Section, SettingsInput,
-    Switch,
+    AppSwitch, Button, ControlId, Message, Page, PageIcon, Row, RowIcon, Section, SettingsInput, Switch,
 };
 
 /// Something the user did in the Copied and screen text pane.
@@ -28,25 +23,11 @@ pub enum ScreenTextAction {
     },
     /// Asked for the permission that the OCR needs.
     AskForOcrPermission,
-    /// Picked this level of the OCR.
-    SelectOcrLevel(OcrLevelChoice),
 }
 
 pub(crate) const SCREEN_TEXT: &str = "screen-text";
 const APP_SWITCH_PREFIX: &str = "screen-text-app:";
 const OCR_PERMISSION: &str = "screen-text-ocr-permission";
-pub(crate) const OCR_LEVEL: &str = "screen-text-ocr-level";
-const OCR_LEVEL_CHOICES: [(OcrLevelChoice, &str); 3] = [
-    (OcrLevelChoice::Automatic, "screen-text-recognition-automatic"),
-    (
-        OcrLevelChoice::Fixed(OcrLevel::Fast),
-        "screen-text-recognition-fast",
-    ),
-    (
-        OcrLevelChoice::Fixed(OcrLevel::Accurate),
-        "screen-text-recognition-accurate",
-    ),
-];
 
 /// State of the Copied and screen text pane: the main switch and the switch of each app.
 ///
@@ -98,9 +79,6 @@ impl ScreenTextPane {
                 replace_if_changed(&mut app.is_on, is_on)
             }
             ScreenTextAction::AskForOcrPermission => false,
-            ScreenTextAction::SelectOcrLevel(level) => {
-                replace_if_changed(&mut self.settings.ocr_level, level)
-            }
         }
     }
 
@@ -111,9 +89,6 @@ impl ScreenTextPane {
             SettingsInput::Pressed(id) if id.as_str() == OCR_PERMISSION => {
                 Some(ScreenTextAction::AskForOcrPermission)
             }
-            SettingsInput::Picked { id, index } if id.as_str() == OCR_LEVEL => OCR_LEVEL_CHOICES
-                .get(*index)
-                .map(|&(level, _)| ScreenTextAction::SelectOcrLevel(level)),
             SettingsInput::Toggled { id, is_on } if id.as_str() == SCREEN_TEXT => {
                 Some(ScreenTextAction::SwitchScreenText(if *is_on {
                     ScreenTextAccess::Allowed
@@ -132,15 +107,13 @@ impl ScreenTextPane {
         }
     }
 
-    /// Returns the page that the pane shows now, with the texts of `translations`. It has the menu
-    /// of the OCR level when the platform has an OCR whose `levels` the user picks, and a note that
-    /// tells how to give the permission when `ocr` needs it. The switch of an app is dimmed while
+    /// Returns the page that the pane shows now, with the texts of `translations`. It has a note
+    /// that tells how to give the permission when `ocr` needs it. The switch of an app is dimmed while
     /// `suggestion_places` turns its suggestions off.
     #[must_use]
     pub fn page(
         &self,
         ocr: OcrAvailability,
-        levels: OcrLevels,
         suggestion_places: &SuggestionPlaces,
         translations: &Translations,
     ) -> Page {
@@ -153,9 +126,7 @@ impl ScreenTextPane {
             is_on: is_allowed,
             note: None,
         });
-        let has_level_menu = ocr != OcrAvailability::Unsupported && levels == OcrLevels::Selectable;
-        let ocr_level = has_level_menu.then(|| Row::Picker(self.ocr_level_picker(translations)));
-        let main_section = Section::new([Some(main_switch), ocr_level].into_iter().flatten().collect());
+        let main_section = Section::new(vec![main_switch]);
         let needs_permission = is_allowed && ocr == OcrAvailability::NotPermitted;
         let permission_note = needs_permission.then(|| {
             Section::new(vec![Row::Message(Message {
@@ -184,19 +155,6 @@ impl ScreenTextPane {
         }
     }
 
-    fn ocr_level_picker(&self, translations: &Translations) -> Picker {
-        let text = MenuText {
-            id: OCR_LEVEL,
-            icon: RowIcon::Gauge,
-            label: "screen-text-recognition",
-            description: "screen-text-recognition-description",
-        };
-        Picker {
-            is_enabled: self.settings.access == ScreenTextAccess::Allowed,
-            ..picker(text, &OCR_LEVEL_CHOICES, self.settings.ocr_level, translations)
-        }
-    }
-
     /// The switch of each app, dimmed while the main switch is off or `suggestion_places` turns
     /// the suggestions of the app off.
     fn app_rows(&self, is_allowed: bool, suggestion_places: &SuggestionPlaces) -> Vec<Row> {
@@ -220,22 +178,10 @@ impl ScreenTextPane {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings_window::view::ChoiceText;
     use crate::test_support::{english, screen_text_app, suggestion_app, toggled};
 
     fn pane_with(access: ScreenTextAccess, apps: Vec<ScreenTextApp>) -> ScreenTextPane {
-        ScreenTextPane::new(ScreenTextSettings {
-            access,
-            apps,
-            ..ScreenTextSettings::default()
-        })
-    }
-
-    fn ocr_level_picker(page: &Page) -> Option<&Picker> {
-        match page.row(OCR_LEVEL) {
-            Some(Row::Picker(picker)) => Some(picker),
-            _ => None,
-        }
+        ScreenTextPane::new(ScreenTextSettings { access, apps })
     }
 
     fn app_switches(page: &Page) -> Vec<&AppSwitch> {
@@ -256,12 +202,7 @@ mod tests {
             vec![screen_text_app("com.apple.mail", "Mail", false)],
         );
 
-        let shown = pane.page(
-            OcrAvailability::Ready,
-            OcrLevels::Selectable,
-            &SuggestionPlaces::default(),
-            &english(),
-        );
+        let shown = pane.page(OcrAvailability::Ready, &SuggestionPlaces::default(), &english());
 
         assert_eq!(
             (shown.row(SCREEN_TEXT), app_switches(&shown)),
@@ -295,12 +236,7 @@ mod tests {
             vec![screen_text_app("com.apple.mail", "Mail", true)],
         );
 
-        let shown = pane.page(
-            OcrAvailability::Ready,
-            OcrLevels::Selectable,
-            &SuggestionPlaces::default(),
-            &english(),
-        );
+        let shown = pane.page(OcrAvailability::Ready, &SuggestionPlaces::default(), &english());
 
         assert_eq!(
             app_switches(&shown)
@@ -325,7 +261,7 @@ mod tests {
             ..SuggestionPlaces::default()
         };
 
-        let shown = pane.page(OcrAvailability::Ready, OcrLevels::Selectable, &places, &english());
+        let shown = pane.page(OcrAvailability::Ready, &places, &english());
 
         assert_eq!(
             app_switches(&shown)
@@ -340,12 +276,7 @@ mod tests {
     fn empty_list_says_that_it_has_no_apps() {
         let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
 
-        let shown = pane.page(
-            OcrAvailability::Ready,
-            OcrLevels::Selectable,
-            &SuggestionPlaces::default(),
-            &english(),
-        );
+        let shown = pane.page(OcrAvailability::Ready, &SuggestionPlaces::default(), &english());
 
         assert_eq!(
             shown.sections[1].rows,
@@ -373,7 +304,6 @@ mod tests {
 
         let shown = pane.page(
             OcrAvailability::NotPermitted,
-            OcrLevels::Selectable,
             &SuggestionPlaces::default(),
             &english(),
         );
@@ -398,21 +328,14 @@ mod tests {
         let off = pane_with(ScreenTextAccess::Denied, Vec::new());
 
         let pages = [
-            ready.page(
-                OcrAvailability::Ready,
-                OcrLevels::Selectable,
-                &SuggestionPlaces::default(),
-                &english(),
-            ),
+            ready.page(OcrAvailability::Ready, &SuggestionPlaces::default(), &english()),
             ready.page(
                 OcrAvailability::Unsupported,
-                OcrLevels::Selectable,
                 &SuggestionPlaces::default(),
                 &english(),
             ),
             off.page(
                 OcrAvailability::NotPermitted,
-                OcrLevels::Selectable,
                 &SuggestionPlaces::default(),
                 &english(),
             ),
@@ -513,105 +436,6 @@ mod tests {
         let changes = actions.map(|action| pane.on_action(action));
 
         assert_eq!(changes, [false; 3]);
-    }
-
-    #[test]
-    fn ocr_level_menu_shows_automatic_as_the_recommended_default() {
-        let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
-
-        let shown = pane.page(
-            OcrAvailability::Ready,
-            OcrLevels::Selectable,
-            &SuggestionPlaces::default(),
-            &english(),
-        );
-
-        assert_eq!(
-            shown.sections[0].rows.get(1),
-            Some(&Row::Picker(Picker {
-                id: ControlId::new(OCR_LEVEL),
-                icon: RowIcon::Gauge,
-                label: "Text recognition".to_owned(),
-                description:
-                    "When TypeAlike cannot get the text of a window, it reads the text from an image \
-                     of the window. “Fast” reads English, French, German, Italian, Portuguese and Spanish. \
-                     “Accurate” reads more languages with fewer errors, but it is slower. \
-                     “Automatic” uses “Accurate” when this computer is fast enough."
-                        .to_owned(),
-                choices: vec![
-                    "Automatic (recommended)".to_owned(),
-                    "Fast".to_owned(),
-                    "Accurate".to_owned()
-                ],
-                choice_text: ChoiceText::Label,
-                selected: 0,
-                is_enabled: true,
-                note: None,
-            }))
-        );
-    }
-
-    #[test]
-    fn picking_accurate_selects_the_accurate_level() {
-        let mut pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
-        let action = pane
-            .action_for(&SettingsInput::Picked {
-                id: ControlId::new(OCR_LEVEL),
-                index: 2,
-            })
-            .expect("the menu has a third entry");
-
-        let is_changed = pane.on_action(action);
-
-        assert_eq!(
-            (is_changed, pane.settings().ocr_level),
-            (true, OcrLevelChoice::Fixed(OcrLevel::Accurate))
-        );
-    }
-
-    #[test]
-    fn ocr_level_menu_is_dimmed_when_screen_text_is_off() {
-        let pane = pane_with(ScreenTextAccess::Denied, Vec::new());
-
-        let shown = pane.page(
-            OcrAvailability::Ready,
-            OcrLevels::Selectable,
-            &SuggestionPlaces::default(),
-            &english(),
-        );
-
-        assert_eq!(
-            ocr_level_picker(&shown).map(|picker| picker.is_enabled),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn page_without_ocr_has_no_ocr_level_menu() {
-        let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
-
-        let shown = pane.page(
-            OcrAvailability::Unsupported,
-            OcrLevels::Selectable,
-            &SuggestionPlaces::default(),
-            &english(),
-        );
-
-        assert_eq!(ocr_level_picker(&shown), None);
-    }
-
-    #[test]
-    fn ocr_with_one_level_has_no_ocr_level_menu() {
-        let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
-
-        let shown = pane.page(
-            OcrAvailability::Ready,
-            OcrLevels::One,
-            &SuggestionPlaces::default(),
-            &english(),
-        );
-
-        assert_eq!(ocr_level_picker(&shown), None);
     }
 
     #[test]

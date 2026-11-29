@@ -19,7 +19,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
   - The setup is to do (`Setup::Needed`).
   - On Windows, the backend is the GPU backend of the build (`typealike_llm::DEFAULT_BACKEND`: CUDA, else Vulkan, else the CPU). A build without `vulkan` and `cuda` thus starts on the CPU and recommends the model for the CPU.
 - A file of an older version without `setup` counts as finished, and a file without `updates` has automatic updates.
-- A file of an older version has the level of the OCR in `ocr_level` and no `ocr_choice`. Its `accurate` stays. Its `fast` becomes the automatic choice, because older versions also saved `fast`, the old default, for a user who never picked a level.
+- A file of an older version can have the level of the OCR in `ocr_choice` or `ocr_level`. TypeAlike ignores these keys, and the next save drops them, because the OCR always reads at the accurate level (`docs/core/prompt.md`, "Level of the OCR").
 - A damaged settings file, or a file that TypeAlike cannot read, also gives the settings of the first start.
   - The next save first copies the file to `settings.json.backup`. A save after that keeps the copy. A newer copy replaces an older one.
 - A settings file that starts with a UTF-8 byte order mark (BOM) loads as the same file without the BOM.
@@ -50,11 +50,6 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - The last section of the General pane has "Reset all settings", which needs a second press (`ResetPress`, as "Delete all earlier writing").
 - Any other input cancels the first press.
 - A reset gives each pane the settings of the first start (`SettingsStore::first_start_settings`), keeps the suggestion model and the downloaded models and the earlier writing, and opens the setup at its first step.
-
-## Copied and screen text pane
-
-- The menu "Text recognition" sets the level of the OCR, for a window that gives no text: "Automatic (recommended)", "Fast" or "Accurate". It shows only when the OCR of the platform has levels, and it is dimmed while the screen text switch is off.
-- "Automatic" uses the accurate level when the OCR on this computer is fast enough (`docs/core/prompt.md`, "Level of the OCR").
 
 ## Energy saving pane and stops
 

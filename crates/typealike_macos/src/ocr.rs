@@ -25,10 +25,9 @@ use objc2_screen_capture_kit::{
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
 use typealike_core::controller::{Delivery, DeliverySink};
 use typealike_core::desktop::{
-    Confidence, CursorLook, EnergySaver, OcrArea, OcrAvailability, OcrRead, OcrTime, PixelColor, ScreenLine,
+    Confidence, CursorLook, EnergySaver, OcrArea, OcrAvailability, OcrRead, PixelColor, ScreenLine,
     ScreenPixels, ScreenRect, ScreenText,
 };
-use typealike_core::settings::OcrLevel;
 
 use crate::accessibility::{self, ROLE_ATTRIBUTE, WEB_AREA_ROLE, WINDOW_ATTRIBUTE, WINDOW_ROLE};
 use crate::energy_saver;
@@ -109,10 +108,10 @@ pub(crate) fn ask_for_permission() {
 }
 
 /// The OCR of the focused window. It keeps the lines of its last OCR, so that a capture with the
-/// same pixels at the same level needs no other OCR.
+/// same pixels needs no other OCR.
+#[derive(Default)]
 pub(crate) struct Ocr {
     last: Option<Recognition>,
-    deliver: DeliverySink,
 }
 
 /// The lines of one OCR of a window.
@@ -121,12 +120,11 @@ struct Recognition {
     lines: Vec<RecognizedLine>,
 }
 
-/// What gives the lines of an OCR: the window, the hash of its pixels and the level.
+/// What gives the lines of an OCR: the window and the hash of its pixels.
 #[derive(PartialEq, Eq)]
 struct RecognitionInput {
     window: u32,
     pixels_hash: u64,
-    level: OcrLevel,
 }
 
 /// A line that the OCR recognized, with its frame in points from the top left corner of the band.
@@ -145,14 +143,8 @@ struct Capture {
 }
 
 impl Ocr {
-    /// Creates the OCR, which gives the time of each recognition to `deliver`, for the automatic
-    /// level of core.
-    pub(crate) fn new(deliver: DeliverySink) -> Self {
-        Self { last: None, deliver }
-    }
-
     /// Reads the text near the focused field of the app of `process` from a capture of the area
-    /// of `ocr` in its window, at the level of `ocr`. `None` for a password field, or when the
+    /// of `ocr` in its window. `None` for a password field, or when the
     /// capture or the OCR fails.
     /// A field that shows its text only on the screen and gives no caret also gets the look at its
     /// block cursor in the same capture.
@@ -161,18 +153,18 @@ impl Ocr {
             return (None, None);
         };
         let field_window = FieldWindow::of(&field, ocr.area);
-        let mut run = OcrRun::new(ocr);
+        let mut run = OcrRun::default();
         let started = Instant::now();
         let capture = capture_band(process, field_window);
         run.capture = Some(started.elapsed());
         let cursor = capture.as_ref().and_then(|capture| cursor_look(capture, &field));
         let text = capture.and_then(|capture| self.recognize_capture(&capture, &field, &mut run));
-        run.log();
+        run.log(ocr.area);
         (text, cursor)
     }
 
-    /// Recognizes the text of `capture` around `field` unless the last OCR had the same pixels at
-    /// the same level. Notes the time of each step in `run`.
+    /// Recognizes the text of `capture` around `field` unless the last OCR had the same pixels.
+    /// Notes the time of each step in `run`.
     fn recognize_capture(
         &mut self,
         capture: &Capture,
@@ -188,19 +180,13 @@ impl Ocr {
         let input = RecognitionInput {
             window: capture.window,
             pixels_hash: pixels_hash(capture, typing_area)?,
-            level: run.ocr.level,
         };
         run.hash = Some(hash_started.elapsed());
         run.is_unchanged = self.last.as_ref().is_some_and(|last| last.input == input);
         if !run.is_unchanged {
             let vision_started = Instant::now();
-            let lines = recognize(&capture.image, capture.band.size, run.ocr.level);
-            let vision = vision_started.elapsed();
-            run.vision = Some(vision);
-            (self.deliver)(Delivery::OcrTime(OcrTime::Read {
-                level: run.ocr.level,
-                duration: vision,
-            }));
+            let lines = recognize(&capture.image, capture.band.size);
+            run.vision = Some(vision_started.elapsed());
             self.last = Some(Recognition { lines: lines?, input });
         }
         let lines = &self.last.as_ref()?.lines;
@@ -234,15 +220,14 @@ fn cursor_look(capture: &Capture, field: &FocusedField) -> Option<CursorLook> {
 }
 
 /// The steps of one OCR and their times, for the logs. A step that did not run has no value.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct OcrRun {
-    ocr: OcrRead,
     /// The time of the capture by `ScreenCaptureKit`, also when it failed.
     capture: Option<Duration>,
     /// The width and the height of the captured image, in pixels.
     pixels: Option<(usize, usize)>,
     hash: Option<Duration>,
-    /// Whether the last OCR had the same pixels at the same level, so that Vision did not run.
+    /// Whether the last OCR had the same pixels, so that Vision did not run.
     is_unchanged: bool,
     /// The time of the recognition by Vision, also when it failed.
     vision: Option<Duration>,
@@ -250,26 +235,14 @@ struct OcrRun {
 }
 
 impl OcrRun {
-    fn new(ocr: OcrRead) -> Self {
-        Self {
-            ocr,
-            capture: None,
-            pixels: None,
-            hash: None,
-            is_unchanged: false,
-            vision: None,
-            lines: None,
-        }
-    }
-
-    /// Writes the run to the log and, with the `suggestion-log` feature, to the suggestion log.
-    fn log(&self) {
-        tracing::debug!(run = ?self, "OCR read");
+    /// Writes the run of an OCR of `area` to the log and, with the `suggestion-log` feature, to the
+    /// suggestion log.
+    fn log(&self, area: OcrArea) {
+        tracing::debug!(?area, run = ?self, "OCR read");
         #[cfg(feature = "suggestion-log")]
         tracing::info!(
             target: typealike_core::SUGGESTION_LOG_TARGET,
-            level = ?self.ocr.level,
-            area = ?self.ocr.area,
+            ?area,
             capture_ms = self.capture.map(milliseconds),
             width = self.pixels.map(|(width, _)| width),
             height = self.pixels.map(|(_, height)| height),
@@ -288,7 +261,7 @@ fn milliseconds(duration: Duration) -> f64 {
 }
 
 /// The warm-up of the Accurate level, once in each process. Vision loads the model of that level
-/// at the first recognition of a process, which took close to a minute in a new build.
+/// at the first recognition of a process, which took about 24 s in a new build.
 pub(crate) struct AccurateWarmUp {
     is_started: bool,
     deliver: DeliverySink,
@@ -303,36 +276,32 @@ impl AccurateWarmUp {
         }
     }
 
-    /// Starts the warm-up the first time that `level` is Accurate, on a queue with a low priority
-    /// and off the thread of the screen reads.
-    pub(crate) fn start_for(&mut self, level: OcrLevel) {
-        if self.is_due_for(level) {
+    /// Starts the warm-up the first time, on a queue with a low priority and off the thread of
+    /// the screen reads. It tells `deliver` when it ends, also when it failed.
+    pub(crate) fn start(&mut self) {
+        if self.is_due() {
             let deliver = Arc::clone(&self.deliver);
             DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility))
-                .exec_async(move || warm_up_accurate(&deliver));
+                .exec_async(move || {
+                    warm_up_accurate();
+                    deliver(Delivery::OcrWarmUpEnded);
+                });
         }
     }
 
-    /// Tells whether the warm-up starts for `level`, and then counts it as started.
-    fn is_due_for(&mut self, level: OcrLevel) -> bool {
-        let is_due = level == OcrLevel::Accurate && !self.is_started;
-        self.is_started |= is_due;
-        is_due
+    /// Tells whether the warm-up starts now, and then counts it as started.
+    fn is_due(&mut self) -> bool {
+        !std::mem::replace(&mut self.is_started, true)
     }
 }
 
 /// Recognizes the letters of a small image at the Accurate level, so that Vision loads its model,
-/// and tells `deliver` when it ends. A recognition without lines can leave the model unloaded, so
+/// and tells whether the model loaded. A recognition without lines can leave the model unloaded, so
 /// it counts as failed.
-fn warm_up_accurate(deliver: &DeliverySink) {
+fn warm_up_accurate() -> bool {
     let started = Instant::now();
-    let lines = warm_up_image().and_then(|image| recognize(&image, CGSize::ZERO, OcrLevel::Accurate));
+    let lines = warm_up_image().and_then(|image| recognize(&image, CGSize::ZERO));
     let is_loaded = lines.as_ref().is_some_and(|lines| !lines.is_empty());
-    deliver(Delivery::OcrTime(if is_loaded {
-        OcrTime::AccurateWarmedUp
-    } else {
-        OcrTime::AccurateWarmUpFailed
-    }));
     tracing::debug!(
         duration = ?started.elapsed(),
         lines = lines.as_ref().map(Vec::len),
@@ -345,6 +314,7 @@ fn warm_up_accurate(deliver: &DeliverySink) {
         lines = lines.as_ref().map(Vec::len),
         "warmed up OCR"
     );
+    is_loaded
 }
 
 /// Makes the image of the warm-up from [`warm_up_pixels`].
@@ -824,14 +794,12 @@ fn colors_at_points(
     Some(colors)
 }
 
-/// Recognizes the lines of text in `image`, which shows `size` points of the screen, at `level`.
-fn recognize(image: &CGImage, size: CGSize, level: OcrLevel) -> Option<Vec<RecognizedLine>> {
+/// Recognizes the lines of text in `image`, which shows `size` points of the screen, at the
+/// Accurate level. The Fast level reads only a few languages that use the Latin script.
+fn recognize(image: &CGImage, size: CGSize) -> Option<Vec<RecognizedLine>> {
     // SAFETY: plain calls on new objects.
     let request = unsafe { VNRecognizeTextRequest::init(VNRecognizeTextRequest::alloc()) };
-    request.setRecognitionLevel(match level {
-        OcrLevel::Fast => VNRequestTextRecognitionLevel::Fast,
-        OcrLevel::Accurate => VNRequestTextRecognitionLevel::Accurate,
-    });
+    request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
     request.setUsesLanguageCorrection(true);
     request.setAutomaticallyDetectsLanguage(true);
     // SAFETY: an empty dictionary is a valid set of options.
@@ -1062,33 +1030,33 @@ mod tests {
     }
 
     #[test]
-    fn accurate_warm_up_is_due_only_at_the_first_accurate_level() {
+    fn accurate_warm_up_is_due_only_the_first_time() {
         let mut warm_up = AccurateWarmUp::new(Arc::new(|_| {}));
-        let levels = [
-            OcrLevel::Fast,
-            OcrLevel::Accurate,
-            OcrLevel::Fast,
-            OcrLevel::Accurate,
-        ];
 
-        let due = levels.map(|level| warm_up.is_due_for(level));
+        let due = [warm_up.is_due(), warm_up.is_due()];
 
-        assert_eq!(due, [false, true, false, false]);
+        assert_eq!(due, [true, false]);
     }
 
     #[test]
     #[ignore = "runs Vision at the Accurate level, which loads its model for seconds"]
     fn warm_up_image_loads_the_accurate_level() {
-        let (sender, receiver) = mpsc::channel();
-        let deliver: DeliverySink = Arc::new(move |delivery| {
-            sender.send(delivery).expect("the test keeps the receiver");
-        });
+        assert!(warm_up_accurate());
+    }
 
-        warm_up_accurate(&deliver);
+    #[test]
+    #[ignore = "runs Vision at the Accurate level, which loads its model for seconds"]
+    fn started_warm_up_tells_its_end() {
+        let (sender, receiver) = mpsc::channel();
+        let mut warm_up = AccurateWarmUp::new(Arc::new(move |delivery| {
+            sender.send(delivery).expect("the test keeps the receiver");
+        }));
+
+        warm_up.start();
 
         assert_eq!(
-            receiver.try_recv().ok(),
-            Some(Delivery::OcrTime(OcrTime::AccurateWarmedUp))
+            receiver.recv_timeout(Duration::from_secs(120)).ok(),
+            Some(Delivery::OcrWarmUpEnded)
         );
     }
 

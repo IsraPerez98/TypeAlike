@@ -6,7 +6,7 @@ use super::{Ghost, GhostView};
 use crate::app::{BadgeView, TrayView};
 use crate::desktop::{AfterCaret, Desktop, Permission, ScreenPixels, ScreenReadId, ScreenRect, ScreenSource};
 use crate::engine::HidingRule;
-use crate::settings::{ClipboardAccess, OcrLevel};
+use crate::settings::ClipboardAccess;
 use crate::settings_window::view::SettingsView;
 use crate::setup::SetupView;
 
@@ -168,14 +168,13 @@ pub trait Shell: Desktop {
     /// [`Delivery::Screen`](super::Delivery::Screen).
     fn read_screen(&mut self, read: ScreenReadId, source: ScreenSource);
 
-    /// Loads what the OCR at `level` needs before its first read, so that the first OCR read does
-    /// not wait for it, and gives the end or the failure of the warm-up of the Accurate level to
-    /// [`Controller::on_delivery`](super::Controller::on_delivery) as a
-    /// [`Delivery::OcrTime`](super::Delivery::OcrTime). The controller calls it when TypeAlike
-    /// starts with a fixed Accurate level, when the user picks it, and at the first answer after
-    /// which an OCR of the automatic choice is due. A later call does nothing. The default does
-    /// nothing, for an OCR that needs no warm-up.
-    fn warm_up_ocr(&mut self, _level: OcrLevel) {}
+    /// Loads the model of the OCR before its first read, and gives the end of the warm-up, also a
+    /// failed one, to [`Controller::on_delivery`](super::Controller::on_delivery) as
+    /// [`Delivery::OcrWarmUpEnded`](super::Delivery::OcrWarmUpEnded). The controller calls it at
+    /// the first answer after which an OCR is due, on a platform with
+    /// [`OcrStart::AfterWarmUp`](crate::desktop::OcrStart::AfterWarmUp). A later call does
+    /// nothing. The default does nothing, for an OCR that reads at once.
+    fn warm_up_ocr(&mut self) {}
 
     /// Reads the tree of the focused window, so that an app that builds the text of its fields only
     /// for an assistive app that reads the tree, as Word on macOS does, builds it. The controller
