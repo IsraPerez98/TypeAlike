@@ -26,7 +26,7 @@ Each section has a budget of estimated tokens. The whole preface has at most 200
 - The text after the caret: 300 in an email app or web mail, 100 in other places. In an email reply, the quoted message that the user answers is in the field after the caret. A platform reads at most 900 characters after the caret (`MAX_CHARS_AFTER_CARET`).
 - The place line: 40 for the window title, 40 for the name of the field and 40 for its hint.
 - The screen text: 800 on a graphics card (`Settings::screen_tokens`). On the CPU, 500 when TypeAlike prepares the prompt before the first key (the switch "Prepare suggestions early" on), else 300. More screen text is too slow to decode on the CPU at the first key. In a chat or an email app, the lines of the last prompt can use 25 percent more ("Order of the lines").
-- The last line above the field one more time, only when the whole line fits and the prompt knows the row of the caret ("Field that hides its text").
+- The last line above the field that holds a letter one more time, only when the whole line fits and the prompt knows the row of the caret ("Field that hides its text").
 - The earlier writing: 320.
 - The clipboard: 170.
 
@@ -141,6 +141,15 @@ These changes of the prompt did not ship:
 ### Order of the lines
 
 - The lines below come first, then the lines above, then the last line above the field one more time (`LAST_LINE_LABEL`), because that line is often the message that the user answers.
+- The line that comes again is the last line above the field that holds a letter, in any script. A line without a letter tells no topic, such as the count of the reactions to a message or the ruler of TextEdit.
+- In the log of one day in a chat app, 43 percent of the lines that came again were a lone digit, a mention or a count of attachments. This rule removes the lone digit. On macOS, the join of the inline children of a paragraph removes the lines with only a mention (`docs/macos.md`, "Screen text").
+- Measured with Gemma 4 E4B on Metal (2026-11-28, `--name "Sara Novak" --word-choice medium`):
+  - `chat`, the 41 cases of `tuning` with screen lines and `recall` have no last line without a letter, so no prompt changed.
+  - `leaks.jsonl`: 34 prompts changed, where the line of the TextEdit ruler ("0 1 2 3 4 5 6") gave its place to the font line of the toolbar ("Helvetica Regular 12"). No case showed a leak before and after, and the completions with a leak went from 17 to 16 of 110. The log probability of the next word went up by 0.067 (95% interval +0.029 to +0.104).
+  - `leaks_adversarial.jsonl`: 8 prompts changed. The completions with a leak went from 9 to 8 of 52, and the log probability changed by +0.025 (−0.015 to +0.064).
+  - The cases of `chat` and `conversation` with screen lines, with a made-up line "2" (the count of the reactions to the last message) between the last line above the caret and the field. The line has the left edge of the line above it, and is up to 16 px high.
+  - On these 35 chat cases, the rule helped 4 and harmed none (p = 0.125), and the log probability went up by 0.271 (+0.050 to +0.492). Of the 10 suggestions that changed, 6 became the suggestion of the case without the line "2".
+  - On these 66 conversation cases, the rule helped 5 and harmed 1 (p = 0.219), and the log probability went up by 0.290 (−0.016 to +0.595).
 - The text after the caret comes last, next to the heading, so that the model writes text that leads into it.
 - In a chat or an email app, the prompt keeps the lines above the field of the last prompt in the field at the start. It keeps them while each of them is still on the screen in the same order. The nearest lines after them come next.
 - Thus a new message at the bottom does not change the start of the prompt, and the model decodes only the new text again (`docs/llm.md`, "Cache and context").

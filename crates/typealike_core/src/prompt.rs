@@ -37,9 +37,10 @@ pub(crate) const CLIPBOARD_LABEL: &str = "Text on my clipboard:";
 const BELOW_FIELD_LABEL: &str = "Below the field on my screen:";
 /// The label of the screen text above the field, which comes on the lines after it.
 const ABOVE_FIELD_LABEL: &str = "Above the field on my screen:";
-/// The label of the last line above the field, which the preface shows one more time. That line
-/// is often the message that the user answers, and its second copy gives it more weight than the
-/// older text of the preface.
+/// The label of the last line above the field that holds a letter, which the preface shows one more
+/// time. That line is often the message that the user answers, and its second copy gives it more
+/// weight than the older text of the preface. A line without a letter, such as the count of the
+/// reactions to a message, tells no topic.
 const LAST_LINE_LABEL: &str = "The last line above the field on my screen:";
 /// The label of the text after the caret, before the text in quotes.
 const AFTER_CARET_LABEL: &str = "The text that comes right after the part that I am typing now:";
@@ -280,7 +281,9 @@ fn budgeted_parts<'text>(
     });
     let last_line_above = nearby
         .above
-        .last()
+        .iter()
+        .rev()
+        .find(|line| line.chars().any(char::is_alphabetic))
         .filter(|_| knows_caret_row)
         .and_then(|line| budget.take_whole(line))
         .map(str::to_owned);

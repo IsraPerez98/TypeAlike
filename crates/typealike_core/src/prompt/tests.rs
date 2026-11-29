@@ -435,6 +435,48 @@ fn last_line_above_the_field_comes_again_after_the_screen_text() {
     );
 }
 
+#[test]
+fn last_line_above_the_field_that_comes_again_is_the_nearest_line_with_a_letter() {
+    let screens = [
+        screen(&[("See you at 7?", 400), ("2", 440)]),
+        screen(&[("Вечером увидимся", 400), ("12 + 3", 440)]),
+    ];
+
+    let last_lines = screens.each_ref().map(|screen| {
+        preface(
+            &Writer::default(),
+            &Surroundings::default(),
+            None,
+            Some(screen_part(screen)),
+        )
+        .rsplit('\n')
+        .next()
+        .map(str::to_owned)
+    });
+
+    assert_eq!(
+        last_lines,
+        [
+            Some("See you at 7?".to_owned()),
+            Some("Вечером увидимся".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn screen_text_without_a_letter_above_the_field_has_no_last_line_above_the_field() {
+    let screen = screen(&[("12", 400), ("3", 440)]);
+
+    let preface = preface(
+        &Writer::default(),
+        &Surroundings::default(),
+        None,
+        Some(screen_part(&screen)),
+    );
+
+    assert_eq!(preface, framed("Above the field on my screen:\n12\n3"));
+}
+
 /// A terminal without a caret: its field is the whole screen and hides its text.
 fn terminal() -> (Surroundings, ScreenText) {
     let surroundings = Surroundings {
