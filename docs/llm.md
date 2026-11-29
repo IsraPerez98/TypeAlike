@@ -47,7 +47,7 @@ What `typealike_llm` does: it runs GGUF models with llama.cpp (`llama-cpp-2`) on
 
 ## GPU memory
 
-- The runner refuses a GPU load when the whole model does not fit in free GPU memory with the context of the backend (8192 tokens).
+- The runner refuses a GPU load when the whole model does not fit in free GPU memory with the largest context of the backend (8192 tokens), so that a context that grows ("Cache and context") also fits.
 - With a drafter, the check also keeps 64 MiB free for the drafter (`DRAFTER_MEMORY`). When the model fits only without the drafter, it loads without the drafter.
 - The check is the fit of llama.cpp. It reads the model file and makes a context without memory to count the memory, so it takes a large part of the load. It gives only the verdict, and the parameters of the load do not come from it.
 - The worker keeps the free GPU memory of the last check that passed for each set of inputs (`PassedFits`): the path, the length and the time of change of the model file, the device, the memory to keep free and the context (tokens, batch).
@@ -79,7 +79,7 @@ What `typealike_llm` does: it runs GGUF models with llama.cpp (`llama-cpp-2`) on
 - A load on the CPU, Metal or a discrete GPU reads only the rows that a batch needs (`LlamaLazyMode::On`). The default of llama.cpp does this only for a table above 4 GiB, and otherwise reads the whole table into memory at load.
 - llama.cpp marks only this table for lazy reads, so the setting does not change a Qwen3.5 model.
 - On Metal (M5), the most memory of a process (`/usr/bin/time -l`) goes from 4.7 GB to 3.1 GB with E4B, and from 3.0 GB to 1.7 GB with E2B. On the CPU, it goes from 7.3 GB to 5.7 GB with E4B. The suggestions and the times of the keys stay the same. Vulkan and CUDA are not measured.
-- The footprint in Activity Monitor (about 470 MB with E4B on Metal) does not change, because it does not count the pages of a mapped file. The gain is the file cache that the table no longer fills.
+- The footprint in Activity Monitor (the memory table in "Cache and context") does not change, because it does not count the pages of a mapped file. The gain is the file cache that the table no longer fills.
 - When the model file is not in the file cache, a load with its warm-up takes about the same time (1.7 s with E4B). A request that comes before the end of the load waits about 0.4 s more for its rows, but the load takes 0.4 s less.
 - An integrated GPU on Vulkan or CUDA reads the whole table at load (`LlamaLazyMode::Off`). It loads without mmap, and lazy reads made the prompts of another model 2 times slower on such a GPU (llama.cpp issue 28160).
 - `prompt_eval` also loads the model of its log probabilities with lazy reads, so that `/usr/bin/time -l` shows the memory of the app.
@@ -171,11 +171,26 @@ What `typealike_llm` does: it runs GGUF models with llama.cpp (`llama-cpp-2`) on
 
 ## Cache and context
 
-- The context holds 4096 tokens on the CPU and 8192 tokens on Vulkan, CUDA and Metal (`Backend::context_tokens`), or fewer when the model learned fewer (`n_ctx_train`).
+- A context holds at most 4096 tokens on the CPU and 8192 tokens on Vulkan, CUDA and Metal (`Backend::context_tokens`), or fewer when the model learned fewer (`n_ctx_train`).
 - 8192 tokens hold the longest preface (about 2150 estimated tokens), 9000 characters of text before the caret and the longest suggestion. They also hold 9000 Chinese characters, because Gemma has about 1.7 Chinese characters in each token.
-- Each 2048 tokens of context take about 118 MB for Gemma 4 E4B. Thus the context of a graphics card takes about 240 MB more than 4096 tokens (not measured).
+- A new context holds 4096 tokens (`FIRST_CONTEXT_TOKENS`). It gets the most tokens of the backend only when a prompt, the most tokens that its request can add and a guess of the drafter need more (`context_tokens_for`).
+  - Then the runner frees the context with the cache of the last prompt, makes the larger context and decodes the whole prompt again.
+  - In a test program (Gemma 4 E4B with its drafter, Metal, M5, 2026-11-28), a text grew by one sentence at each key from about 3900 tokens. The key whose prompt made the context larger (about 4090 tokens) took 4.1 s. With a context of 8192 tokens from the start, the same key took 0.19 s. The other keys took 0.17 to 0.21 s in both runs. After the growth, the memory was that of 8192 tokens (818 MB footprint, 4791 MB Metal memory).
+  - A preparation adds no tokens. Thus a prepared prompt of about 4066 to 4095 tokens makes a context of 4096 tokens, and the first key with the longest length then makes it larger.
+  - The larger context stays until the context free below. The next context holds 4096 tokens again, or the most tokens when its first prompt needs them.
+  - Most prompts fit in 4096 tokens, because the estimate of core counts more tokens than the model uses. In 2 days of real use, the longest prompt had 3060 tokens.
+  - A fixed context of 4096 tokens did not ship. With the text limits that fit it after the longest preface (5900 characters, then the last 4500), `long_range.jsonl` lost 12 of its 36 matches: each case with the fact about 6300 characters back (p < 0.001). On `chat.jsonl` and each second case of `tuning.jsonl`, whose texts are shorter than both limits, it gave the same suggestions and log probabilities as 8192 tokens. Thus a smaller context alone changes no suggestion.
+- Measured with a test program (Gemma 4 E4B with its drafter, Metal, M5, 2026-11-28), in MB. The footprint is the memory that Activity Monitor shows, and the Metal memory is `currentAllocatedSize` of the Metal device, as in the `resource usage` record.
+
+  | Context | Footprint after the load | Footprint after a prompt of 3000 tokens | Most footprint | Metal memory |
+  |---|---|---|---|---|
+  | 8192 tokens | 761 | 771 | 808 | 4790 |
+  | 4096 tokens | 538 | 548 | 585 | 4560 |
+  | Freed | 277 | | | 4048 |
+
+- The footprint holds the memory of the context on the GPU. Thus a context of 4096 tokens saves about 225 MB of the footprint and 230 MB of the Metal memory, and these are the same memory. The Metal memory stays the same for each prompt size, because llama.cpp makes the whole context at once. Vulkan and CUDA are not measured.
 - The runner keeps the last prompt in the llama.cpp cache, so the next prompt decodes only the tokens that it adds.
-- On Vulkan, CUDA and Metal, after 1 minute without a request (`CONTEXT_IDLE_TIMEOUT`), it frees the context: the cache of the last prompt and the buffers of the backend (for Gemma 4 E4B on Metal, the footprint goes from about 420 MB to 170 MB).
+- On Vulkan, CUDA and Metal, after 1 minute without a request (`CONTEXT_IDLE_TIMEOUT`), it frees the context: the cache of the last prompt and the buffers of the backend (for Gemma 4 E4B on Metal, the table above).
 - The next request makes the context again and decodes its whole prompt.
 - The CPU keeps its context, because that decode takes seconds on a slow CPU.
 - An unload frees the model, its drafter and its context. Then the log tells `unloaded the model`. An unload without a loaded model writes no line.

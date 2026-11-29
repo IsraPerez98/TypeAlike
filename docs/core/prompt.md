@@ -64,6 +64,7 @@ These changes of the prompt did not ship:
 - On a graphics card (Vulkan, CUDA, Metal), a session keeps up to 9000 characters, and then the last 7000. Thus a fact further back in a long document or email can reach the prompt.
 - The text drops its oldest characters in large steps, so that the start of the prompt stays the same for many keys and the model runner can reuse its decode.
 - The text must also fit in the context of the backend (`Backend::context_tokens`) after the preface, with room for the longest suggestion. Else the session keeps the end that fits in three quarters of that room.
+- The model runner first makes a context of 4096 tokens, and the larger context of a graphics card only for a prompt that needs it (`docs/llm.md`, "Cache and context"). Thus a graphics card keeps the limits above, and most prompts use the memory of 4096 tokens.
 - The estimate counts one token for each Chinese or Japanese character. Thus a graphics card keeps about 4500 to 6000 of these characters after a full preface.
 - A new prompt of 9000 characters takes about 2 s to decode with Gemma 4 E4B on Metal (M5), and the next keys reuse its start. The CPU keeps less text, because each token of a new prompt takes about 6 ms there.
 

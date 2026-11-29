@@ -66,8 +66,8 @@ pub(super) struct ContextSetup {
     pub(super) batch_tokens: u32,
     /// Whether a load warms up the backend before it answers.
     pub(super) warm_up: WarmUp,
-    /// The tokens of the context on the backend. A model that learned fewer tokens gets a smaller
-    /// context.
+    /// The most tokens of a context on the backend. A model that learned fewer tokens gets a
+    /// smaller context.
     pub(super) context_tokens: u32,
 }
 

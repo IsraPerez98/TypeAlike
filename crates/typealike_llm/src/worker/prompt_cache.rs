@@ -129,6 +129,11 @@ impl<'model> PromptCache<'model> {
         Ok(Self::of(model, context))
     }
 
+    /// The tokens that the context holds.
+    pub(super) fn context_tokens(&self) -> u32 {
+        self.context.target().n_ctx()
+    }
+
     fn of(model: &LlamaModel, context: ModelContext<'model>) -> Self {
         Self {
             context,

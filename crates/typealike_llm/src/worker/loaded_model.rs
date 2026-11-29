@@ -21,6 +21,17 @@ use super::prompt_cache::{FinishedWord, GenerateError, PromptCache};
 
 /// The text that the warm-up repeats to fill its prompt. The kernels do not depend on the text.
 const WARM_UP_TEXT: &str = "The quick brown fox jumps over the lazy dog. ";
+/// The most tokens of a new context. A context gets the tokens of the setup only for a prompt that
+/// needs more, because each 2048 tokens of context take about 115 MB with Gemma 4 E4B on Metal.
+const FIRST_CONTEXT_TOKENS: u32 = 4096;
+
+/// Returns the tokens of a new context for a prompt and its completion of `needed_tokens`:
+/// [`FIRST_CONTEXT_TOKENS`] when they fit, else `most_tokens`.
+fn context_tokens_for(needed_tokens: usize, most_tokens: u32) -> u32 {
+    let first_tokens = FIRST_CONTEXT_TOKENS.min(most_tokens);
+    let fits_first = u32::try_from(needed_tokens).is_ok_and(|needed| needed <= first_tokens);
+    if fits_first { first_tokens } else { most_tokens }
+}
 
 /// A loaded model, with the cache of its last prompt.
 pub(super) struct LoadedModel<'model> {
@@ -140,7 +151,6 @@ impl<'model> LoadedModel<'model> {
         if is_outdated() {
             return Err(GenerateError::Superseded);
         }
-        self.make_cache()?;
         let text_tokens = self.model.vocab().tokenize(WARM_UP_TEXT.as_bytes(), false, false);
         let batch_tokens = usize::try_from(self.setup.batch_tokens).expect("a u32 fits in usize");
         let prompt = text_tokens
@@ -149,6 +159,7 @@ impl<'model> LoadedModel<'model> {
             .cycle()
             .take(batch_tokens)
             .collect::<Vec<_>>();
+        self.make_cache(prompt.len() + 1 + GUESSED_TOKENS)?;
         let cache = self.cache.as_mut().expect("the cache exists above");
         cache.warm_up(&prompt, is_outdated)
     }
@@ -161,13 +172,19 @@ impl<'model> LoadedModel<'model> {
         }
     }
 
-    /// Makes the cache of the prompts, when it does not exist. When the drafter fails to start, it
-    /// makes the cache without the drafter, and forgets the drafter.
-    fn make_cache(&mut self) -> Result<(), LlamaContextLoadError> {
-        if self.cache.is_some() {
-            return Ok(());
+    /// Makes the cache of the prompts for a prompt and its completion of `needed_tokens`, when it
+    /// does not exist or its context is too small for them. A larger context drops the cache of
+    /// the last prompt. When the drafter fails to start, it makes the cache without the drafter,
+    /// and forgets the drafter.
+    fn make_cache(&mut self, needed_tokens: usize) -> Result<(), LlamaContextLoadError> {
+        let context_tokens = context_tokens_for(needed_tokens, self.most_context_tokens());
+        if let Some(cache) = &self.cache {
+            if cache.context_tokens() >= context_tokens {
+                return Ok(());
+            }
+            tracing::info!(context_tokens, "making a larger context for a long prompt");
+            self.cache = None;
         }
-        let context_tokens = self.context_tokens();
         if let Some(drafter) = self.drafter {
             match PromptCache::with_drafter(self.llama, self.model, drafter, context_tokens, self.setup) {
                 Ok(cache) => {
@@ -189,8 +206,9 @@ impl<'model> LoadedModel<'model> {
         Ok(())
     }
 
-    /// Returns the tokens of the context: those of the setup, or fewer when the model learned fewer.
-    fn context_tokens(&self) -> u32 {
+    /// Returns the most tokens of a context: those of the setup, or fewer when the model learned
+    /// fewer.
+    fn most_context_tokens(&self) -> u32 {
         self.setup.context_tokens.min(self.model.n_ctx_train())
     }
 
@@ -304,18 +322,17 @@ impl<'model> LoadedModel<'model> {
         let mut prompt_tokens = vocab.tokenize(prompt.0.as_bytes(), true, false);
         let healed_text = take_back_last_word(&vocab, &mut prompt_tokens);
         let last_word_start = last_word_start(&vocab, &prompt_tokens);
-        let capacity = usize::try_from(self.context_tokens()).expect("a u32 fits in usize");
+        let capacity = usize::try_from(self.most_context_tokens()).expect("a u32 fits in usize");
         if prompt_tokens.is_empty() {
             return Err(GenerateError::EmptyPrompt);
         }
-        if prompt_tokens
+        let needed_tokens = prompt_tokens
             .len()
-            .saturating_add(limits.most_added() + GUESSED_TOKENS)
-            > capacity
-        {
+            .saturating_add(limits.most_added() + GUESSED_TOKENS);
+        if needed_tokens > capacity {
             return Err(GenerateError::PromptTooLong);
         }
-        self.make_cache()?;
+        self.make_cache(needed_tokens)?;
         let cache = self.cache.as_mut().expect("the cache exists above");
         let decoder = Decoder {
             vocab: &vocab,
@@ -476,6 +493,63 @@ mod tests {
         let warm_ups = cases.map(|(warm_up, decodes, _)| warms_up_added_tokens(warm_up, decodes));
 
         assert_eq!(warm_ups, cases.map(|(_, _, warms_up)| warms_up));
+    }
+
+    #[test]
+    fn context_starts_small_and_grows_to_the_most_tokens_only_for_a_prompt_that_needs_more() {
+        let cases = [
+            (100, 8192, 4096),
+            (4096, 8192, 4096),
+            (4097, 8192, 8192),
+            (100, 4096, 4096),
+            (100, 2048, 2048),
+        ];
+
+        let context_tokens = cases.map(|(needed, most, _)| context_tokens_for(needed, most));
+
+        assert_eq!(context_tokens, cases.map(|(_, _, expected)| expected));
+    }
+
+    #[test]
+    #[ignore = "needs the path of a GGUF model file in TYPEALIKE_TEST_MODEL"]
+    fn prompt_longer_than_the_first_context_grows_it_until_the_context_is_freed() {
+        let mut llama = None;
+        let model = load(
+            &mut llama,
+            Some(path_in("TYPEALIKE_TEST_MODEL")),
+            Backend::Cpu,
+            BATCH_TOKENS,
+        )
+        .expect("the model loads");
+        let llama = llama.as_ref().expect("the load starts llama.cpp");
+        let mut loaded = LoadedModel::new(
+            llama,
+            &model,
+            None,
+            ContextSetup {
+                context_tokens: 8192,
+                ..setup()
+            },
+        );
+        let long_prompt = format!(
+            "{}{STORY}",
+            "The rain fell on the old town all night. ".repeat(450)
+        );
+        let context_tokens =
+            |loaded: &LoadedModel<'_>| loaded.cache.as_ref().map(PromptCache::context_tokens);
+
+        complete(&mut loaded, STORY);
+        let before_growth = context_tokens(&loaded);
+        complete(&mut loaded, &long_prompt);
+        let after_growth = context_tokens(&loaded);
+        loaded.free_context();
+        complete(&mut loaded, STORY);
+        let after_free = context_tokens(&loaded);
+
+        assert_eq!(
+            [before_growth, after_growth, after_free],
+            [Some(4096), Some(8192), Some(4096)]
+        );
     }
 
     #[test]
