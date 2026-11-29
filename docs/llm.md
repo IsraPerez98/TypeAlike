@@ -147,8 +147,20 @@ What `typealike_llm` does: it runs GGUF models with llama.cpp (`llama-cpp-2`) on
 - A line break, the end of the text, markup and a token that opens a placeholder (an opening square bracket at the end of the token or before a letter or a digit) then give way to the most likely token that writes the healed space and stays on the line (among the 64 most likely).
 - Gemma often writes the typed space as a lone space token, and then a line break, a digit or an emoji. When the token after that whitespace leaves the line, the completion starts again with the most likely first token that writes a word (`Choice::StartWith`), if the model finds that token more likely than the whitespace and the next token on the line together.
 - The rule for the end of a sentence above does not apply there: the healed text is only the typed space, so the added text has no end of a sentence.
-- A line break after text without a space, such as at the end of an item of a list, stays.
+- With the sentence stop, a line break after text without a space, such as at the end of an item of a list, stays. Without it, the rule of the first added word below also applies.
 - On Gemma 4 E4B, the rule helped 1 case of the mid-line set, and harmed no case of the tuning, chat, new-line, mid-line and leak sets. It gave a suggestion in 9 cases that had none, all without a leak, but most of their words were wrong, such as a made-up address after "my new address: ".
+
+### First added word
+
+- Without the sentence stop (`SentenceEnd::Continue`) and without text after the caret on its line, the tokens before the first added word must also keep the text on its line (`is_before_first_added_word`).
+- A line break, the end of the text and markup then give way to the most likely token that stays on the line (among the 64 most likely), as after a typed space.
+- An added word starts with a character that is not whitespace after whitespace, or at the start of the added text after a typed space or a line break. Thus a token that only finishes the typed word adds no word.
+- The reason: in real use with the long length and without the sentence stop, a line break was the top cause of no ghost text or a short one when the user paused for a suggestion (11 of 25 such pauses).
+- A language without spaces between words, such as Chinese, adds no word by this rule. Thus its completion does not stop at a line break, but at the cut of the tail or at the token limit.
+- Measured with Gemma 4 E4B on Metal (2026-11-28), with the long length, without the sentence stop and with the character replay, on `chat.jsonl`, `new_line.jsonl` (with a name), the `mt-joined` and `mt-end` cases of `message_times.jsonl` (with a name and the medium word choice) and each third case of `replies.jsonl`:
+  - The places whose completion added no word went from 265 to 126 of 1788 (chat 44 to 18, new line 9 to 9, message times 85 to 22, replies 127 to 77). No place lost its added word.
+  - Right words went from 2044 to 2048, and wrong words from 4999 to 5246. Of the 139 places that now add a word, 4 start with the right word. Thus the rule mostly shows a wrong word where no word showed before.
+  - The next word: 4 helped and 0 harmed (chat 3, replies 1). `new_line.jsonl` did not change (0 helped, 0 harmed, the same words), and the 56 `mt-end` cases showed no leak before and after.
 
 ### Token limit
 

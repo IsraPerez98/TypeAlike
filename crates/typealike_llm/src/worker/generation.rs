@@ -1,7 +1,7 @@
 //! What a completion takes and gives. It has the decoder, the limits, the progress and the healed
 //! text. It also has the state of each step and the added tokens with their text.
 
-use std::str;
+use std::{iter, str};
 
 use llama_cpp_2::token::LlamaToken;
 use llama_cpp_2::token_type::{LlamaTokenAttr, LlamaTokenAttrs};
@@ -467,10 +467,30 @@ impl<'text> Generation<'text> {
     }
 
     /// Whether the next token must keep the text on its line: past the end of a sentence that the
-    /// completion added, because the model often ends the message there, and after a typed space
-    /// before the first added text, because the ghost text then shows nothing.
+    /// completion added, because the model often ends the message there, after a typed space
+    /// before the first added text, because the ghost text then shows nothing, and before the
+    /// first added word ([`Generation::is_before_first_added_word`]).
     fn must_stay_on_line(&self, limits: Limits<'_>) -> bool {
-        self.continues_past_sentence_end(limits) || self.is_after_typed_space()
+        self.continues_past_sentence_end(limits)
+            || self.is_after_typed_space()
+            || self.is_before_first_added_word(limits)
+    }
+
+    /// Whether the completion goes on past the end of a sentence, has no line after the caret, and
+    /// its added text starts no word yet. A line break there leaves no ghost text, or only the end
+    /// of the typed word.
+    fn is_before_first_added_word(&self, limits: Limits<'_>) -> bool {
+        limits.sentence_end == SentenceEnd::Continue && limits.line_after.is_empty() && !self.has_added_word()
+    }
+
+    /// Whether the written text starts a word: it has a character that is not whitespace after
+    /// whitespace, or at its start after a healed text that is empty or ends with whitespace.
+    fn has_added_word(&self) -> bool {
+        let before_written = self.healing.text.last().copied().unwrap_or(b'\n');
+        iter::once(before_written)
+            .chain(self.written.iter().copied())
+            .zip(&self.written)
+            .any(|(previous, byte)| previous.is_ascii_whitespace() && !byte.is_ascii_whitespace())
     }
 
     /// Whether the healed text ends with a typed space, and the added tokens wrote only whitespace
@@ -1118,14 +1138,55 @@ mod tests {
         assert_eq!(choice, Choice::Add(SI, log_probability_of(&next_scores, SI)));
     }
 
+    /// Limits with the sentence stop.
+    fn stop_limits() -> Limits<'static> {
+        Limits {
+            sentence_end: SentenceEnd::Stop,
+            ..limits(16, None)
+        }
+    }
+
     #[test]
-    fn line_break_after_text_on_the_line_stays() {
+    fn line_break_after_text_on_the_line_stays_with_the_sentence_stop() {
         let scores = [0.0, 0.0, 6.0, 1.0, 5.0, 0.0, 0.0];
         let cases: [(&[u8], &[LlamaToken]); 2] = [(b" dinner", &[DINNER]), (b" ", &[DINNER])];
+
+        let choices = cases.map(|(healed, added)| choose_after(healed, added, &scores, stop_limits()));
+
+        assert_eq!(choices.map(token_of), [Some(LINE_BREAK), Some(LINE_BREAK)]);
+    }
+
+    #[test]
+    fn line_break_after_an_added_word_stays_without_the_sentence_stop() {
+        let scores = [0.0, 0.0, 6.0, 1.0, 5.0, 0.0, 0.0];
+        let cases: [(&[u8], &[LlamaToken]); 2] = [(b" ", &[DINNER]), (b"", &[DINNER])];
 
         let choices = cases.map(|(healed, added)| choose_after(healed, added, &scores, limits(16, None)));
 
         assert_eq!(choices.map(token_of), [Some(LINE_BREAK), Some(LINE_BREAK)]);
+    }
+
+    #[test]
+    fn line_break_before_the_first_added_word_gives_way_without_the_sentence_stop() {
+        let scores = [0.0, 0.0, 6.0, 0.0, 0.0, 4.0, 5.0];
+        let cases: [(&[u8], &[LlamaToken]); 2] = [(b" dinner", &[DINNER]), (b" dinner", &[DINNER, SI])];
+
+        let choices = cases.map(|(healed, added)| choose_after(healed, added, &scores, limits(16, None)));
+
+        assert_eq!(choices.map(token_of), [Some(SOON), Some(SOON)]);
+    }
+
+    #[test]
+    fn line_break_before_the_line_after_the_caret_stays_without_the_sentence_stop() {
+        let scores = [0.0, 0.0, 6.0, 0.0, 0.0, 4.0, 0.0];
+        let limits = Limits {
+            line_after: b"tomorrow",
+            ..limits(16, None)
+        };
+
+        let choice = choose_after(b" dinner", &[DINNER], &scores, limits);
+
+        assert_eq!(token_of(choice), Some(LINE_BREAK));
     }
 
     #[test]
