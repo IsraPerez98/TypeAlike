@@ -37,6 +37,7 @@ The pictures above the title of each step of the setup window after the welcome 
 | `setup/scan_type.png` | `ic_fluent_scan_type_24_color` | `SetupStep::Sources` |
 | `setup/shield_checkmark.png` | `ic_fluent_shield_checkmark_48_color` | `SetupStep::Permission` |
 | `setup/bot.png` | `ic_fluent_bot_24_color` | `SetupStep::Model` |
+| `setup/edit.png` | `ic_fluent_edit_32_color` | `SetupStep::Suggestions` |
 | `setup/checkmark_circle.png` | `ic_fluent_checkmark_circle_48_color` | `SetupStep::Ready` |
 
 ## Make a file again

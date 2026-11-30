@@ -60,7 +60,7 @@ general-reset = Ripristina tutte le impostazioni
 general-reset-description = Tutte le impostazioni tornano ai valori predefiniti e la configurazione si riapre. I modelli scaricati e i testi precedenti restano.
 general-reset-confirm = Premi di nuovo per ripristinare
 
-## The Suggestions pane of the settings window. On Windows, the step of the setup about languages also shows “Fix typos”.
+## The Suggestions pane of the settings window. The step of the setup about suggestions also shows its settings.
 
 suggestions-title = Suggerimenti
 general-length = Lunghezza dei suggerimenti
@@ -334,12 +334,11 @@ setup-model-checking = Controllo della scheda video…
 setup-permission-title = Dai a TypeAlike l’accesso ai campi di testo
 setup-permission-body = Fai clic su “Consenti l’accesso”. Poi attiva TypeAlike in Impostazioni di Sistema e torna a questa finestra.
 setup-languages-title = Scegli le tue lingue
-# The description of “Fix typos” in the step of the languages, only on Windows. It is shorter than the description on the Suggestions pane, so that the step fits in the window.
-setup-typos-description = Quando una parola che scrivi sembra contenere un errore di battitura, il suggerimento mostra la parola corretta. Premi Tab per inserirla.
 setup-about-title = Parla di te a TypeAlike
 setup-sources-title = Cosa possono usare i suggerimenti
 setup-history-description = TypeAlike salva quello che scrivi in un file cifrato su questo computer. Così i suggerimenti usano le tue parole e il tuo stile. Puoi eliminare questo testo nella pagina Testi precedenti.
 setup-sources-footer = TypeAlike usa Internet solo per trovare e scaricare i modelli, per scaricare i dizionari e per scaricare le sue nuove versioni. Non salva il testo dei campi password.
+setup-suggestions-title = Scegli come funzionano i suggerimenti
 setup-ready-title = TypeAlike è pronto
 setup-ready-body = Provalo ora in qualsiasi app, come la tua email o una chat.
 setup-tray-notification-area = TypeAlike resta nell’area di notifica della barra delle applicazioni. Usa la sua icona per sospendere i suggerimenti o aprire le impostazioni.

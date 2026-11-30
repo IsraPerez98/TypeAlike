@@ -60,7 +60,7 @@ general-reset = Reset all settings
 general-reset-description = All settings go back to their defaults, and the setup opens again. Your downloaded models and your earlier writing stay.
 general-reset-confirm = Press again to reset
 
-## The Suggestions pane of the settings window. On Windows, the step of the setup about languages also shows “Fix typos”.
+## The Suggestions pane of the settings window. The step of the setup about suggestions also shows its settings.
 
 suggestions-title = Suggestions
 general-length = Suggestion length
@@ -330,12 +330,11 @@ setup-model-checking = Checking the graphics card…
 setup-permission-title = Give TypeAlike access to text fields
 setup-permission-body = Click “Give access”. Then turn on TypeAlike in System Settings, and come back to this window.
 setup-languages-title = Choose your languages
-# The description of “Fix typos” in the step of the languages, only on Windows. It is shorter than the description on the Suggestions pane, so that the step fits in the window.
-setup-typos-description = When a word that you type looks like a typo, the suggestion shows the correct word. Press Tab to type it.
 setup-about-title = Tell TypeAlike about you
 setup-sources-title = What suggestions can use
 setup-history-description = TypeAlike saves what you write in an encrypted file on this computer. Suggestions then use your words and your style. You can delete this text on the Earlier writing page.
 setup-sources-footer = TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike. It does not save the text of password fields.
+setup-suggestions-title = Choose how suggestions work
 setup-ready-title = TypeAlike is ready
 setup-ready-body = Try it now in any app, such as your email or a chat.
 setup-tray-notification-area = TypeAlike stays in the notification area of the taskbar. Use its icon to pause suggestions or to open the settings.

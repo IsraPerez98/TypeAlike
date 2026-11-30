@@ -57,6 +57,7 @@ fn hero(step: SetupStep) -> Hero {
         SetupStep::Sources => Hero::Symbol("text.viewfinder", NSColor::systemPurpleColor()),
         SetupStep::Permission => Hero::Symbol("hand.raised", NSColor::systemOrangeColor()),
         SetupStep::Model => Hero::Symbol("arrow.down.circle", NSColor::systemIndigoColor()),
+        SetupStep::Suggestions => Hero::Symbol("text.cursor", NSColor::systemPinkColor()),
         SetupStep::Ready => Hero::Symbol("checkmark.circle", NSColor::systemTealColor()),
     }
 }

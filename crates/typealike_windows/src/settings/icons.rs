@@ -20,6 +20,7 @@ const ACCEPT_GLYPH: &str = "\u{E8FB}";
 const SCAN_GLYPH: &str = "\u{E8FE}";
 const LANGUAGE_GLYPH: &str = "\u{E775}";
 const HISTORY_GLYPH: &str = "\u{E81C}";
+const EDIT_GLYPH: &str = "\u{E70F}";
 
 /// The picture above the title of a step in the setup window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +63,11 @@ pub(super) fn setup_picture(step: SetupStep, contrast: Contrast) -> SetupPicture
             ROBOT_GLYPH,
             contrast,
         ),
+        SetupStep::Suggestions => fluent_picture(
+            include_bytes!("../../assets/fluent/setup/edit.png"),
+            EDIT_GLYPH,
+            contrast,
+        ),
         SetupStep::Ready => fluent_picture(
             include_bytes!("../../assets/fluent/setup/checkmark_circle.png"),
             ACCEPT_GLYPH,
@@ -100,7 +106,7 @@ pub(super) fn row_glyph(icon: RowIcon) -> &'static str {
         RowIcon::ClockArrow => HISTORY_GLYPH,
         RowIcon::FloppyDisk => "\u{E74E}",
         RowIcon::Letters => "\u{E8D2}",
-        RowIcon::Pencil => "\u{E70F}",
+        RowIcon::Pencil => EDIT_GLYPH,
         RowIcon::Moon => "\u{E708}",
         RowIcon::Battery => "\u{EA95}",
         RowIcon::Game => "\u{E7FC}",
@@ -166,12 +172,13 @@ mod tests {
             SetupStep::Sources,
             SetupStep::Permission,
             SetupStep::Model,
+            SetupStep::Suggestions,
             SetupStep::Ready,
         ];
 
         let sizes = steps.map(|step| bitmap_size(bitmap(setup_picture(step, Contrast::Standard))?));
 
-        assert_eq!(sizes, [Some((224, 224)); 7]);
+        assert_eq!(sizes, [Some((224, 224)); 8]);
     }
 
     #[test]
@@ -202,12 +209,13 @@ mod tests {
             SetupStep::Sources,
             SetupStep::Permission,
             SetupStep::Model,
+            SetupStep::Suggestions,
             SetupStep::Ready,
         ];
 
         let glyphs = steps.map(|step| matches!(setup_picture(step, Contrast::High), SetupPicture::Glyph(_)));
 
-        assert_eq!(glyphs, [true; 6]);
+        assert_eq!(glyphs, [true; 7]);
     }
 
     fn bitmap(picture: SetupPicture) -> Option<&'static [u8]> {

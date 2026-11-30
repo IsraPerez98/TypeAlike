@@ -1,9 +1,10 @@
 //! The setup: a window that shows when TypeAlike starts for the first time and after a reset of
 //! the settings, until the user finishes it. It tells what TypeAlike does, lets the user pick the
-//! languages that they write and whether suggestions fix typos (only where the user picks the
-//! languages), asks for the name and the notes of the user, lets the user pick what suggestions
-//! use, asks for the permissions of the OS, and downloads the model. Its rows are the rows of the settings window, so each platform
-//! renders them as in the settings window and sends back each [`SettingsInput`].
+//! languages that they write (only where the user picks the languages), asks for the name and the
+//! notes of the user, lets the user pick what suggestions use, asks for the permissions of the
+//! OS, downloads the model, and lets the user pick how suggestions work. Its rows are the rows of
+//! the settings window, so each platform renders them as in the settings window and sends back
+//! each [`SettingsInput`].
 //!
 //! After the setup, the same window shows only the permission step when TypeAlike lacks a
 //! permission.
@@ -66,8 +67,8 @@ pub struct SetupView {
 pub enum SetupStep {
     /// What TypeAlike does.
     Welcome,
-    /// The languages that the user writes, and whether suggestions fix typos. Only a platform where
-    /// the user picks the languages has this step.
+    /// The languages that the user writes. Only a platform where the user picks the languages has
+    /// this step.
     Languages,
     /// The name and the notes of the user.
     About,
@@ -78,6 +79,9 @@ pub enum SetupStep {
     Permission,
     /// The download of the model.
     Model,
+    /// How suggestions work: the settings of the Suggestions page. It comes after the model step,
+    /// because the backend of that step limits the suggestion length.
+    Suggestions,
     /// Where to try TypeAlike, where its icon is, and the switch that starts it at login.
     Ready,
 }
@@ -253,8 +257,8 @@ impl SetupFlow {
 
     /// The steps of the setup: the welcome, the languages only where the user picks them, the
     /// steps about the user, then the permission step only on an OS that asks for the
-    /// Accessibility permission, the model, and the last step. A setup with only the permission
-    /// step has no other step.
+    /// Accessibility permission, the model, how suggestions work, and the last step. A setup with
+    /// only the permission step has no other step.
     fn steps(&self, context: &SetupContext<'_>) -> Vec<SetupStep> {
         if self.scope == SetupScope::Permission {
             return vec![SetupStep::Permission];
@@ -272,7 +276,7 @@ impl SetupFlow {
             .chain(languages)
             .chain([SetupStep::About, SetupStep::Sources])
             .chain(permission)
-            .chain([SetupStep::Model, SetupStep::Ready])
+            .chain([SetupStep::Model, SetupStep::Suggestions, SetupStep::Ready])
             .collect()
     }
 
@@ -290,6 +294,7 @@ impl SetupFlow {
             SetupStep::Sources => sources(context),
             SetupStep::Permission => permission(context),
             SetupStep::Model => self.model(context),
+            SetupStep::Suggestions => suggestions(context),
             SetupStep::Ready => self.ready(context),
         };
         let next_label = match (self.scope, self.step) {
@@ -302,7 +307,8 @@ impl SetupFlow {
                 | SetupStep::About
                 | SetupStep::Sources
                 | SetupStep::Permission
-                | SetupStep::Model,
+                | SetupStep::Model
+                | SetupStep::Suggestions,
             ) => "setup-continue",
         };
         SetupView {
@@ -435,6 +441,7 @@ fn can_continue(step: SetupStep, context: &SetupContext<'_>) -> bool {
         | SetupStep::Languages
         | SetupStep::About
         | SetupStep::Sources
+        | SetupStep::Suggestions
         | SetupStep::Ready => true,
     }
 }
@@ -520,20 +527,21 @@ fn permission(context: &SetupContext<'_>) -> StepContent {
     }
 }
 
-/// The step of the languages that the user writes, and of the switch "Fix typos" of the
-/// Suggestions page with a shorter description, so that the step fits in the window. Each row tells
-/// what it does, so the step has no body.
+/// The step of the languages that the user writes. Its section tells what it does, so the step
+/// has no body.
 fn languages(context: &SetupContext<'_>) -> StepContent {
-    let translations = context.translations;
-    let typos = context
-        .general
-        .typo_switch("setup-typos-description", translations);
     StepContent {
-        sections: vec![
-            context.languages.languages_section(translations),
-            Section::new(vec![typos]),
-        ],
+        sections: vec![context.languages.languages_section(context.translations)],
         ..StepContent::new("setup-languages-title")
+    }
+}
+
+/// The step of how suggestions work: the section of the Suggestions page. Each row tells what it
+/// does, so the step has no body.
+fn suggestions(context: &SetupContext<'_>) -> StepContent {
+    StepContent {
+        sections: vec![context.general.suggestions_section(context.translations)],
+        ..StepContent::new("setup-suggestions-title")
     }
 }
 

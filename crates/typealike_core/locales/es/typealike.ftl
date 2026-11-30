@@ -60,7 +60,7 @@ general-reset = Restablecer todos los ajustes
 general-reset-description = Todos los ajustes vuelven a sus valores predeterminados y la configuración inicial se abre otra vez. Tus modelos descargados y tu escritura anterior se mantienen.
 general-reset-confirm = Presiona otra vez para restablecer
 
-## The Suggestions pane of the settings window. On Windows, the step of the setup about languages also shows “Fix typos”.
+## The Suggestions pane of the settings window. The step of the setup about suggestions also shows its settings.
 
 suggestions-title = Sugerencias
 general-length = Longitud de las sugerencias
@@ -334,12 +334,11 @@ setup-model-checking = Revisando la tarjeta gráfica…
 setup-permission-title = Da a TypeAlike acceso a los campos de texto
 setup-permission-body = Haz clic en «Dar acceso». Después activa TypeAlike en Ajustes del Sistema y vuelve a esta ventana.
 setup-languages-title = Elige tus idiomas
-# The description of “Fix typos” in the step of the languages, only on Windows. It is shorter than the description on the Suggestions pane, so that the step fits in the window.
-setup-typos-description = Cuando una palabra que escribes parece una errata, la sugerencia muestra la palabra correcta. Presiona Tab para escribirla.
 setup-about-title = Cuéntale a TypeAlike sobre ti
 setup-sources-title = Qué pueden usar las sugerencias
 setup-history-description = TypeAlike guarda lo que escribes en un archivo cifrado en este equipo. Así las sugerencias usan tus palabras y tu estilo. Puedes eliminar este texto en la página Escritura anterior.
 setup-sources-footer = TypeAlike usa internet solo para buscar y descargar modelos, para descargar diccionarios y para obtener sus nuevas versiones. No guarda el texto de los campos de contraseña.
+setup-suggestions-title = Elige cómo funcionan las sugerencias
 setup-ready-title = TypeAlike está listo
 setup-ready-body = Pruébalo ahora en cualquier app, como tu correo o un chat.
 setup-tray-notification-area = TypeAlike está en el área de notificaciones de la barra de tareas. Usa su icono para pausar las sugerencias o para abrir los ajustes.

@@ -60,6 +60,8 @@ Closed on 2026-10-27, from `.claude/rules/ui-text.md` and the table "Not in the 
   - About you has the name, the examples and the notes. Earlier writing has its settings, a link to the list of the apps, and the delete button last.
   - Models has the model menu with its notes, the downloaded and the recommended models, and a link to a page of the Hugging Face search.
   - The Playground pane is gone.
+
+- **The setup step about suggestions.** Closed on 2026-11-30. A step "Choose how suggestions work" after the model step shows the section of the Suggestions page. It comes after the model step, because the backend of that step limits the suggestion length. The Windows step of the languages no longer shows "Fix typos", so the switch shows in one step only.
   - Earlier writing has its own color icon on Windows (the Fluent history icon) and its own symbol on macOS. The Permissions pane on macOS stays.
 
 ## Open decisions

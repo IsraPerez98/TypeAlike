@@ -60,7 +60,7 @@ general-reset = Réinitialiser tous les réglages
 general-reset-description = Tous les réglages reprennent leurs valeurs par défaut, et la configuration s’ouvre à nouveau. Vos modèles téléchargés et vos textes précédents sont conservés.
 general-reset-confirm = Appuyez à nouveau pour réinitialiser
 
-## The Suggestions pane of the settings window. On Windows, the step of the setup about languages also shows “Fix typos”.
+## The Suggestions pane of the settings window. The step of the setup about suggestions also shows its settings.
 
 suggestions-title = Suggestions
 general-length = Longueur des suggestions
@@ -338,12 +338,11 @@ setup-model-checking = Vérification de la carte graphique…
 setup-permission-title = Donnez à TypeAlike l’accès aux champs de texte
 setup-permission-body = Cliquez sur « Autoriser l’accès ». Activez ensuite TypeAlike dans Réglages Système, puis revenez à cette fenêtre.
 setup-languages-title = Choisissez vos langues
-# The description of “Fix typos” in the step of the languages, only on Windows. It is shorter than the description on the Suggestions pane, so that the step fits in the window.
-setup-typos-description = Quand un mot que vous tapez semble contenir une faute de frappe, la suggestion affiche le mot correct. Appuyez sur Tab pour l’insérer.
 setup-about-title = Présentez-vous à TypeAlike
 setup-sources-title = Ce que les suggestions peuvent utiliser
 setup-history-description = TypeAlike enregistre ce que vous écrivez dans un fichier chiffré sur cet ordinateur. Les suggestions utilisent alors vos mots et votre style. Vous pouvez supprimer ce texte dans la page Textes précédents.
 setup-sources-footer = TypeAlike utilise Internet seulement pour trouver et télécharger des modèles, pour télécharger des dictionnaires et pour obtenir ses nouvelles versions. Il n’enregistre pas le texte des champs de mot de passe.
+setup-suggestions-title = Choisissez le fonctionnement des suggestions
 setup-ready-title = TypeAlike est prêt
 setup-ready-body = Essayez-le maintenant dans n’importe quelle app, comme votre messagerie ou une discussion.
 setup-tray-notification-area = TypeAlike reste dans la zone de notification de la barre des tâches. Utilisez son icône pour suspendre les suggestions ou ouvrir les réglages.

@@ -60,7 +60,7 @@ general-reset = Redefinir todos os ajustes
 general-reset-description = Todos os ajustes voltam ao padrão, e a configuração inicial abre de novo. Seus modelos baixados e seus textos anteriores são mantidos.
 general-reset-confirm = Pressione de novo para redefinir
 
-## The Suggestions pane of the settings window. On Windows, the step of the setup about languages also shows “Fix typos”.
+## The Suggestions pane of the settings window. The step of the setup about suggestions also shows its settings.
 
 suggestions-title = Sugestões
 general-length = Tamanho das sugestões
@@ -340,12 +340,11 @@ setup-model-checking = Verificando a placa de vídeo…
 setup-permission-title = Dê ao TypeAlike acesso aos campos de texto
 setup-permission-body = Clique em “Dar acesso”. Depois, ative o TypeAlike nos Ajustes do Sistema e volte a esta janela.
 setup-languages-title = Escolha seus idiomas
-# The description of “Fix typos” in the step of the languages, only on Windows. It is shorter than the description on the Suggestions pane, so that the step fits in the window.
-setup-typos-description = Quando uma palavra que você digita parece ter um erro de digitação, a sugestão mostra a palavra correta. Pressione Tab para inseri-la.
 setup-about-title = Conte ao TypeAlike sobre você
 setup-sources-title = O que as sugestões podem usar
 setup-history-description = O TypeAlike salva o que você escreve em um arquivo criptografado neste computador. Assim, as sugestões usam suas palavras e seu estilo. Você pode excluir esse texto na página Textos anteriores.
 setup-sources-footer = O TypeAlike usa a internet só para encontrar e baixar modelos, para baixar dicionários e para baixar as novas versões dele. Ele não salva o texto de campos de senha.
+setup-suggestions-title = Escolha como as sugestões funcionam
 setup-ready-title = O TypeAlike está pronto
 setup-ready-body = Experimente agora em qualquer app, como seu e-mail ou um chat.
 setup-tray-notification-area = O TypeAlike fica na área de notificação da barra de tarefas. Use o ícone dele para pausar as sugestões ou abrir os ajustes.

@@ -52,6 +52,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 
 - The Suggestions pane (`GeneralPane::suggestions_page`) has the suggestion length, "Stop at the end of a sentence", "Show words early" and "Fix typos", with their notes.
 - "Fix typos" (on by default) turns on or off the rule for typos and the typo fix together, and shows on only while both are on (`docs/core/suggestions.md`, "Rule and fix").
+- The step of the setup about suggestions shows the same section (`GeneralPane::suggestions_section`).
 - The suggestion length and "Stop at the end of a sentence" are in `docs/core/suggestions.md` and `docs/llm.md`.
 
 ## About you pane
@@ -323,7 +324,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 In the order of `SetupStep`:
 
 1. Welcome: what TypeAlike does, a demo of a suggestion and the language menu.
-2. The languages, only where the user picks them (Windows): the section of the languages of the Writing languages pane, without its footer, and the switch "Fix typos" of the Suggestions pane with a shorter description, so that the step fits in the window.
+2. The languages, only where the user picks them (Windows): the section of the languages of the Writing languages pane, without its footer.
 3. The name and the notes with their examples.
 4. What suggestions can use: the switches of the earlier writing, the copied text and the screen text (with the description of the Copied and screen text pane), and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike.
 5. The permissions, only on an OS that asks for Accessibility: Accessibility, and Screen & System Audio Recording while the screen text switch is on.
@@ -332,7 +333,8 @@ In the order of `SetupStep`:
    - the recommended row, or "Checking the graphics card…" while the read of the GPU memory runs
    - the menu of the suggestion model while a model is downloaded
    - last, a quiet link "Search for other models" (`Row::Link`), an option that most users do not need. The link shows the model browser (`ModelsPane::browser_sections`) in place of the recommended row until the step changes.
-7. The ready step: where to try TypeAlike, where its icon is, and "Open at login", on by default, which applies at the finish.
+7. How suggestions work: the section of the Suggestions pane. The step comes after the model step, because the backend of that step limits the suggestion length.
+8. The ready step: where to try TypeAlike, where its icon is, and "Open at login", on by default, which applies at the finish.
 
 ## UI languages
 

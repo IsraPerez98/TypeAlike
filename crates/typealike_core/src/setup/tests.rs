@@ -190,8 +190,8 @@ fn welcome_shows_what_typealike_does_with_a_demo() {
             step: SetupStep::Welcome,
             progress: Some(StepProgress {
                 number: 1,
-                count: 6,
-                text: "Step 1 of 6".to_owned(),
+                count: 7,
+                text: "Step 1 of 7".to_owned(),
             }),
             title: "Welcome to TypeAlike".to_owned(),
             body: Some("TypeAlike suggests the next words while you type, in any app. Press Tab to type the next word, or keep typing to ignore the suggestion.".to_owned()),
@@ -247,7 +247,7 @@ fn os_that_asks_for_accessibility_adds_the_permission_step() {
             .map(|progress| progress.count)
     });
 
-    assert_eq!(counts, [Some(6), Some(7)]);
+    assert_eq!(counts, [Some(7), Some(8)]);
 }
 
 #[test]
@@ -258,7 +258,7 @@ fn next_goes_through_each_step_in_order() {
     };
     let mut flow = SetupFlow::new();
 
-    let steps = [(); 6].map(|()| {
+    let steps = [(); 7].map(|()| {
         fixture.act(&mut flow, SetupAction::Next);
         fixture.view(&flow).step
     });
@@ -271,6 +271,7 @@ fn next_goes_through_each_step_in_order() {
             SetupStep::Sources,
             SetupStep::Permission,
             SetupStep::Model,
+            SetupStep::Suggestions,
             SetupStep::Ready
         ]
     );
@@ -289,7 +290,7 @@ fn platform_whose_spelling_follows_the_os_skips_the_languages_step() {
             view.step,
             view.progress.map(|progress| (progress.number, progress.count))
         ),
-        (SetupStep::About, Some((2, 5)))
+        (SetupStep::About, Some((2, 6)))
     );
 }
 
@@ -324,7 +325,7 @@ fn step_that_the_os_does_not_have_counts_as_the_step_before_it() {
 
     assert_eq!(
         progress.map(|progress| (progress.number, progress.count)),
-        Some((4, 6))
+        Some((4, 7))
     );
 }
 
@@ -761,6 +762,7 @@ fn each_step_follows_the_writing_rules() {
         SetupStep::Sources,
         SetupStep::Permission,
         SetupStep::Model,
+        SetupStep::Suggestions,
         SetupStep::Ready,
     ];
 
@@ -800,7 +802,7 @@ fn setup_shows_in_spanish() {
         ),
         (
             "Te damos la bienvenida a TypeAlike",
-            Some("Paso 1 de 6".to_owned()),
+            Some("Paso 1 de 7".to_owned()),
             UiLanguage::Spanish
         )
     );
@@ -821,25 +823,46 @@ fn sources_step_tells_what_uses_the_internet() {
 }
 
 #[test]
-fn languages_step_shows_the_languages_then_one_switch_for_typos() {
+fn languages_step_shows_only_the_languages() {
     let fixture = Fixture::new();
 
     let view = fixture.view(&flow_at(SetupStep::Languages));
 
-    let last_rows = view.sections.last().map(|section| section.rows.clone());
     assert_eq!(
-        (view.title.as_str(), view.sections[0].heading.as_deref(), last_rows),
+        (view.title.as_str(), view.sections),
         (
             "Choose your languages",
-            Some("Your languages"),
-            Some(vec![Row::Switch(Switch {
-                id: ControlId::new(TYPO_FIX),
-                icon: RowIcon::SpellCheck,
-                label: "Fix typos".to_owned(),
-                description: "When a word that you type looks like a typo, the suggestion shows the correct word. Press Tab to type it.".to_owned(),
-                is_on: true,
-                note: None,
-            })])
+            vec![fixture.languages.languages_section(&english())]
+        )
+    );
+}
+
+#[test]
+fn back_from_the_ready_step_goes_to_the_suggestions_step() {
+    let fixture = Fixture::new().with_model();
+    let mut flow = flow_at(SetupStep::Ready);
+
+    fixture.act(&mut flow, SetupAction::Back);
+
+    assert_eq!(fixture.view(&flow).step, SetupStep::Suggestions);
+}
+
+#[test]
+fn suggestions_step_shows_the_section_of_the_suggestions_page() {
+    let fixture = Fixture::new();
+
+    let view = fixture.view(&flow_at(SetupStep::Suggestions));
+
+    assert_eq!(
+        (
+            view.title.as_str(),
+            view.body.as_deref(),
+            view.sections.as_slice()
+        ),
+        (
+            "Choose how suggestions work",
+            None,
+            [fixture.general.suggestions_section(&english())].as_slice()
         )
     );
 }
@@ -855,16 +878,12 @@ fn switch_of_typos_is_off_while_the_typo_fix_is_off() {
         ..Fixture::new()
     };
 
-    let view = fixture.view(&flow_at(SetupStep::Languages));
+    let view = fixture.view(&flow_at(SetupStep::Suggestions));
 
-    let is_on = view
-        .sections
-        .iter()
-        .flat_map(|section| &section.rows)
-        .find_map(|row| match row {
-            Row::Switch(switch) if switch.id.as_str() == TYPO_FIX => Some(switch.is_on),
-            _ => None,
-        });
+    let is_on = rows(&view).into_iter().find_map(|row| match row {
+        Row::Switch(switch) if switch.id.as_str() == TYPO_FIX => Some(switch.is_on),
+        _ => None,
+    });
     assert_eq!(is_on, Some(false));
 }
 

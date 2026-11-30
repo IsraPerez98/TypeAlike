@@ -384,7 +384,18 @@ impl GeneralPane {
     /// "Stop at the end of a sentence", "Show words early" and "Fix typos".
     #[must_use]
     pub fn suggestions_page(&self, translations: &Translations) -> Page {
-        let rows = vec![
+        Page {
+            title: translations.text("suggestions-title"),
+            icon: PageIcon::TextCursor,
+            sections: vec![self.suggestions_section(translations)],
+        }
+    }
+
+    /// Returns the section of the Suggestions page, for the page and the setup: the suggestion
+    /// length, "Stop at the end of a sentence", "Show words early" and "Fix typos".
+    #[must_use]
+    pub(crate) fn suggestions_section(&self, translations: &Translations) -> Section {
+        Section::new(vec![
             Row::Picker(self.suggestion_length_picker(translations)),
             Row::Switch(self.sentence_end_switch(translations)),
             switch_row(
@@ -394,13 +405,8 @@ impl GeneralPane {
                 self.settings.suggestion_display == SuggestionDisplay::WordByWord,
                 translations,
             ),
-            self.typo_switch("general-typo-fix-description", translations),
-        ];
-        Page {
-            title: translations.text("suggestions-title"),
-            icon: PageIcon::TextCursor,
-            sections: vec![Section::new(rows)],
-        }
+            self.typo_switch(translations),
+        ])
     }
 
     /// Returns the About you page, with the texts of `translations`: the name, the menu of the
@@ -602,17 +608,15 @@ impl GeneralPane {
             .then(|| Section::new(vec![Row::Picker(self.backend_picker(model, translations))]))
     }
 
-    /// Returns the switch "Fix typos" with the message `description` below its label, for the
-    /// Suggestions page and the setup. It shows on only while the rule for typos and the typo fix
-    /// are both on.
-    #[must_use]
-    pub(crate) fn typo_switch(&self, description: &str, translations: &Translations) -> Row {
+    /// The switch "Fix typos". It shows on only while the rule for typos and the typo fix are both
+    /// on.
+    fn typo_switch(&self, translations: &Translations) -> Row {
         let fixes_typos =
             self.settings.typo_rule == TypoRule::HideSuggestions && self.settings.typo_fix == TypoFix::Offer;
         switch_row(
             TYPO_FIX,
             RowIcon::SpellCheck,
-            ("general-typo-fix", description),
+            ("general-typo-fix", "general-typo-fix-description"),
             fixes_typos,
             translations,
         )

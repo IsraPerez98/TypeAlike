@@ -60,7 +60,7 @@ general-reset = Alle Einstellungen zurücksetzen
 general-reset-description = Alle Einstellungen erhalten wieder ihre Standardwerte, und die Einrichtung öffnet sich erneut. Deine heruntergeladenen Modelle und deine früheren Texte bleiben erhalten.
 general-reset-confirm = Zum Zurücksetzen erneut drücken
 
-## The Suggestions pane of the settings window. On Windows, the step of the setup about languages also shows “Fix typos”.
+## The Suggestions pane of the settings window. The step of the setup about suggestions also shows its settings.
 
 suggestions-title = Vorschläge
 general-length = Länge der Vorschläge
@@ -334,12 +334,11 @@ setup-model-checking = Grafikkarte wird geprüft…
 setup-permission-title = TypeAlike Zugriff auf Textfelder geben
 setup-permission-body = Klicke auf „Zugriff erlauben“. Schalte dann TypeAlike in den Systemeinstellungen ein und kehre zu diesem Fenster zurück.
 setup-languages-title = Wähle deine Sprachen
-# The description of “Fix typos” in the step of the languages, only on Windows. It is shorter than the description on the Suggestions pane, so that the step fits in the window.
-setup-typos-description = Wenn ein Wort, das du tippst, nach einem Tippfehler aussieht, zeigt der Vorschlag das richtige Wort. Drücke Tab, um es einzufügen.
 setup-about-title = Erzähl TypeAlike von dir
 setup-sources-title = Was Vorschläge verwenden können
 setup-history-description = TypeAlike speichert, was du schreibst, in einer verschlüsselten Datei auf diesem Computer. So verwenden Vorschläge deine Wörter und deinen Stil. Du kannst diesen Text auf der Seite „Frühere Texte“ löschen.
 setup-sources-footer = TypeAlike verwendet das Internet nur, um Modelle zu finden und herunterzuladen, um Wörterbücher herunterzuladen und um neue Versionen von TypeAlike zu laden. Den Text von Passwortfeldern speichert es nicht.
+setup-suggestions-title = Wähle, wie Vorschläge funktionieren
 setup-ready-title = TypeAlike ist bereit
 setup-ready-body = Probier es jetzt in einer beliebigen App aus, etwa in deinem E-Mail-Programm oder einem Chat.
 setup-tray-notification-area = TypeAlike bleibt im Infobereich der Taskleiste. Über sein Symbol kannst du Vorschläge pausieren oder die Einstellungen öffnen.
