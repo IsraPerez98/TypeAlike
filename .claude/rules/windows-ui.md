@@ -42,7 +42,6 @@ Sources (checked 2026-10): learn.microsoft.com/windows/apps/design: `style/mica`
   - Text area: multi-line `TextBox` under the header of the card, in line with the label, at least 160 px high, with its button below.
   - Text line: `TextBox` at the trailing edge of a card, at least 200 px wide. Each change goes to the core.
   - Text field: `TextBox` and an accent `Button` that submits. The return key also submits.
-  - Search field: `AutoSuggestBox` with the `Find` symbol. The return key submits.
   - Item: title and subtitle at the leading edge, the detail and the accessory at the trailing edge. Download progress is a `ProgressBar` with a cancel `Button`.
   - Loading: a small `ProgressRing` and the text. Message: the text and an optional retry `Button`.
   - Link: a `HyperlinkButton` at the leading edge, with no card, for an option that most users do not need.
@@ -54,7 +53,6 @@ Sources (checked 2026-10): learn.microsoft.com/windows/apps/design: `style/mica`
 - Secondary text: reactor has no `TextFillColorSecondaryBrush` yet. Use the caption size (12 px) with 75 % opacity, and check its contrast. Error notes use `ThemeBrush::SystemCritical` at full opacity.
 - Controlled fields: declare the text of each field from state and send each change back as a message. The page keeps the text that the user types in each field, and declares it in place of the text of the view. A view from the main thread can come after newer keys, and its older text then moves the caret.
 - Give each child a stable key (`keyed`): the page index, the section index, the row index and the control id. Reactor then keeps the focus and the caret of a control across renders.
-- `AutoSuggestBox` has no query event in reactor yet. A `Border` with `on_key_up` around the field turns the return key into a submit.
 - Reactor sets the text of a new `TextBox` before `AcceptsReturn`, and a single-line WinUI text box keeps only the first line of its text. A text area gets its text one render after its `TextBox` exists (`TextAreaBox`).
 
 ## Typography

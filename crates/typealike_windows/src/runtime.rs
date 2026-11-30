@@ -12,6 +12,7 @@ use typealike_core::controller::{BackendChoice, Controller, Delivery, Services, 
 use typealike_core::desktop::EnergySaver;
 use typealike_core::key::{BadgeClickFilter, Disposition, HeldKey, ReleaseFilter};
 use typealike_core::settings::Settings;
+use typealike_core::settings_window::languages::LanguageChoice;
 use typealike_core::setup::TrayPlace;
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -198,6 +199,7 @@ fn read_startup(front_app_watch: Option<&FrontAppWatch>) -> Startup {
     tracing::info!(game = ?front_app.game, full_screen = ?front_app.full_screen, "read the app in front at the start");
     Startup {
         backend_choice: BackendChoice::User,
+        language_choice: LanguageChoice::User,
         energy_saver: energy_saver::read(),
         game: front_app.game,
         full_screen: front_app.full_screen,

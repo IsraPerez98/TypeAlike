@@ -87,9 +87,10 @@ fn display_settings(suggestion_display: SuggestionDisplay) -> Settings {
     }
 }
 
-fn typo_settings(typo_rule: TypoRule) -> Settings {
+fn typo_settings(typo_rule: TypoRule, typo_fix: TypoFix) -> Settings {
     Settings {
         typo_rule,
+        typo_fix,
         ..Settings::default()
     }
 }
@@ -124,9 +125,12 @@ fn loaded_model(backend: Backend, result: Result<(), InferenceError>) -> Suggest
 fn page_with(pane: &GeneralPane, model: &SuggestionModelState, installed: &[ModelFile]) -> Page {
     let translations = english();
     let mut shown = pane.page(Vec::new(), &translations);
+    shown
+        .sections
+        .extend(pane.suggestions_page(&translations).sections);
+    shown.sections.extend(pane.about_you_page(&translations).sections);
     shown.sections.extend([
         pane.copied_text_section(&translations),
-        pane.writer_section(&translations),
         pane.preparation_section(&translations),
         pane.model_section(model, installed, &translations),
     ]);
@@ -145,17 +149,6 @@ fn switch(page: &Page, id: &str) -> Switch {
     match row(page, id) {
         Row::Switch(switch) => switch,
         other => panic!("the control is not a switch: {other:?}"),
-    }
-}
-
-/// The page of the switches of the typos of `pane` alone.
-fn typo_page(pane: &GeneralPane) -> Page {
-    Page {
-        title: String::new(),
-        icon: PageIcon::Gear,
-        summary: String::new(),
-        search: None,
-        sections: vec![Section::new(pane.typo_rows(&english()))],
     }
 }
 
@@ -184,24 +177,13 @@ fn action_for(pane: &GeneralPane, input: &SettingsInput) -> Option<GeneralAction
     pane.action_for(input, &SuggestionModelState::new(), &[])
 }
 
-fn typo_rule_switch() -> Row {
-    Row::Switch(Switch {
-        id: ControlId::new(TYPO_RULE),
-        icon: RowIcon::WarningSign,
-        label: "Hide suggestions on typos".to_owned(),
-        description: "No suggestion finishes a word that looks like a typo, so that Tab does not type the typo. A rare name can also look like a typo.".to_owned(),
-        is_on: true,
-        note: None,
-    })
-}
-
-fn typo_fix_switch() -> Row {
+fn typo_switch(is_on: bool) -> Row {
     Row::Switch(Switch {
         id: ControlId::new(TYPO_FIX),
         icon: RowIcon::SpellCheck,
         label: "Fix typos".to_owned(),
-        description: "The suggestion shows a line through the typo and the correct word after it. Press Tab to type the correct word.".to_owned(),
-        is_on: true,
+        description: "When a word that you type looks like a typo, the suggestion shows the correct word. Press Tab to type it. A rare name can also look like a typo and get a wrong fix or no suggestion.".to_owned(),
+        is_on,
         note: None,
     })
 }
@@ -265,8 +247,8 @@ fn language_section(selected: usize) -> Section {
     Section::new(vec![Row::Picker(Picker {
         id: ControlId::new(UI_LANGUAGE),
         icon: RowIcon::Globe,
-        label: "Language".to_owned(),
-        description: "The windows and the menus of TypeAlike show in this language. Suggestions stay in the language of your text.".to_owned(),
+        label: "Display language".to_owned(),
+        description: "Suggestions stay in the language of your text.".to_owned(),
         choices: vec![
             "System language".to_owned(),
             "Deutsch".to_owned(),
@@ -309,7 +291,7 @@ fn reset_section(label: &str) -> Section {
 }
 
 #[test]
-fn page_shows_the_suggestion_settings() {
+fn page_shows_the_display_language_and_the_reset() {
     let pane = GeneralPane::new(settings(Backend::Vulkan));
 
     let shown = pane.page(Vec::new(), &english());
@@ -319,14 +301,28 @@ fn page_shows_the_suggestion_settings() {
         Page {
             title: "General".to_owned(),
             icon: PageIcon::Gear,
-            summary: "Change when TypeAlike starts and how suggestions show.".to_owned(),
-            search: None,
-            sections: vec![language_section(0), Section::new(vec![
+            sections: vec![language_section(0), reset_section("Reset all settings")],
+        }
+    );
+}
+
+#[test]
+fn suggestions_page_shows_how_suggestions_show() {
+    let pane = GeneralPane::new(settings(Backend::Vulkan));
+
+    let shown = pane.suggestions_page(&english());
+
+    assert_eq!(
+        shown,
+        Page {
+            title: "Suggestions".to_owned(),
+            icon: PageIcon::TextCursor,
+            sections: vec![Section::new(vec![
                 Row::Picker(Picker {
                     id: ControlId::new(LENGTH),
                     icon: RowIcon::Ruler,
                     label: "Suggestion length".to_owned(),
-                    description: "A suggestion stops at this length. A shorter suggestion shows sooner.".to_owned(),
+                    description: "A shorter suggestion shows sooner.".to_owned(),
                     choices: vec![
                         "Very short".to_owned(),
                         "Short".to_owned(),
@@ -348,7 +344,29 @@ fn page_shows_the_suggestion_settings() {
                     is_on: true,
                     note: None,
                 }),
-            ]), reset_section("Reset all settings")],
+                typo_switch(true),
+            ])],
+        }
+    );
+}
+
+#[test]
+fn about_you_page_shows_the_name_the_examples_without_a_description_and_the_notes() {
+    let pane = GeneralPane::new(settings(Backend::Vulkan));
+
+    let shown = pane.about_you_page(&english());
+
+    let mut writer_section = default_writer_section();
+    writer_section.rows[1] = Row::Picker(Picker {
+        description: String::new(),
+        ..notes_example_picker(1)
+    });
+    assert_eq!(
+        shown,
+        Page {
+            title: "About you".to_owned(),
+            icon: PageIcon::PersonText,
+            sections: vec![writer_section],
         }
     );
 }
@@ -665,7 +683,9 @@ fn model_section_shows_the_model_menu_and_then_the_backend_menu() {
 
     assert_eq!(
         shown,
-        Section::new(vec![
+        Section {
+            footer: Some("A model on this computer writes the suggestions. The text that you type in other apps never leaves this computer.".to_owned()),
+            ..Section::new(vec![
             Row::Picker(Picker {
                 id: ControlId::new(SUGGESTION_MODEL),
                 icon: RowIcon::Robot,
@@ -696,6 +716,7 @@ fn model_section_shows_the_model_menu_and_then_the_backend_menu() {
                 note: None,
             }),
         ])
+        }
     );
 }
 
@@ -776,8 +797,6 @@ fn each_switch_gives_its_on_and_off_action() {
         toggled(PREPARATION, false),
         toggled(DISPLAY, true),
         toggled(DISPLAY, false),
-        toggled(TYPO_RULE, true),
-        toggled(TYPO_RULE, false),
         toggled(TYPO_FIX, true),
         toggled(TYPO_FIX, false),
         toggled(SENTENCE_END, true),
@@ -797,10 +816,8 @@ fn each_switch_gives_its_on_and_off_action() {
             GeneralAction::SwitchPreparation(PromptPreparation::OnFirstKey),
             GeneralAction::SwitchDisplay(SuggestionDisplay::WordByWord),
             GeneralAction::SwitchDisplay(SuggestionDisplay::WhenComplete),
-            GeneralAction::SwitchTypoRule(TypoRule::HideSuggestions),
-            GeneralAction::SwitchTypoRule(TypoRule::Suggest),
-            GeneralAction::SwitchTypoFix(TypoFix::Offer),
-            GeneralAction::SwitchTypoFix(TypoFix::Off),
+            GeneralAction::SwitchTypos(TypoFix::Offer),
+            GeneralAction::SwitchTypos(TypoFix::Off),
             GeneralAction::SwitchSentenceEnd(SentenceEnd::Stop),
             GeneralAction::SwitchSentenceEnd(SentenceEnd::Continue),
         ]
@@ -1128,8 +1145,7 @@ fn autostart_switch_shows_the_state_that_the_os_keeps() {
             id: ControlId::new(AUTOSTART),
             icon: RowIcon::Power,
             label: "Open at login".to_owned(),
-            description: "TypeAlike starts each time you log in, so you do not need to start it yourself."
-                .to_owned(),
+            description: String::new(),
             is_on: true,
             note: None,
         }
@@ -1137,7 +1153,7 @@ fn autostart_switch_shows_the_state_that_the_os_keeps() {
 }
 
 #[test]
-fn language_menu_comes_first_and_the_autostart_switch_after_it() {
+fn autostart_switch_comes_first_and_the_language_menu_after_it() {
     let pane = autostart_pane(false);
 
     let shown = default_page(&pane);
@@ -1148,7 +1164,7 @@ fn language_menu_comes_first_and_the_autostart_switch_after_it() {
         .collect::<Vec<_>>();
     assert_eq!(
         first_controls,
-        [Some(ControlId::new(UI_LANGUAGE)), Some(ControlId::new(AUTOSTART))]
+        [Some(ControlId::new(AUTOSTART)), Some(ControlId::new(UI_LANGUAGE))]
     );
 }
 
@@ -1535,91 +1551,78 @@ fn choosing_the_current_suggestion_display_does_nothing() {
 }
 
 #[test]
-fn suggesting_on_typos_keeps_it_and_turns_the_switch_off() {
-    let mut pane = GeneralPane::new(Settings::default());
+fn fix_typos_switch_on_hides_suggestions_on_typos_and_offers_the_fix() {
+    let mut pane = GeneralPane::new(typo_settings(TypoRule::Suggest, TypoFix::Off));
 
     let outcome = pane.on_action(
-        GeneralAction::SwitchTypoRule(TypoRule::Suggest),
+        GeneralAction::SwitchTypos(TypoFix::Offer),
         &mut SuggestionModelState::new(),
     );
 
-    let is_on = switch(&typo_page(&pane), TYPO_RULE).is_on;
+    let shown = row(&default_page(&pane), TYPO_FIX);
     assert_eq!(
-        (outcome, is_on),
-        (settings_outcome(typo_settings(TypoRule::Suggest)), false)
+        (outcome, shown),
+        (settings_outcome(Settings::default()), typo_switch(true))
     );
 }
 
 #[test]
-fn hiding_suggestions_on_typos_keeps_it_and_turns_the_switch_on() {
-    let mut pane = GeneralPane::new(typo_settings(TypoRule::Suggest));
-
-    let outcome = pane.on_action(
-        GeneralAction::SwitchTypoRule(TypoRule::HideSuggestions),
-        &mut SuggestionModelState::new(),
-    );
-
-    let is_on = switch(&typo_page(&pane), TYPO_RULE).is_on;
-    assert_eq!((outcome, is_on), (settings_outcome(Settings::default()), true));
-}
-
-#[test]
-fn leaving_typos_keeps_it_and_turns_the_fix_switch_off() {
+fn fix_typos_switch_off_turns_off_the_rule_and_the_fix() {
     let mut pane = GeneralPane::new(Settings::default());
 
     let outcome = pane.on_action(
-        GeneralAction::SwitchTypoFix(TypoFix::Off),
+        GeneralAction::SwitchTypos(TypoFix::Off),
         &mut SuggestionModelState::new(),
     );
 
-    let is_on = switch(&typo_page(&pane), TYPO_FIX).is_on;
-    let saved = Settings {
-        typo_fix: TypoFix::Off,
-        ..Settings::default()
-    };
-    assert_eq!((outcome, is_on), (settings_outcome(saved), false));
+    let shown = row(&default_page(&pane), TYPO_FIX);
+    assert_eq!(
+        (outcome, shown),
+        (
+            settings_outcome(typo_settings(TypoRule::Suggest, TypoFix::Off)),
+            typo_switch(false)
+        )
+    );
 }
 
 #[test]
-fn fixing_typos_keeps_it_and_turns_the_fix_switch_on() {
-    let mut pane = GeneralPane::new(Settings {
-        typo_fix: TypoFix::Off,
-        ..Settings::default()
+fn fix_typos_switch_shows_on_only_while_the_rule_and_the_fix_are_on() {
+    let cases = [
+        (TypoRule::HideSuggestions, TypoFix::Offer, true),
+        (TypoRule::HideSuggestions, TypoFix::Off, false),
+        (TypoRule::Suggest, TypoFix::Offer, false),
+        (TypoRule::Suggest, TypoFix::Off, false),
+    ];
+
+    let shown = cases.map(|(rule, fix, _)| {
+        switch(
+            &default_page(&GeneralPane::new(typo_settings(rule, fix))),
+            TYPO_FIX,
+        )
+        .is_on
     });
 
+    assert_eq!(shown, cases.map(|(_, _, is_on)| is_on));
+}
+
+#[test]
+fn fix_typos_switch_on_keeps_the_rule_on_when_only_the_fix_was_off() {
+    let mut pane = GeneralPane::new(typo_settings(TypoRule::HideSuggestions, TypoFix::Off));
+
     let outcome = pane.on_action(
-        GeneralAction::SwitchTypoFix(TypoFix::Offer),
+        GeneralAction::SwitchTypos(TypoFix::Offer),
         &mut SuggestionModelState::new(),
     );
 
-    let is_on = switch(&typo_page(&pane), TYPO_FIX).is_on;
-    assert_eq!((outcome, is_on), (settings_outcome(Settings::default()), true));
+    assert_eq!(outcome, settings_outcome(Settings::default()));
 }
 
 #[test]
-fn typo_rows_show_the_rule_and_the_fix() {
-    let pane = GeneralPane::new(Settings::default());
-
-    let rows = pane.typo_rows(&english());
-
-    assert_eq!(rows, [typo_rule_switch(), typo_fix_switch()]);
-}
-
-#[test]
-fn suggesting_on_typos_hides_the_fix_switch() {
-    let pane = GeneralPane::new(typo_settings(TypoRule::Suggest));
-
-    let shown = typo_page(&pane);
-
-    assert_eq!(shown.row(TYPO_FIX), None);
-}
-
-#[test]
-fn choosing_the_current_typo_rule_does_nothing() {
+fn switching_typos_to_their_state_does_nothing() {
     let mut pane = GeneralPane::new(Settings::default());
 
     let outcome = pane.on_action(
-        GeneralAction::SwitchTypoRule(TypoRule::HideSuggestions),
+        GeneralAction::SwitchTypos(TypoFix::Offer),
         &mut SuggestionModelState::new(),
     );
 

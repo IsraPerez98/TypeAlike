@@ -31,6 +31,7 @@ use crate::settings::{
     Autostart, ClipboardAccess, HistoryAccess, HistoryScope, KeptTexts, PersonalizationSettings, ReplyWords,
     Settings, SettingsStore, Setup, WordChoice, WriterName,
 };
+use crate::settings_window::languages::LanguageChoice;
 use crate::settings_window::view::{ControlId, SettingsInput, SettingsView};
 use crate::setup::{SetupView, TrayPlace};
 use crate::spelling::{
@@ -456,6 +457,7 @@ impl Default for FakeServices {
 fn default_startup() -> Startup {
     Startup {
         backend_choice: BackendChoice::User,
+        language_choice: LanguageChoice::User,
         energy_saver: EnergySaver::Off,
         game: GameActivity::None,
         full_screen: FullScreenActivity::None,
@@ -472,6 +474,14 @@ impl Harness {
     pub(super) fn with_backend_choice(settings: Settings, backend_choice: BackendChoice) -> Self {
         let startup = Startup {
             backend_choice,
+            ..default_startup()
+        };
+        Self::start(settings, startup, FakeServices::default())
+    }
+
+    pub(super) fn with_language_choice(settings: Settings, language_choice: LanguageChoice) -> Self {
+        let startup = Startup {
+            language_choice,
             ..default_startup()
         };
         Self::start(settings, startup, FakeServices::default())

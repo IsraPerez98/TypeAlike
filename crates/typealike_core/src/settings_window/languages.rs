@@ -1,5 +1,6 @@
-//! The Languages and typos pane of the settings window: the languages that the user writes, the
-//! downloads of their dictionaries, and what suggestions do with typos.
+//! The Writing languages pane of the settings window: the languages that the user writes and the
+//! downloads of their dictionaries. A platform whose spelling follows the languages of the OS has
+//! no such pane.
 
 use crate::hub::{ByteSize, HubError};
 use crate::language::{closest_languages, language_of, same_tag};
@@ -10,6 +11,17 @@ use crate::settings_window::view::{
     Accessory, Button, ChoiceText, ControlId, Item, Page, PageIcon, Picker, Row, RowIcon, Section,
     SettingsInput,
 };
+
+/// Who picks the languages whose dictionaries check the words of suggestions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LanguageChoice {
+    /// The user, in the Writing languages pane and in the step of the setup about languages.
+    #[default]
+    User,
+    /// The OS: the languages of the user in the settings of the OS that have a dictionary. The
+    /// settings window then has no list of languages.
+    Os,
+}
 use crate::spelling::{
     DictionaryEvent, DictionaryRequest, DownloadableDictionary, WRITING_LANGUAGES, is_main_entry,
     language_name, writing_language_of,
@@ -23,7 +35,7 @@ const CANCEL_PREFIX: &str = "language-cancel:";
 /// The start of the id of the button that starts a failed download again.
 const RETRY_PREFIX: &str = "language-retry:";
 
-/// Something that the user did in the Languages and typos pane, or in the step of the setup that
+/// Something that the user did in the Writing languages pane, or in the step of the setup that
 /// shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LanguagesAction {
@@ -74,12 +86,12 @@ enum Download {
     Failed(HubError),
 }
 
-/// State of the Languages and typos pane: the languages that the user writes and the
-/// dictionaries that check them. The OS gives the dictionaries that it has, and the hub
-/// downloads the others.
+/// State of the Writing languages pane: the languages that the user writes and the dictionaries
+/// that check them. The OS gives the dictionaries that it has, and the hub downloads the others.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LanguagesPane {
     settings: SpellingSettings,
+    choice: LanguageChoice,
     os: OsLanguages,
     catalog: Vec<DownloadableDictionary>,
     /// The languages of the downloaded dictionaries, after the hub listed them.
@@ -96,12 +108,27 @@ impl LanguagesPane {
     pub fn new(settings: SpellingSettings, os: OsLanguages, catalog: Vec<DownloadableDictionary>) -> Self {
         Self {
             settings,
+            choice: LanguageChoice::User,
             os,
             catalog,
             installed: None,
             loaded: Vec::new(),
             downloads: Vec::new(),
         }
+    }
+
+    /// Lets `choice` pick the languages. With [`LanguageChoice::Os`], the pane ignores the
+    /// languages of its settings, but keeps them in the settings.
+    #[must_use]
+    pub fn with_language_choice(self, choice: LanguageChoice) -> Self {
+        Self { choice, ..self }
+    }
+
+    /// Whether the user picks the languages, so that the settings window and the setup show the
+    /// list of the languages.
+    #[must_use]
+    pub fn has_language_list(&self) -> bool {
+        self.choice == LanguageChoice::User
     }
 
     /// The settings that the pane shows.
@@ -132,10 +159,16 @@ impl LanguagesPane {
     }
 
     /// The languages that the user writes: the languages that the user picked, else the languages
-    /// of the user in the settings of the OS that the OS has a dictionary for.
+    /// of the user in the settings of the OS that the OS has a dictionary for. With
+    /// [`LanguageChoice::Os`], always the languages of the OS.
     #[must_use]
     pub fn languages(&self) -> Vec<String> {
-        if let Some(languages) = &self.settings.languages {
+        if let Some(languages) = self
+            .settings
+            .languages
+            .as_ref()
+            .filter(|_| self.has_language_list())
+        {
             return languages.clone();
         }
         let mut languages = Vec::<String>::new();
@@ -439,25 +472,18 @@ impl LanguagesPane {
         }
     }
 
-    /// Returns the page of the pane: the languages, then the switches of the `typo_rows` of the
-    /// General pane.
+    /// Returns the page of the pane: the languages, with a footer about the spell check. A pane
+    /// whose languages follow the OS has no page.
     #[must_use]
-    pub fn page(&self, typo_rows: Vec<Row>, translations: &Translations) -> Page {
-        Page {
+    pub fn page(&self, translations: &Translations) -> Option<Page> {
+        self.has_language_list().then(|| Page {
             title: translations.text("languages-title"),
             icon: PageIcon::Languages,
-            summary: translations.text("languages-summary"),
-            search: None,
-            sections: vec![
-                self.languages_section(translations),
-                Section {
-                    heading: Some(translations.text("languages-typos-heading")),
-                    back: None,
-                    rows: typo_rows,
-                    footer: None,
-                },
-            ],
-        }
+            sections: vec![Section {
+                footer: Some(translations.text("languages-footer")),
+                ..self.languages_section(translations)
+            }],
+        })
     }
 
     /// Returns the section of the languages that the user writes, with the menu that adds one, for

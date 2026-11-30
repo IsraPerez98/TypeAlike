@@ -3,8 +3,9 @@
 use super::*;
 use crate::hub::{ByteSize, HubEvent, SizedFile};
 use crate::inference::{Backend, InferenceError};
-use crate::settings::{Autostart, Settings, SpellingSettings};
-use crate::settings_window::languages::OsLanguages;
+use crate::settings::{Autostart, Settings, SpellingSettings, TypoFix, TypoRule};
+use crate::settings_window::general::TYPO_FIX;
+use crate::settings_window::languages::{LanguageChoice, OsLanguages};
 use crate::settings_window::view::{Accessory, Item, PermissionRow};
 use crate::test_support::{english, model_file, toggled, writing_rule_breaks};
 
@@ -73,6 +74,14 @@ impl Fixture {
             ],
             tray: TrayPlace::MenuBar,
             ..Self::new()
+        }
+    }
+
+    /// A platform whose spelling follows the languages of the OS, as on macOS.
+    fn with_os_languages(self) -> Self {
+        Self {
+            languages: self.languages.with_language_choice(LanguageChoice::Os),
+            ..self
         }
     }
 
@@ -268,6 +277,33 @@ fn next_goes_through_each_step_in_order() {
 }
 
 #[test]
+fn platform_whose_spelling_follows_the_os_skips_the_languages_step() {
+    let fixture = Fixture::new().with_os_languages();
+    let mut flow = SetupFlow::new();
+
+    fixture.act(&mut flow, SetupAction::Next);
+
+    let view = fixture.view(&flow);
+    assert_eq!(
+        (
+            view.step,
+            view.progress.map(|progress| (progress.number, progress.count))
+        ),
+        (SetupStep::About, Some((2, 5)))
+    );
+}
+
+#[test]
+fn back_from_the_about_step_goes_to_the_welcome_without_the_languages_step() {
+    let fixture = Fixture::new().with_os_languages();
+    let mut flow = flow_at(SetupStep::About);
+
+    fixture.act(&mut flow, SetupAction::Back);
+
+    assert_eq!(fixture.view(&flow).step, SetupStep::Welcome);
+}
+
+#[test]
 fn back_goes_to_the_step_before() {
     let fixtures = [Fixture::new(), Fixture::without_accessibility()];
 
@@ -319,7 +355,7 @@ fn model_step_shows_the_backend_then_the_recommended_model_then_the_other_models
             None,
             vec!["backend", "Qwen3.5 0.8B", OTHER_MODELS],
             Some(
-                "TypeAlike needs this model to write suggestions. You download it one time. The setup continues when the download finishes."
+                "TypeAlike needs this model to write suggestions. You download it once. The setup continues when the download finishes."
             )
         )
     );
@@ -350,7 +386,7 @@ fn other_models_are_a_quiet_link() {
         view.sections.last().map(|section| section.rows.clone()),
         Some(vec![Row::Link(button(
             OTHER_MODELS,
-            "Choose another model",
+            "Search for other models",
             true
         ))])
     );
@@ -797,9 +833,9 @@ fn languages_step_shows_the_languages_then_one_switch_for_typos() {
             "Choose your languages",
             Some("Your languages"),
             Some(vec![Row::Switch(Switch {
-                id: ControlId::new(TYPOS),
+                id: ControlId::new(TYPO_FIX),
                 icon: RowIcon::SpellCheck,
-                label: "Check for typos".to_owned(),
+                label: "Fix typos".to_owned(),
                 description: "When a word that you type looks like a typo, the suggestion shows the correct word. Press Tab to type it.".to_owned(),
                 is_on: true,
                 note: None,
@@ -809,10 +845,11 @@ fn languages_step_shows_the_languages_then_one_switch_for_typos() {
 }
 
 #[test]
-fn switch_of_typos_is_off_while_the_rule_for_typos_is_off() {
+fn switch_of_typos_is_off_while_the_typo_fix_is_off() {
     let fixture = Fixture {
         general: GeneralPane::new(Settings {
-            typo_rule: TypoRule::Suggest,
+            typo_rule: TypoRule::HideSuggestions,
+            typo_fix: TypoFix::Off,
             ..Settings::default()
         }),
         ..Fixture::new()
@@ -825,19 +862,15 @@ fn switch_of_typos_is_off_while_the_rule_for_typos_is_off() {
         .iter()
         .flat_map(|section| &section.rows)
         .find_map(|row| match row {
-            Row::Switch(switch) if switch.id.as_str() == TYPOS => Some(switch.is_on),
+            Row::Switch(switch) if switch.id.as_str() == TYPO_FIX => Some(switch.is_on),
             _ => None,
         });
     assert_eq!(is_on, Some(false));
 }
 
 #[test]
-fn switch_of_typos_asks_the_controller_to_change_the_rule_for_typos() {
-    let fixture = Fixture::new();
-    let mut flow = flow_at(SetupStep::Languages);
-    let action = SetupFlow::action_for(&toggled(TYPOS, false)).expect("the switch acts");
+fn switch_of_typos_belongs_to_the_general_pane() {
+    let action = SetupFlow::action_for(&toggled(TYPO_FIX, false));
 
-    let outcome = fixture.act(&mut flow, action);
-
-    assert_eq!(outcome, SetupOutcome::Typos(false));
+    assert_eq!(action, None);
 }

@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::settings_window::models::catalog::SUGGESTED_MODELS;
-use crate::settings_window::view::{Accessory, Item, Message, PageIcon, Permille, SearchField};
+use crate::settings_window::view::{Accessory, Item, Message, Permille, RowIcon, TextField};
 use crate::test_support::{english, writing_rule_breaks};
 
 const REPO: &str = "owner/Model-GGUF";
@@ -85,12 +85,52 @@ fn items(section: Section) -> Vec<Item> {
         .collect()
 }
 
+/// The section of the model browser of the setup with the recommended models, the search results
+/// or the files of a repository.
 fn browse(pane: &ModelsPane) -> Section {
-    pane.page(Backend::Cpu, &english()).sections.remove(0)
+    pane.browser_sections(Backend::Cpu, &english()).remove(1)
 }
 
 fn downloaded(pane: &ModelsPane) -> Option<Section> {
-    pane.page(Backend::Cpu, &english()).sections.into_iter().nth(1)
+    pane.browser_sections(Backend::Cpu, &english()).into_iter().nth(2)
+}
+
+fn model_section() -> Section {
+    Section::new(vec![Row::Message(Message {
+        text: "The suggestion model".to_owned(),
+        button: None,
+    })])
+}
+
+fn page_of(pane: &ModelsPane) -> Page {
+    pane.page(model_section(), Backend::Cpu, &english())
+}
+
+fn search_field_section(back: Option<Button>) -> Section {
+    Section {
+        back,
+        ..Section::new(vec![Row::TextField(TextField {
+            id: ControlId::new(SEARCH),
+            icon: RowIcon::MagnifyingGlass,
+            label: "Search Hugging Face".to_owned(),
+            placeholder: "Name of a model".to_owned(),
+            submit_label: "Search".to_owned(),
+            is_submit_enabled: true,
+        })])
+    }
+}
+
+fn search_link() -> Button {
+    button("Search for other models", &ModelsAction::ShowSearch)
+}
+
+fn back_to_models() -> Button {
+    button("Back to models", &ModelsAction::BackToModels)
+}
+
+fn showing_search(mut pane: ModelsPane) -> ModelsPane {
+    pane.on_action(ModelsAction::ShowSearch);
+    pane
 }
 
 fn browse_rows(pane: &ModelsPane) -> Vec<Item> {
@@ -154,22 +194,82 @@ fn opening_lists_downloaded_files() {
 }
 
 #[test]
-fn pane_explains_itself_above_the_search_field() {
-    let shown = ModelsPane::new().page(Backend::Cpu, &english());
+fn list_shows_the_model_menu_the_downloads_the_recommended_models_and_the_search_link() {
+    let shown = page_of(&installed("a.gguf", 100));
 
     assert_eq!(
-        (shown.title, shown.icon, shown.summary, shown.search),
         (
-            "Models".to_owned(),
+            shown.title.as_str(),
+            shown.icon,
+            shown
+                .sections
+                .iter()
+                .map(|section| section.heading.as_deref())
+                .collect::<Vec<_>>(),
+            shown.sections.first(),
+            shown.sections.last().map(|section| section.rows.clone()),
+        ),
+        (
+            "Models",
             PageIcon::Cube,
-            "A model on this computer writes the suggestions. The text that you type in other apps never leaves this computer. The search and the downloads of models use the internet."
-                .to_owned(),
-            Some(SearchField {
-                id: ControlId::new(SEARCH),
-                placeholder: "Search Hugging Face".to_owned(),
-            })
+            vec![None, Some("Downloaded models"), Some("Recommended models"), None],
+            Some(&model_section()),
+            Some(vec![Row::Link(search_link())]),
         )
     );
+}
+
+#[test]
+fn search_page_shows_a_button_back_and_the_search_field() {
+    let pane = showing_search(ModelsPane::new());
+
+    let shown = page_of(&pane);
+
+    assert_eq!(shown.sections, [search_field_section(Some(back_to_models()))]);
+}
+
+#[test]
+fn search_page_shows_the_results_below_the_search_field() {
+    let pane = showing_search(searched("qwen", vec![repo(REPO, 1, false)]));
+
+    let shown = page_of(&pane);
+
+    assert_eq!(
+        shown.sections.get(1).and_then(|section| section.heading.clone()),
+        Some("Results for “qwen”".to_owned())
+    );
+}
+
+#[test]
+fn back_to_the_models_shows_the_list_and_forgets_the_search() {
+    let mut pane = showing_search(searched("qwen", vec![repo(REPO, 1, false)]));
+
+    let request = pane.on_action(ModelsAction::BackToModels);
+
+    assert_eq!(
+        (request, page_of(&pane).sections.len(), browse(&pane).heading),
+        (None, 3, Some("Recommended models".to_owned()))
+    );
+}
+
+#[test]
+fn link_and_back_button_give_their_actions() {
+    let list = ModelsPane::new();
+    let search = showing_search(ModelsPane::new());
+
+    let actions = [press(&list, search_link()), press(&search, back_to_models())];
+
+    assert_eq!(
+        actions,
+        [Some(ModelsAction::ShowSearch), Some(ModelsAction::BackToModels)]
+    );
+}
+
+#[test]
+fn model_browser_of_the_setup_starts_with_the_search_field() {
+    let shown = ModelsPane::new().browser_sections(Backend::Cpu, &english());
+
+    assert_eq!(shown.first(), Some(&search_field_section(None)));
 }
 
 #[test]
@@ -178,14 +278,7 @@ fn empty_search_browses_suggested_models() {
 
     assert_eq!(
         (shown.heading, shown.back, shown.footer),
-        (
-            Some("Recommended models".to_owned()),
-            None,
-            Some(
-                "If you are not sure, download the model that TypeAlike recommends for this computer. You can delete a model at any time."
-                    .to_owned()
-            )
-        )
+        (Some("Recommended models".to_owned()), None, None)
     );
 }
 
@@ -210,9 +303,9 @@ fn each_size_shows_in_its_unit() {
 
 #[test]
 fn recommended_list_marks_the_model_for_a_graphics_card() {
-    let shown = ModelsPane::new().page(Backend::Vulkan, &english());
+    let shown = ModelsPane::new().browser_sections(Backend::Vulkan, &english());
 
-    let subtitles: Vec<String> = items(shown.sections.into_iter().next().expect("the page has a list"))
+    let subtitles: Vec<String> = items(shown.into_iter().nth(1).expect("the browser has a list"))
         .into_iter()
         .map(|item| item.subtitle)
         .collect();
@@ -406,9 +499,9 @@ fn reading_gpu_memory(backend: Backend) -> ModelsPane {
 fn recommended_list_marks_the_model_that_fits_the_graphics_card() {
     let pane = with_free_gpu_memory(Backend::Metal, 8);
 
-    let shown = pane.page(Backend::Metal, &english());
+    let shown = pane.browser_sections(Backend::Metal, &english());
 
-    let subtitles: Vec<String> = items(shown.sections.into_iter().next().expect("the page has a list"))
+    let subtitles: Vec<String> = items(shown.into_iter().nth(1).expect("the browser has a list"))
         .into_iter()
         .map(|item| item.subtitle)
         .collect();
@@ -1377,8 +1470,9 @@ fn pane_in_each_state_follows_the_writing_rules() {
     ];
 
     let texts: Vec<_> = panes
-        .iter()
-        .flat_map(|pane| pane.page(Backend::Cpu, &english()).texts())
+        .into_iter()
+        .flat_map(|pane| [page_of(&pane).texts(), page_of(&showing_search(pane)).texts()])
+        .flatten()
         .collect();
 
     assert_eq!(writing_rule_breaks(&texts), Vec::<String>::new());
@@ -1398,7 +1492,7 @@ fn every_failed_search_follows_the_writing_rules() {
 
     let texts: Vec<_> = errors
         .into_iter()
-        .flat_map(|error| failed_search(error).page(Backend::Cpu, &english()).texts())
+        .flat_map(|error| page_of(&showing_search(failed_search(error))).texts())
         .collect();
 
     assert_eq!(writing_rule_breaks(&texts), Vec::<String>::new());

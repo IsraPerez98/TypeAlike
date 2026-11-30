@@ -1,4 +1,5 @@
-//! The Models pane of the settings window: suggested models, Hugging Face search and downloads.
+//! The Models pane of the settings window: the suggestion model, the downloaded and the
+//! recommended models, and the page of the Hugging Face search.
 
 mod catalog;
 mod page;
@@ -14,7 +15,7 @@ use crate::hub::{
 use crate::inference::{Backend, InferenceError};
 use crate::localization::Translations;
 use crate::settings_window::view::{
-    Button, ControlId, Note, NoteTone, Page, Row, RowIcon, Section, SettingsInput, TextField,
+    Button, ControlId, Note, NoteTone, Page, PageIcon, Row, Section, SettingsInput,
 };
 
 /// Something the user did in the Models pane.
@@ -26,6 +27,10 @@ pub enum ModelsAction {
     ShowFiles(String),
     /// Left a repository's file list for the search results.
     BackToResults,
+    /// Opened the page of the search of Hugging Face.
+    ShowSearch,
+    /// Left the page of the search for the list of the models.
+    BackToModels,
     /// Asked to download a file.
     Download(SizedFile),
     /// Asked to stop a running download.
@@ -36,7 +41,8 @@ pub enum ModelsAction {
 
 pub(crate) const SEARCH: &str = "models-search";
 
-/// State of the Models pane: running downloads, downloaded files and the current search.
+/// State of the Models pane: running downloads, downloaded files, the current search, and whether
+/// the page of the search shows.
 ///
 /// ```
 /// use typealike_core::hub::HubRequest;
@@ -52,6 +58,7 @@ pub(crate) const SEARCH: &str = "models-search";
 pub struct ModelsPane {
     files: BTreeMap<ModelFile, TrackedFile>,
     search: Option<Search>,
+    is_search_shown: bool,
     /// The last read of the free memory of the GPU that runs a backend.
     gpu_memory: GpuMemory,
     /// The drafters that the pane asked the hub to download while TypeAlike runs.
@@ -172,6 +179,15 @@ impl ModelsPane {
             ModelsAction::Search(query) => self.start_search(query.trim()),
             ModelsAction::ShowFiles(repo) => self.open_repo(repo),
             ModelsAction::BackToResults => self.back_to_results(),
+            ModelsAction::ShowSearch => {
+                self.is_search_shown = true;
+                None
+            }
+            ModelsAction::BackToModels => {
+                self.is_search_shown = false;
+                self.search = None;
+                None
+            }
             ModelsAction::Download(sized) => self.start_download(sized),
             ModelsAction::Cancel(file) => self.cancel_download(file),
             ModelsAction::Delete(file) => self.delete(file),
@@ -179,8 +195,9 @@ impl ModelsPane {
     }
 
     /// Returns the action of `input`, when `input` is for a control of the pane: the search field,
-    /// a button that the pane shows now, or a button of the row of the model that TypeAlike
-    /// recommends for `backend`. The `translations` give the texts of the buttons.
+    /// a button that the page or the model browser of the setup shows now, or a button of the row
+    /// of the model that TypeAlike recommends for `backend`. The `translations` give the texts of
+    /// the buttons.
     #[must_use]
     pub fn action_for(
         &self,
@@ -194,7 +211,9 @@ impl ModelsPane {
             }
             SettingsInput::Pressed(id) => {
                 let mut buttons = Buttons::new(translations);
-                self.build_page(&mut buttons, backend);
+                self.list_sections(Section::new(Vec::new()), &mut buttons, backend);
+                self.search_sections(&mut buttons);
+                self.build_browser(&mut buttons, backend);
                 self.build_recommended_row(&mut buttons, backend);
                 buttons.action_of(id)
             }
@@ -274,32 +293,33 @@ impl ModelsPane {
             .collect()
     }
 
-    /// Returns the page that the pane shows now, with the texts of `translations`: the search
-    /// field, then the recommended models while the search is empty, else the search results or
-    /// the files of a repository, then the downloaded and downloading files. The list marks the
-    /// model that TypeAlike recommends for `backend`.
+    /// Returns the page that the pane shows now, with the texts of `translations`: the
+    /// `model_section` of the suggestion model, the downloaded and downloading files, the
+    /// recommended models and a link to the search. The page of the search shows a button back to
+    /// the list, the search field, and the search results or the files of a repository. The list
+    /// marks the model that TypeAlike recommends for `backend`.
     #[must_use]
-    pub fn page(&self, backend: Backend, translations: &Translations) -> Page {
-        self.build_page(&mut Buttons::new(translations), backend)
+    pub fn page(&self, model_section: Section, backend: Backend, translations: &Translations) -> Page {
+        let mut buttons = Buttons::new(translations);
+        let sections = if self.is_search_shown {
+            self.search_sections(&mut buttons)
+        } else {
+            self.list_sections(model_section, &mut buttons, backend)
+        };
+        Page {
+            title: translations.text("models-title"),
+            icon: PageIcon::Cube,
+            sections,
+        }
     }
 
     /// Returns the sections of the model browser of the setup, with the texts of `translations`:
-    /// the search of Hugging Face as a field with a button, then the sections of the page, as the
-    /// page shows them for `backend`.
+    /// the search field, then the recommended models while the search is empty, else the search
+    /// results or the files of a repository, then the downloaded and downloading files. The list
+    /// marks the model that TypeAlike recommends for `backend`.
     #[must_use]
     pub fn browser_sections(&self, backend: Backend, translations: &Translations) -> Vec<Section> {
-        let page = self.page(backend, translations);
-        let search = page.search.map(|field| {
-            Section::new(vec![Row::TextField(TextField {
-                id: field.id,
-                icon: RowIcon::MagnifyingGlass,
-                label: field.placeholder,
-                placeholder: translations.text("models-search-placeholder"),
-                submit_label: translations.text("models-search-button"),
-                is_submit_enabled: true,
-            })])
-        });
-        search.into_iter().chain(page.sections).collect()
+        self.build_browser(&mut Buttons::new(translations), backend)
     }
 
     /// Returns the row of the model that TypeAlike recommends for `backend`, with the texts of
@@ -478,6 +498,8 @@ fn button_id(action: &ModelsAction) -> ControlId {
         ModelsAction::Search(_) => "search-again".to_owned(),
         ModelsAction::ShowFiles(repo) => format!("show-files/{repo}"),
         ModelsAction::BackToResults => "back-to-results".to_owned(),
+        ModelsAction::ShowSearch => "show-search".to_owned(),
+        ModelsAction::BackToModels => "back-to-models".to_owned(),
         ModelsAction::Download(sized) => format!("download/{}/{}", sized.file.repo, sized.file.name),
         ModelsAction::Cancel(file) => format!("cancel/{}/{}", file.repo, file.name),
         ModelsAction::Delete(file) => format!("delete/{}/{}", file.repo, file.name),

@@ -1,12 +1,14 @@
-//! The Copied and screen text pane of the settings window: where suggestions can use the text near the text
-//! field on the screen.
+//! The Copied and screen text pane of the settings window: whether suggestions can use the text
+//! near the text field on the screen. The switch of each app is on the page of the app in the Apps
+//! and websites pane.
 
 use crate::desktop::OcrAvailability;
 use crate::localization::Translations;
-use crate::settings::{ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SuggestionPlaces};
-use crate::settings_window::controls::{SUGGESTED_APPS_FOOTER, app_list_section, replace_if_changed};
+use crate::settings::{ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
+use crate::settings_window::controls::replace_if_changed;
+use crate::settings_window::suggestion_places::app_list_link;
 use crate::settings_window::view::{
-    AppSwitch, Button, ControlId, Message, Page, PageIcon, Row, RowIcon, Section, SettingsInput, Switch,
+    Button, ControlId, Message, Page, PageIcon, Row, RowIcon, Section, SettingsInput, Switch,
 };
 
 /// Something the user did in the Copied and screen text pane.
@@ -26,7 +28,10 @@ pub enum ScreenTextAction {
 }
 
 pub(crate) const SCREEN_TEXT: &str = "screen-text";
-const APP_SWITCH_PREFIX: &str = "screen-text-app:";
+/// The start of the id of the switch of an app, before the id of the app.
+pub(crate) const APP_SWITCH_PREFIX: &str = "screen-text-app:";
+/// The button that turns the main switch on.
+pub(crate) const TURN_ON_SCREEN_TEXT: &str = "screen-text-turn-on";
 const OCR_PERMISSION: &str = "screen-text-ocr-permission";
 
 /// State of the Copied and screen text pane: the main switch and the switch of each app.
@@ -89,6 +94,9 @@ impl ScreenTextPane {
             SettingsInput::Pressed(id) if id.as_str() == OCR_PERMISSION => {
                 Some(ScreenTextAction::AskForOcrPermission)
             }
+            SettingsInput::Pressed(id) if id.as_str() == TURN_ON_SCREEN_TEXT => {
+                Some(ScreenTextAction::SwitchScreenText(ScreenTextAccess::Allowed))
+            }
             SettingsInput::Toggled { id, is_on } if id.as_str() == SCREEN_TEXT => {
                 Some(ScreenTextAction::SwitchScreenText(if *is_on {
                     ScreenTextAccess::Allowed
@@ -107,16 +115,11 @@ impl ScreenTextPane {
         }
     }
 
-    /// Returns the page that the pane shows now, with the texts of `translations`. It has a note
-    /// that tells how to give the permission when `ocr` needs it. The switch of an app is dimmed while
-    /// `suggestion_places` turns its suggestions off.
+    /// Returns the page that the pane shows now, with the texts of `translations`: the main
+    /// switch, a note that tells how to give the permission when `ocr` needs it, and the link to the
+    /// list of the apps.
     #[must_use]
-    pub fn page(
-        &self,
-        ocr: OcrAvailability,
-        suggestion_places: &SuggestionPlaces,
-        translations: &Translations,
-    ) -> Page {
+    pub fn page(&self, ocr: OcrAvailability, translations: &Translations) -> Page {
         let is_allowed = self.settings.access == ScreenTextAccess::Allowed;
         let main_switch = Row::Switch(Switch {
             id: ControlId::new(SCREEN_TEXT),
@@ -126,7 +129,6 @@ impl ScreenTextPane {
             is_on: is_allowed,
             note: None,
         });
-        let main_section = Section::new(vec![main_switch]);
         let needs_permission = is_allowed && ocr == OcrAvailability::NotPermitted;
         let permission_note = needs_permission.then(|| {
             Section::new(vec![Row::Message(Message {
@@ -138,152 +140,83 @@ impl ScreenTextPane {
                 }),
             })])
         });
-        let app_list = app_list_section(
-            self.app_rows(is_allowed, suggestion_places),
-            SUGGESTED_APPS_FOOTER,
-            translations,
-        );
+        let link = Section {
+            footer: Some(translations.text("screen-text-footer")),
+            ..app_list_link(translations)
+        };
         Page {
             title: translations.text("screen-text-title"),
             icon: PageIcon::TextViewfinder,
-            summary: translations.text("screen-text-summary"),
-            search: None,
-            sections: [Some(main_section), permission_note, Some(app_list)]
+            sections: [Some(Section::new(vec![main_switch])), permission_note, Some(link)]
                 .into_iter()
                 .flatten()
                 .collect(),
         }
-    }
-
-    /// The switch of each app, dimmed while the main switch is off or `suggestion_places` turns
-    /// the suggestions of the app off.
-    fn app_rows(&self, is_allowed: bool, suggestion_places: &SuggestionPlaces) -> Vec<Row> {
-        self.settings
-            .apps
-            .iter()
-            .map(|app| {
-                Row::AppSwitch(AppSwitch {
-                    id: ControlId::from(format!("{APP_SWITCH_PREFIX}{}", app.app_id)),
-                    app_id: app.app_id.clone(),
-                    app_path: app.app_path.clone(),
-                    app_name: app.app_name.clone(),
-                    is_on: app.is_on,
-                    is_enabled: is_allowed && suggestion_places.allows(Some(&app.app_id), None),
-                })
-            })
-            .collect()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{english, screen_text_app, suggestion_app, toggled};
+    use crate::test_support::{english, screen_text_app, toggled, writing_rule_breaks};
 
     fn pane_with(access: ScreenTextAccess, apps: Vec<ScreenTextApp>) -> ScreenTextPane {
         ScreenTextPane::new(ScreenTextSettings { access, apps })
     }
 
-    fn app_switches(page: &Page) -> Vec<&AppSwitch> {
-        page.sections
-            .iter()
-            .flat_map(|section| &section.rows)
-            .filter_map(|row| match row {
-                Row::AppSwitch(switch) => Some(switch),
-                _ => None,
-            })
-            .collect()
-    }
-
     #[test]
-    fn page_shows_the_main_switch_and_a_switch_for_each_app() {
+    fn page_shows_the_main_switch_and_the_link_to_the_apps_with_the_footer() {
         let pane = pane_with(
             ScreenTextAccess::Allowed,
             vec![screen_text_app("com.apple.mail", "Mail", false)],
         );
 
-        let shown = pane.page(OcrAvailability::Ready, &SuggestionPlaces::default(), &english());
+        let shown = pane.page(OcrAvailability::Ready, &english());
 
         assert_eq!(
-            (shown.row(SCREEN_TEXT), app_switches(&shown)),
-            (
-                Some(&Row::Switch(Switch {
-                    id: ControlId::new(SCREEN_TEXT),
-                    icon: RowIcon::Monitor,
-                    label: "Use screen text".to_owned(),
-                    description:
-                        "TypeAlike reads the screen text in each app whose switch is on in the list below."
-                            .to_owned(),
-                    is_on: true,
-                    note: None,
-                })),
-                vec![&AppSwitch {
-                    id: ControlId::from("screen-text-app:com.apple.mail".to_owned()),
-                    app_id: "com.apple.mail".to_owned(),
-                    app_path: None,
-                    app_name: "Mail".to_owned(),
-                    is_on: false,
-                    is_enabled: true,
-                }]
-            )
+            shown,
+            Page {
+                title: "Copied and screen text".to_owned(),
+                icon: PageIcon::TextViewfinder,
+                sections: vec![
+                    Section::new(vec![Row::Switch(Switch {
+                        id: ControlId::new(SCREEN_TEXT),
+                        icon: RowIcon::Monitor,
+                        label: "Use screen text".to_owned(),
+                        description: "Suggestions can use the text near the field where you type, such as the last messages of a chat. With your earlier writing, TypeAlike also saves some words of the messages that you answer.".to_owned(),
+                        is_on: true,
+                        note: None,
+                    })]),
+                    Section {
+                        footer: Some(
+                            "TypeAlike reads the copied text and the screen text only on this computer."
+                                .to_owned()
+                        ),
+                        ..app_list_link(&english())
+                    },
+                ],
+            }
         );
     }
 
     #[test]
-    fn main_switch_off_dims_the_app_switches_and_keeps_their_values() {
-        let pane = pane_with(
-            ScreenTextAccess::Denied,
-            vec![screen_text_app("com.apple.mail", "Mail", true)],
-        );
-
-        let shown = pane.page(OcrAvailability::Ready, &SuggestionPlaces::default(), &english());
-
-        assert_eq!(
-            app_switches(&shown)
-                .iter()
-                .map(|switch| (switch.is_on, switch.is_enabled))
-                .collect::<Vec<_>>(),
-            [(true, false)]
-        );
-    }
-
-    #[test]
-    fn switch_of_an_app_with_suggestions_off_is_dimmed() {
-        let pane = pane_with(
-            ScreenTextAccess::Allowed,
-            vec![
-                screen_text_app("com.apple.mail", "Mail", true),
-                screen_text_app("slack.exe", "Slack", true),
-            ],
-        );
-        let places = SuggestionPlaces {
-            apps: vec![suggestion_app("com.apple.mail", "Mail", false)],
-            ..SuggestionPlaces::default()
-        };
-
-        let shown = pane.page(OcrAvailability::Ready, &places, &english());
-
-        assert_eq!(
-            app_switches(&shown)
-                .iter()
-                .map(|switch| (switch.app_id.as_str(), switch.is_on, switch.is_enabled))
-                .collect::<Vec<_>>(),
-            [("com.apple.mail", true, false), ("slack.exe", true, true)]
-        );
-    }
-
-    #[test]
-    fn empty_list_says_that_it_has_no_apps() {
+    fn page_follows_the_writing_rules() {
         let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
 
-        let shown = pane.page(OcrAvailability::Ready, &SuggestionPlaces::default(), &english());
+        let texts = pane.page(OcrAvailability::NotPermitted, &english()).texts();
+
+        assert_eq!(writing_rule_breaks(&texts), Vec::<String>::new());
+    }
+
+    #[test]
+    fn button_of_the_page_of_an_app_turns_screen_text_on() {
+        let pane = pane_with(ScreenTextAccess::Denied, Vec::new());
+
+        let action = pane.action_for(&SettingsInput::Pressed(ControlId::new(TURN_ON_SCREEN_TEXT)));
 
         assert_eq!(
-            shown.sections[1].rows,
-            [Row::Message(Message {
-                text: "No suggestion showed in an app yet.".to_owned(),
-                button: None,
-            })]
+            action,
+            Some(ScreenTextAction::SwitchScreenText(ScreenTextAccess::Allowed))
         );
     }
 
@@ -302,11 +235,7 @@ mod tests {
     fn page_tells_how_to_give_the_ocr_permission() {
         let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
 
-        let shown = pane.page(
-            OcrAvailability::NotPermitted,
-            &SuggestionPlaces::default(),
-            &english(),
-        );
+        let shown = pane.page(OcrAvailability::NotPermitted, &english());
 
         assert_eq!(
             permission_notes(&shown),
@@ -328,17 +257,9 @@ mod tests {
         let off = pane_with(ScreenTextAccess::Denied, Vec::new());
 
         let pages = [
-            ready.page(OcrAvailability::Ready, &SuggestionPlaces::default(), &english()),
-            ready.page(
-                OcrAvailability::Unsupported,
-                &SuggestionPlaces::default(),
-                &english(),
-            ),
-            off.page(
-                OcrAvailability::NotPermitted,
-                &SuggestionPlaces::default(),
-                &english(),
-            ),
+            ready.page(OcrAvailability::Ready, &english()),
+            ready.page(OcrAvailability::Unsupported, &english()),
+            off.page(OcrAvailability::NotPermitted, &english()),
         ];
 
         assert!(pages.iter().all(|page| permission_notes(page).is_empty()));
@@ -439,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_app_is_added_one_time() {
+    fn typed_app_is_added_once() {
         let mut pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
 
         let changes = [

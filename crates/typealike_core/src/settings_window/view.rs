@@ -49,10 +49,6 @@ pub struct Page {
     pub title: String,
     /// The picture that stands for the page in the navigation.
     pub icon: PageIcon,
-    /// One or two sentences under the title about what the page is for.
-    pub summary: String,
-    /// A search field above the sections.
-    pub search: Option<SearchField>,
     /// The sections, top to bottom.
     pub sections: Vec<Section>,
 }
@@ -82,12 +78,14 @@ pub enum PageIcon {
     Languages,
     /// A cube, for things that the user downloads.
     Cube,
-    /// A text cursor, for text that the user types.
+    /// A text cursor, for the suggestions at the caret where the user types.
     TextCursor,
     /// Text in a viewfinder, for text that TypeAlike reads on the screen.
     TextViewfinder,
-    /// A person and text, for what suggestions learn from the earlier writing of the user.
+    /// A person and text, for the facts about the user that suggestions use.
     PersonText,
+    /// A clock with an arrow around it, for the earlier writing of the user.
+    ClockArrow,
     /// A grid of apps, for the apps and the websites where suggestions show.
     AppGrid,
     /// A light bulb, for the energy that TypeAlike uses.
@@ -156,16 +154,6 @@ pub enum RowIcon {
     CircleArrows,
     /// A closed lock, for the private windows of a web browser.
     Lock,
-}
-
-/// A field that searches for the text that the user submits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SearchField {
-    /// The field. The return key in the field, and the clear button of the field, give
-    /// [`SettingsInput::Submitted`].
-    pub id: ControlId,
-    /// The hint that the field shows while it is empty.
-    pub placeholder: String,
 }
 
 /// Rows that belong together.
@@ -270,7 +258,8 @@ pub struct Switch {
     pub note: Option<Note>,
 }
 
-/// A switch that turns a setting on and off for one app, after the icon and the name of the app.
+/// A switch that turns a setting on and off for one app, after the icon of the app and a label,
+/// with an optional button after the switch that opens the page of the app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppSwitch {
     /// The switch. Turning it gives [`SettingsInput::Toggled`].
@@ -280,12 +269,18 @@ pub struct AppSwitch {
     /// The full path of the program of the app, from which the platform loads its icon on
     /// Windows.
     pub app_path: Option<String>,
-    /// The name of the app, as the user knows it.
-    pub app_name: String,
+    /// The text after the icon: the name of the app as the user knows it in a list of apps, or
+    /// the setting of the app on the page of the app.
+    pub label: String,
+    /// The name that a screen reader says for the switch.
+    pub switch_name: String,
     /// Whether the switch shows on.
     pub is_on: bool,
     /// Whether the user can turn the switch. A switch that the user cannot turn shows dimmed.
     pub is_enabled: bool,
+    /// A button after the switch that opens the page of the app. Each platform shows it as a
+    /// chevron, and its label is the name that a screen reader says and the tooltip.
+    pub open: Option<Button>,
 }
 
 /// A switch that turns a setting on and off for one website, after a globe and the host of the
@@ -297,6 +292,8 @@ pub struct SiteSwitch {
     /// The host of the website, for example "mail.example.com", which each platform shows as it
     /// is.
     pub host: String,
+    /// The name that a screen reader says for the switch.
+    pub switch_name: String,
     /// Whether the switch shows on.
     pub is_on: bool,
 }
@@ -324,7 +321,7 @@ pub struct Picker {
     pub note: Option<Note>,
 }
 
-/// A menu that picks the value of a setting for one app, after the icon and the name of the app.
+/// A menu that picks the value of a setting for one app, after the icon of the app and a label.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppPicker {
     /// The menu. Picking an entry gives [`SettingsInput::Picked`].
@@ -334,8 +331,8 @@ pub struct AppPicker {
     /// The full path of the program of the app, from which the platform loads its icon on
     /// Windows.
     pub app_path: Option<String>,
-    /// The name of the app, as the user knows it.
-    pub app_name: String,
+    /// The text after the icon, which also names the menu for a screen reader.
+    pub label: String,
     /// Menu entries, top to bottom, as labels in sentence case, which each platform shows in its
     /// own case. Never empty.
     pub choices: Vec<String>,

@@ -1,4 +1,4 @@
-//! The settings of the Personalization pane: what suggestions learn from the earlier writing.
+//! The settings of the Earlier writing pane: what suggestions learn from the earlier writing.
 
 use crate::settings::ScreenTextApp;
 use crate::settings::known_apps::{insert_in_name_order, is_password_manager, is_terminal};
@@ -8,8 +8,8 @@ use crate::settings::known_apps::{insert_in_name_order, is_password_manager, is_
 pub enum HistoryAccess {
     /// TypeAlike saves no new text, and suggestions use no earlier writing.
     Off,
-    /// TypeAlike saves the text that the user writes in each app that is on in the list of the
-    /// Personalization pane, and suggestions use it.
+    /// TypeAlike saves the text that the user writes in each app whose earlier writing is on, and
+    /// suggestions use it.
     #[default]
     On,
 }
@@ -74,7 +74,7 @@ impl HistoryScope {
     ];
 }
 
-/// An app of the Personalization pane, and which earlier writing it gives and gets.
+/// An app where the user typed, and which earlier writing it gives and gets.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HistoryApp {
     /// The id of the app, as [`Surroundings::app_id`](crate::desktop::Surroundings::app_id)

@@ -31,7 +31,7 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
 
 ## Pools
 
-- Each app of the Personalization pane has a scope: Off, Only this app or All apps.
+- Each app has a scope: Off, Only this app or All apps. The page of the app in the Apps and websites pane and the badge menu change it.
 - A password manager and a terminal app (`known_apps`: Terminal, Ghostty, Herdr, Termius and others) start with Off. The other apps start with All apps.
 - A session uses only the texts of its pool: the texts of its own app with "Only this app", else the texts of all the apps with "All apps".
 - A text never replaces or continues a text of another pool.
@@ -67,7 +67,7 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
 - In a chat or an email app, each kept text also keeps at most 10 distinctive words of the message that it answers, nearest the reply first, without secrets.
 - That message is the lines of the screen text of the session prompt above the field in the column of the field, without chat headers, after the last line that is an earlier text of the user in the same place.
 - An earlier text matches the topic of the field with its own words and with these words, so the answer to a similar message is an example also when it shares no word with that message.
-- Core keeps these words only while "Learn from the messages that you answer" of the Personalization pane is on (`ReplyWords`, on by default, shown while "Use earlier writing" is on).
+- Core keeps these words only while "Learn from the messages that you answer" of the Earlier writing pane is on (`ReplyWords`, on by default, shown while "Use earlier writing" is on).
 - While it is off, the engine drops these words from the earlier writing and saves it.
 
 ## Word tables

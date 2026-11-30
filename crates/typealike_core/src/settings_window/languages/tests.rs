@@ -98,6 +98,65 @@ fn languages_that_the_user_picked_replace_the_os_languages() {
 }
 
 #[test]
+fn languages_of_a_platform_that_follows_the_os_ignore_a_stored_list() {
+    let os = OsLanguages {
+        preferred: strings(&["es-CL", "en-US"]),
+        available: strings(&["en-US", "es-ES"]),
+    };
+    let settings = SpellingSettings {
+        languages: Some(strings(&["fr"])),
+    };
+    let pane = LanguagesPane::new(settings.clone(), os, Vec::new()).with_language_choice(LanguageChoice::Os);
+
+    let shown = (pane.languages(), pane.settings());
+
+    assert_eq!(shown, (strings(&["es", "en-US"]), &settings));
+}
+
+#[test]
+fn page_shows_the_languages_with_their_footer_only_when_the_user_picks_the_languages() {
+    let user = pane_with(&["en-US"], &[]);
+    let os = LanguagesPane::new(SpellingSettings::default(), os(), Vec::new())
+        .with_language_choice(LanguageChoice::Os);
+
+    let pages = [user, os].map(|pane| {
+        pane.page(&english()).map(|page| {
+            (
+                page.title,
+                page.icon,
+                page.sections.len(),
+                page.sections[0].footer.clone(),
+            )
+        })
+    });
+
+    assert_eq!(
+        pages,
+        [
+            Some((
+                "Writing languages".to_owned(),
+                PageIcon::Languages,
+                1,
+                Some(
+                    "TypeAlike checks the spelling of each suggestion in the languages that you write."
+                        .to_owned()
+                ),
+            )),
+            None,
+        ]
+    );
+}
+
+#[test]
+fn section_of_the_setup_has_no_footer() {
+    let pane = pane_with(&["en-US"], &[]);
+
+    let shown = pane.languages_section(&english());
+
+    assert_eq!(shown.footer, None);
+}
+
+#[test]
 fn start_lists_the_downloaded_dictionaries_only_when_the_hub_has_dictionaries() {
     let with_hub = LanguagesPane::new(SpellingSettings::default(), os(), catalog());
     let without_hub = LanguagesPane::new(SpellingSettings::default(), os(), Vec::new());
@@ -450,7 +509,7 @@ fn texts_of_the_page_keep_the_writing_rules() {
         result: Err(HubError::Storage),
     });
 
-    let shown = pane.page(Vec::new(), &english());
+    let shown = pane.page(&english()).expect("the user picks the languages");
 
     assert_eq!(writing_rule_breaks(&shown.texts()), Vec::<String>::new());
 }

@@ -119,8 +119,6 @@ fn page_shows_the_version_the_source_code_and_each_library() {
     assert_eq!(shown, Page {
         title: "About".to_owned(),
         icon: PageIcon::Info,
-        summary: "The version of TypeAlike and the licenses of the software that it contains.".to_owned(),
-        search: None,
         sections: vec![
             Section {
                 footer: Some("TypeAlike is free software under the GNU General Public License, version 3 or later.".to_owned()),

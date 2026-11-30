@@ -1,32 +1,24 @@
-//! A settings page, rendered from its core tree: the summary and the search field, then each
-//! section under its heading. Switches, menus, lines of text, items and model output sit in
-//! rounded groups like the grouped lists of System Settings. Text areas, text fields and status
-//! notes sit between the groups.
-//!
-//! A page with a search field pins the summary and the search field above the sections, which
-//! scroll.
+//! A settings page, rendered from its core tree: each section under its heading. Switches, menus,
+//! lines of text, items and model output sit in rounded groups like the grouped lists of System
+//! Settings. Text areas, text fields and status notes sit between the groups.
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_app_kit::{
-    NSButton, NSCellImagePosition, NSControlSize, NSFont, NSLayoutConstraintOrientation,
-    NSLayoutPriorityDefaultHigh, NSSearchField, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation,
-    NSView,
+    NSButton, NSCellImagePosition, NSLayoutConstraintOrientation, NSLayoutPriorityDefaultHigh, NSStackView,
+    NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_core_foundation::CGFloat;
-use objc2_foundation::{NSEdgeInsets, NSString};
+use objc2_foundation::NSEdgeInsets;
 use typealike_core::settings_window::view::{self as view, ControlId, Row, SettingsInput};
 
-use crate::settings::controls::{
-    heading, icon_button, secondary_wrapping_label, set_text, show_back_button, small_secondary_label,
-};
+use crate::settings::Binder;
+use crate::settings::controls::{heading, icon_button, set_text, show_back_button, small_secondary_label};
 use crate::settings::layout::{
-    ACCESSORY_SPACING, LIST_PART_SPACING, NO_INSETS, fill_width, pinned_root, rounded_group, scroll_view,
-    stack,
+    ACCESSORY_SPACING, LIST_PART_SPACING, NO_INSETS, fill_width, rounded_group, scroll_view, stack,
 };
 use crate::settings::rows::RowView;
-use crate::settings::{ActionTarget, Binder, ControlAction};
 
 const CONTENT_INSETS: NSEdgeInsets = NSEdgeInsets {
     top: 20.0,
@@ -34,63 +26,26 @@ const CONTENT_INSETS: NSEdgeInsets = NSEdgeInsets {
     bottom: 24.0,
     right: 24.0,
 };
-const SUMMARY_FONT_SIZE: CGFloat = 12.0;
 const SECTION_SPACING: CGFloat = 28.0;
-const HEADER_INSETS: NSEdgeInsets = NSEdgeInsets {
-    top: 20.0,
-    left: 24.0,
-    bottom: 16.0,
-    right: 24.0,
-};
-const HEADER_SPACING: CGFloat = 4.0;
-const SEARCH_FIELD_TOP_SPACING: CGFloat = 14.0;
 
-/// The views of a settings page, kept to update them on each render. The page keeps the search
-/// field that it was made with.
+/// The views of a settings page, kept to update them on each render.
 #[derive(Debug)]
 pub(super) struct PageView {
     pub(super) root: Retained<NSView>,
-    summary: Retained<NSTextField>,
-    search: Option<SearchView>,
     sections: SectionList,
 }
 
 impl PageView {
-    /// Makes the views of `page`.
-    pub(super) fn new(page: &view::Page, target: &ActionTarget, main_thread: MainThreadMarker) -> Self {
+    /// Makes the views of a page, in a view that scrolls.
+    pub(super) fn new(main_thread: MainThreadMarker) -> Self {
         let content = stack(
             NSUserInterfaceLayoutOrientation::Vertical,
             SECTION_SPACING,
             CONTENT_INSETS,
             main_thread,
         );
-        let summary = secondary_wrapping_label(main_thread);
-        summary.setFont(Some(&NSFont::systemFontOfSize(SUMMARY_FONT_SIZE)));
-        let (root, search) = if page.search.is_some() {
-            let search = SearchView::new(target, main_thread);
-            let header = stack(
-                NSUserInterfaceLayoutOrientation::Vertical,
-                HEADER_SPACING,
-                HEADER_INSETS,
-                main_thread,
-            );
-            let header_views: [&NSView; 2] = [&summary, &search.field];
-            for view in header_views {
-                header.addArrangedSubview(view);
-                fill_width(view, &header);
-            }
-            header.setCustomSpacing_afterView(SEARCH_FIELD_TOP_SPACING, &summary);
-            let root = pinned_root(&header, &content, main_thread);
-            (Retained::into_super(root), Some(search))
-        } else {
-            content.addArrangedSubview(&summary);
-            fill_width(&summary, &content);
-            (Retained::into_super(scroll_view(&content, main_thread)), None)
-        };
         Self {
-            root,
-            summary,
-            search,
+            root: Retained::into_super(scroll_view(&content, main_thread)),
             sections: SectionList::new(content),
         }
     }
@@ -98,10 +53,6 @@ impl PageView {
     /// Shows `page`. A section keeps its views while its rows keep their kinds and controls, so
     /// that an open menu, the focus, the typed text and a click in progress stay.
     pub(super) fn render(&mut self, page: &view::Page, binder: &mut Binder<'_>) {
-        set_text(&self.summary, &page.summary);
-        if let (Some(search), Some(field)) = (&mut self.search, &page.search) {
-            search.render(field, binder);
-        }
         self.sections.render(&page.sections, binder);
     }
 
@@ -111,14 +62,9 @@ impl PageView {
         self.sections.edited(view)
     }
 
-    /// The text in the text field or the search field `id`, when it is on the page.
+    /// The text in the text field `id`, when it is on the page.
     pub(super) fn field_text(&self, id: &ControlId) -> Option<String> {
-        let search = self
-            .search
-            .as_ref()
-            .filter(|search| search.id.as_ref() == Some(id))
-            .map(|search| search.field.stringValue().to_string());
-        search.or_else(|| self.sections.field_text(id))
+        self.sections.field_text(id)
     }
 }
 
@@ -168,30 +114,6 @@ impl SectionList {
 
     fn rows(&self) -> impl Iterator<Item = &RowView> {
         self.sections.iter().flat_map(|section| &section.rows)
-    }
-}
-
-/// The search field of a page, which sends the submit action when the user submits or clears it.
-#[derive(Debug)]
-struct SearchView {
-    field: Retained<NSSearchField>,
-    id: Option<ControlId>,
-}
-
-impl SearchView {
-    fn new(target: &ActionTarget, main_thread: MainThreadMarker) -> Self {
-        let field = NSSearchField::new(main_thread);
-        field.setControlSize(NSControlSize::Large);
-        field.setSendsWholeSearchString(true);
-        target.connect(&field, ControlAction::Submit);
-        Self { field, id: None }
-    }
-
-    fn render(&mut self, shown: &view::SearchField, binder: &mut Binder<'_>) {
-        self.field
-            .setPlaceholderString(Some(&NSString::from_str(&shown.placeholder)));
-        binder.bind(&self.field, &shown.id);
-        self.id = Some(shown.id.clone());
     }
 }
 

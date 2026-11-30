@@ -10,7 +10,7 @@ use crate::settings_window::models::{
     Buttons, Fetch, FileState, ModelsAction, ModelsPane, OpenRepo, SEARCH, Search, TrackedFile,
 };
 use crate::settings_window::view::{
-    Accessory, ControlId, Item, Message, Page, PageIcon, Permille, Row, SearchField, Section,
+    Accessory, Button, ControlId, Item, Message, Permille, Row, RowIcon, Section, TextField,
 };
 
 /// The messages of the abbreviated counts of downloads, from the largest unit down.
@@ -25,20 +25,47 @@ const MEGABYTE: u64 = 1_000_000;
 const GIGABYTE: u64 = 1_000_000_000;
 
 impl ModelsPane {
-    pub(super) fn build_page(&self, buttons: &mut Buttons<'_>, backend: Backend) -> Page {
-        let translations = buttons.translations;
-        let browse = self.browse_section(buttons, backend);
+    /// The sections of the list of the page: the `model_section`, the downloaded and downloading
+    /// files, the recommended models and the link to the search.
+    pub(super) fn list_sections(
+        &self,
+        model_section: Section,
+        buttons: &mut Buttons<'_>,
+        backend: Backend,
+    ) -> Vec<Section> {
         let downloaded = self.downloaded_section(buttons);
-        Page {
-            title: translations.text("models-title"),
-            icon: PageIcon::Cube,
-            summary: translations.text("models-summary"),
-            search: Some(SearchField {
-                id: ControlId::new(SEARCH),
-                placeholder: translations.text("models-search"),
-            }),
-            sections: iter::once(browse).chain(downloaded).collect(),
-        }
+        let recommended = self.suggested_section(buttons, backend);
+        let link = Section::new(vec![Row::Link(
+            buttons.add("models-search-other", ModelsAction::ShowSearch),
+        )]);
+        iter::once(model_section)
+            .chain(downloaded)
+            .chain([recommended, link])
+            .collect()
+    }
+
+    /// The sections of the page of the search: a button back to the list with the search field,
+    /// then the results or the files of a repository after a search.
+    pub(super) fn search_sections(&self, buttons: &mut Buttons<'_>) -> Vec<Section> {
+        let back = buttons.add("models-back-to-models", ModelsAction::BackToModels);
+        let field = search_field_section(Some(back), buttons.translations);
+        let results = self
+            .search
+            .as_ref()
+            .map(|search| self.search_result_section(search, buttons));
+        iter::once(field).chain(results).collect()
+    }
+
+    /// The sections of the model browser of the setup: the search field, the recommended models
+    /// or the result of the search, and the downloaded and downloading files.
+    pub(super) fn build_browser(&self, buttons: &mut Buttons<'_>, backend: Backend) -> Vec<Section> {
+        let field = search_field_section(None, buttons.translations);
+        let browse = match &self.search {
+            None => self.suggested_section(buttons, backend),
+            Some(search) => self.search_result_section(search, buttons),
+        };
+        let downloaded = self.downloaded_section(buttons);
+        [field, browse].into_iter().chain(downloaded).collect()
     }
 
     /// The row of the model that TypeAlike recommends for `backend`, while no model is downloaded.
@@ -63,18 +90,18 @@ impl ModelsPane {
         recommended_model(backend, self.gpu_memory.free_for(backend))
     }
 
-    fn browse_section(&self, buttons: &mut Buttons<'_>, backend: Backend) -> Section {
-        match &self.search {
-            None => self.suggested_section(buttons, backend),
-            Some(Search {
+    /// The search results of `search`, or the files of the repository that it opened.
+    fn search_result_section(&self, search: &Search, buttons: &mut Buttons<'_>) -> Section {
+        match search {
+            Search {
                 open_repo: Some(open_repo),
                 ..
-            }) => self.repo_files_section(open_repo, buttons),
-            Some(Search {
+            } => self.repo_files_section(open_repo, buttons),
+            Search {
                 query,
                 results,
                 open_repo: None,
-            }) => results_section(query, results, buttons),
+            } => results_section(query, results, buttons),
         }
     }
 
@@ -100,9 +127,7 @@ impl ModelsPane {
             .collect();
         Section {
             heading: Some(translations.text("models-recommended-heading")),
-            back: None,
-            rows,
-            footer: Some(translations.text("models-recommended-footer")),
+            ..Section::new(rows)
         }
     }
 
@@ -181,6 +206,22 @@ impl ModelsPane {
             detail,
             accessory,
         })
+    }
+}
+
+/// The section of the search field of Hugging Face, with a button that submits the text, after
+/// the `back` button of the page of the search.
+fn search_field_section(back: Option<Button>, translations: &Translations) -> Section {
+    Section {
+        back,
+        ..Section::new(vec![Row::TextField(TextField {
+            id: ControlId::new(SEARCH),
+            icon: RowIcon::MagnifyingGlass,
+            label: translations.text("models-search"),
+            placeholder: translations.text("models-search-placeholder"),
+            submit_label: translations.text("models-search-button"),
+            is_submit_enabled: true,
+        })])
     }
 }
 

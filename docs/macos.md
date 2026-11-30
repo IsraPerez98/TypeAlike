@@ -13,7 +13,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The mirror, for a field that gives no caret through AX (the editor of VS Code while its screen reader mode is off: an empty EditContext element, the terminal of Ghostty, and Herdr).
 - CGEvent injection.
 - Menu bar extra: the robot of the logo as a template image, and a yellow image while a stop of the Energy saving pane applies (`docs/icons.md`).
-- Settings window: a sidebar of the panes, each with its symbol on a colored tile, as in System Settings.
+- Settings window: a sidebar of the panes, each with its symbol on a colored tile, as in System Settings. The Earlier writing pane has `clock.arrow.circlepath` on a teal tile (`systemTealColor`). A page shows only its sections, with no summary and no pinned search field: the search of Hugging Face is a text field with a "Search" button on the page of the search of the Models pane. A row of the list of apps has the icon and the name of the app, its `NSSwitch` with the name "Show suggestions in <app>" for VoiceOver, and a borderless `chevron.right` button with the name and the tooltip "Change settings for <app>".
 - Setup window.
 - Spelling dictionary.
 - Web pages of the About pane: `NSWorkspace` opens them in the default browser.

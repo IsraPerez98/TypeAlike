@@ -51,7 +51,7 @@ A suggestion is the model's guess, and it can be wrong. A smaller model is faste
 - TypeAlike does not save copied text, screen text or anything that you type in a password field.
 - When earlier writing is on, TypeAlike keeps at most 10 words of each chat or email message that you answer.
 - Earlier writing is off by default in password managers and terminals.
-- To delete the earlier writing, open **Settings** > **Personalization** and press **Delete all earlier writing**
+- To delete the earlier writing, open **Settings** > **Earlier writing** and press **Delete all earlier writing**
   two times.
 
 ## Install

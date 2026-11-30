@@ -24,8 +24,6 @@ pub fn page(permissions: &[(Permission, PermissionState)], translations: &Transl
     Some(Page {
         title: translations.text("permissions-title"),
         icon: PageIcon::Hand,
-        summary: translations.text("permissions-summary"),
-        search: None,
         sections: vec![Section {
             footer: Some(translations.text("permissions-footer")),
             ..Section::new(rows)
@@ -101,8 +99,6 @@ mod tests {
             Some(Page {
                 title: "Permissions".to_owned(),
                 icon: PageIcon::Hand,
-                summary: "TypeAlike uses these permissions to show suggestions in other apps. You give them in System Settings.".to_owned(),
-                search: None,
                 sections: vec![Section {
                     footer: Some("When System Settings asks you to quit and reopen TypeAlike, do it, so that TypeAlike can use the new permission.".to_owned()),
                     ..Section::new(vec![

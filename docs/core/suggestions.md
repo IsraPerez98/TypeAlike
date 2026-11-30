@@ -13,8 +13,9 @@ The length of the suggestions, the typo rule and fix, the languages and their di
 
 ### Rule and fix
 
-- The rule for typos (the Languages and typos pane, on by default) gives each request a minimum for the typed letters of the last word (`TypoRule::typed_letters_cut`, sent as `TypoCheck`).
-- With "Fix typos" (on by default, shown while the rule is on), the request also asks for a fix. Then the runner also takes typed letters that are much less likely than a fix one edit away for a typo (`docs/llm.md`).
+- One switch, "Fix typos" on the Suggestions pane (on by default), turns on or off the rule for typos and the typo fix together (`GeneralAction::SwitchTypos`). It shows on only while both are on. A settings file of an older version with the rule on and the fix off keeps that state, and the switch then shows off.
+- The rule for typos (`TypoRule::HideSuggestions`) gives each request a minimum for the typed letters of the last word (`TypoRule::typed_letters_cut`, sent as `TypoCheck`).
+- With the typo fix (`TypoFix::Offer`), the request also asks for a fix. Then the runner also takes typed letters that are much less likely than a fix one edit away for a typo (`docs/llm.md`).
 - A completion with a `Correction` shows the typed letters struck through and the fixed word after the caret (`Reaction::ShowFix`, `Ghost::Fix`), and Tab deletes the typed letters and types the fixed word (`Reaction::Replace`).
 - A bad suggestion after the fixed letters hides the fix (`is_bad_suggestion`). A rest with no word, such as a period after the fixed word, is not bad there, because the fixed word comes before it.
 
@@ -139,7 +140,9 @@ The length of the suggestions, the typo rule and fix, the languages and their di
 
 ### Languages and dictionaries
 
-- The user picks the languages that they write in the Languages and typos pane and in the second step of the setup (`LanguagesPane`, `SpellingSettings::languages`). Until the user changes the list, it follows the languages of the user in the settings of the OS that the OS has a dictionary for.
+- The platform tells core who picks the languages (`Startup::language_choice`, `LanguageChoice`).
+  - Windows (`LanguageChoice::User`): the user picks the languages that they write in the Writing languages pane and in the second step of the setup (`LanguagesPane`, `SpellingSettings::languages`). Until the user changes the list, it follows the languages of the user in the settings of the OS that the OS has a dictionary for.
+  - macOS (`LanguageChoice::Os`): the languages always follow the languages of the user in Language & Region that macOS has a dictionary for. The settings window has no list of languages, and the setup has no step for them. A list in the settings file of an older version stays in the file, but TypeAlike ignores it.
 - Each language is a tag of `WRITING_LANGUAGES`, with its name in that language.
 - The controller opens the dictionary of each language on its own, and the engine keeps them together (`Dictionary`): a word is known when any of them knows it. Thus a change of language between two messages, or in one sentence, needs no other step.
 - The dictionary of a language (`LanguagesPane::dictionaries`):
@@ -148,7 +151,7 @@ The length of the suggestions, the typo rule and fix, the languages and their di
   3. Until then, and when no dictionary of the language exists, the closest dictionary of the OS for that language, in another region.
 - A language that the user adds downloads its dictionary at once when it needs one. A language of the list whose dictionary is missing when TypeAlike starts downloads it after the hub listed its dictionaries.
 - Remove deletes the downloaded dictionary of the language. A cancel of a download removes the language.
-- Only Windows has a hub (`typealike_dictionaries`, `docs/windows.md`). macOS has a dictionary for many languages, so the menu there offers only the languages that macOS can check.
+- Only Windows has a hub (`typealike_dictionaries`, `docs/windows.md`). macOS has a dictionary for many languages, so it needs no hub.
 - Loading many languages makes the cut weaker: with 9 more dictionaries, 16 percent of the made-up words of the tuning set passed in place of 9 percent. Thus TypeAlike loads only the languages of the list.
 
 ### Dictionary of another language
@@ -156,7 +159,7 @@ The length of the suggestions, the typo rule and fix, the languages and their di
 - The cut of an unknown word applies only while the dictionaries fit the language of the writer (`Dictionary::fits_writer`): it knows at least half of the last 30 checked words that the writer finished before the caret.
 - With fewer than 3 such words, the answer for the last text with enough words counts. Before any such text, the dictionary fits. Thus a new chat message in Spanish keeps the answer of the last message.
 - A dictionary that does not fit cuts no word, as without a dictionary.
-- The reason: Windows has dictionaries only for the languages that the user added in the settings of Windows. A Spanish writer with only English (United States), who did not add Spanish in the Languages and typos pane, has no Spanish dictionary, and the cut then hid most suggestions in Spanish.
+- The reason: Windows has dictionaries only for the languages that the user added in the settings of Windows. A Spanish writer with only English (United States), who did not add Spanish in the Writing languages pane, has no Spanish dictionary, and the cut then hid most suggestions in Spanish.
 - With the dictionary of each language of the writer, the rule seldom applies. On cases where a paragraph in English comes before a text in Spanish in the same field, the rule alone left 54 of 300 Spanish carets without a suggestion. With the Spanish dictionary added, 22 cases got better and none got worse.
 - On the tuning set with the dictionary of such a Windows computer (Gemma 4 E4B, long, without the sentence stop, word replay), the rule gave Spanish carets 6.13 words for each caret in place of 1.73, and 23 carets without a suggestion in place of 89. It helped 35 cases and harmed none. The English carets did not change.
 

@@ -1,19 +1,21 @@
 //! The setup: a window that shows when TypeAlike starts for the first time and after a reset of
 //! the settings, until the user finishes it. It tells what TypeAlike does, lets the user pick the
-//! languages that they write and what suggestions do with typos, asks for the name and the notes of
-//! the user, lets the user pick what suggestions use, asks for the permissions of the OS, and
-//! downloads the model. Its rows are the rows of the settings window, so each platform
+//! languages that they write and whether suggestions fix typos (only where the user picks the
+//! languages), asks for the name and the notes of the user, lets the user pick what suggestions
+//! use, asks for the permissions of the OS, and downloads the model. Its rows are the rows of the settings window, so each platform
 //! renders them as in the settings window and sends back each [`SettingsInput`].
 //!
 //! After the setup, the same window shows only the permission step when TypeAlike lacks a
 //! permission.
+
+use std::iter;
 
 use crate::desktop::{Permission, PermissionState};
 use crate::engine::split_next_part;
 use crate::hub::ModelFile;
 use crate::localization::{MessageArgument, Translations, UiLanguage};
 use crate::settings::{
-    ClipboardAccess, HistoryAccess, PersonalizationSettings, ScreenTextAccess, ScreenTextSettings, TypoRule,
+    ClipboardAccess, HistoryAccess, PersonalizationSettings, ScreenTextAccess, ScreenTextSettings,
 };
 use crate::settings_window::general::{CLIPBOARD, GeneralAction, GeneralPane};
 use crate::settings_window::languages::LanguagesPane;
@@ -28,7 +30,6 @@ const BACK: &str = "setup-back";
 const NEXT: &str = "setup-next";
 const AUTOSTART: &str = "setup-autostart";
 const OTHER_MODELS: &str = "setup-other-models";
-const TYPOS: &str = "setup-typos";
 
 /// Everything that the setup window shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,7 +66,8 @@ pub struct SetupView {
 pub enum SetupStep {
     /// What TypeAlike does.
     Welcome,
-    /// The languages that the user writes, and what suggestions do with typos and unknown words.
+    /// The languages that the user writes, and whether suggestions fix typos. Only a platform where
+    /// the user picks the languages has this step.
     Languages,
     /// The name and the notes of the user.
     About,
@@ -123,7 +125,6 @@ pub(crate) enum SetupAction {
     Next,
     SwitchAutostart(bool),
     ShowOtherModels,
-    SwitchTypos(bool),
 }
 
 /// What the controller must do after a setup action.
@@ -137,8 +138,6 @@ pub(crate) enum SetupOutcome {
     /// The user gave the permission again in the setup with only the permission step, and the
     /// setup window closes. No setting changes.
     Done,
-    /// The user turned on or off the check of typos: the rule for typos and the typo fix.
-    Typos(bool),
 }
 
 /// What the setup shows: the settings and the state of the panes, and the platform.
@@ -214,9 +213,6 @@ impl SetupFlow {
                 Some(SetupAction::SwitchAutostart(*is_on))
             }
             SettingsInput::Pressed(id) if id.as_str() == OTHER_MODELS => Some(SetupAction::ShowOtherModels),
-            SettingsInput::Toggled { id, is_on } if id.as_str() == TYPOS => {
-                Some(SetupAction::SwitchTypos(*is_on))
-            }
             _ => None,
         }
     }
@@ -224,7 +220,7 @@ impl SetupFlow {
     /// Handles `action`. The next button goes on only while the step allows it. A new step shows
     /// the recommended model again.
     pub(crate) fn on_action(&mut self, action: SetupAction, context: &SetupContext<'_>) -> SetupOutcome {
-        let steps = self.steps(context.permissions);
+        let steps = self.steps(context);
         let index = step_index(&steps, self.step);
         match action {
             SetupAction::Back => self.go_to(steps[index.saturating_sub(1)]),
@@ -235,7 +231,6 @@ impl SetupFlow {
             },
             SetupAction::SwitchAutostart(is_on) => self.is_autostart_on = is_on,
             SetupAction::ShowOtherModels => self.model_choice = ModelChoice::Other,
-            SetupAction::SwitchTypos(is_on) => return SetupOutcome::Typos(is_on),
         }
         SetupOutcome::Shown
     }
@@ -256,33 +251,35 @@ impl SetupFlow {
         }
     }
 
-    /// The steps of the setup: the welcome and the languages, the steps about the user, then the
-    /// permission step only on an OS that asks for the Accessibility permission, the model, and
-    /// the last step. A setup with only the permission step has no other step.
-    fn steps(&self, permissions: &[(Permission, PermissionState)]) -> Vec<SetupStep> {
+    /// The steps of the setup: the welcome, the languages only where the user picks them, the
+    /// steps about the user, then the permission step only on an OS that asks for the
+    /// Accessibility permission, the model, and the last step. A setup with only the permission
+    /// step has no other step.
+    fn steps(&self, context: &SetupContext<'_>) -> Vec<SetupStep> {
         if self.scope == SetupScope::Permission {
             return vec![SetupStep::Permission];
         }
-        let permission = permissions
+        let languages = context
+            .languages
+            .has_language_list()
+            .then_some(SetupStep::Languages);
+        let permission = context
+            .permissions
             .iter()
             .any(|&(permission, _)| permission == Permission::Accessibility)
             .then_some(SetupStep::Permission);
-        [
-            SetupStep::Welcome,
-            SetupStep::Languages,
-            SetupStep::About,
-            SetupStep::Sources,
-        ]
-        .into_iter()
-        .chain(permission)
-        .chain([SetupStep::Model, SetupStep::Ready])
-        .collect()
+        iter::once(SetupStep::Welcome)
+            .chain(languages)
+            .chain([SetupStep::About, SetupStep::Sources])
+            .chain(permission)
+            .chain([SetupStep::Model, SetupStep::Ready])
+            .collect()
     }
 
     /// The view of the step that the setup shows.
     pub(crate) fn view(&self, context: &SetupContext<'_>) -> SetupView {
         let translations = context.translations;
-        let steps = self.steps(context.permissions);
+        let steps = self.steps(context);
         let index = step_index(&steps, self.step);
         let number = index + 1;
         let count = steps.len();
@@ -487,7 +484,7 @@ fn recommended_section(context: &SetupContext<'_>) -> Option<Section> {
 fn other_models_section(translations: &Translations) -> Section {
     Section::new(vec![Row::Link(button(
         OTHER_MODELS,
-        "setup-other-models",
+        "models-search-other",
         true,
         translations,
     ))])
@@ -523,19 +520,14 @@ fn permission(context: &SetupContext<'_>) -> StepContent {
     }
 }
 
-/// The step of the languages that the user writes, and of one switch for the check of typos, so
-/// that the step fits in the window. The Languages and typos page has a switch for the rule for
-/// typos and one for the typo fix. Each row tells what it does, so the step has no body.
+/// The step of the languages that the user writes, and of the switch "Fix typos" of the
+/// Suggestions page with a shorter description, so that the step fits in the window. Each row tells
+/// what it does, so the step has no body.
 fn languages(context: &SetupContext<'_>) -> StepContent {
     let translations = context.translations;
-    let typos = Row::Switch(Switch {
-        id: ControlId::new(TYPOS),
-        icon: RowIcon::SpellCheck,
-        label: translations.text("setup-typos"),
-        description: translations.text("setup-typos-description"),
-        is_on: context.general.settings().typo_rule == TypoRule::HideSuggestions,
-        note: None,
-    });
+    let typos = context
+        .general
+        .typo_switch("setup-typos-description", translations);
     StepContent {
         sections: vec![
             context.languages.languages_section(translations),
@@ -586,7 +578,7 @@ fn sources(context: &SetupContext<'_>) -> StepContent {
             switch(
                 SCREEN_TEXT,
                 RowIcon::Monitor,
-                ("screen-text-switch", "setup-screen-text-description"),
+                ("screen-text-switch", "screen-text-switch-description"),
                 context.screen_text.access == ScreenTextAccess::Allowed,
             ),
         ],

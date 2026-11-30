@@ -1,20 +1,19 @@
-//! The Personalization pane of the settings window: whether suggestions use the text that the
-//! user wrote before, in which apps, and how much they prefer the words of the user.
+//! The Earlier writing pane of the settings window: whether suggestions use the text that the
+//! user wrote before, and how much they prefer the words of the user. The earlier writing of each
+//! app is on the page of the app in the Apps and websites pane.
 
 use crate::localization::Translations;
 use crate::settings::{
-    HistoryAccess, HistoryApp, HistoryScope, KeptTexts, PersonalizationSettings, ReplyWords,
-    SuggestionPlaces, WordChoice,
+    HistoryAccess, HistoryApp, HistoryScope, KeptTexts, PersonalizationSettings, ReplyWords, WordChoice,
 };
-use crate::settings_window::controls::{
-    MenuText, app_list_section, choice_index, choice_titles, picker, replace_if_changed,
-};
+use crate::settings_window::controls::{MenuText, picker, replace_if_changed};
+use crate::settings_window::suggestion_places::app_list_link;
 use crate::settings_window::view::{
-    AppPicker, Button, ControlId, Message, Note, NoteTone, Page, PageIcon, Picker, Row, RowIcon, Section,
-    SettingsInput, Switch,
+    Button, ControlId, Message, Note, NoteTone, Page, PageIcon, Picker, Row, RowIcon, Section, SettingsInput,
+    Switch,
 };
 
-/// Something the user did in the Personalization pane.
+/// Something the user did in the Earlier writing pane, or with the earlier writing of an app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersonalizationAction {
     /// Turned the main switch on or off.
@@ -36,7 +35,7 @@ pub enum PersonalizationAction {
     Delete,
 }
 
-/// What TypeAlike must do after an action of the Personalization pane.
+/// What TypeAlike must do after an action of the Earlier writing pane.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PersonalizationChange {
     /// Nothing changed.
@@ -57,7 +56,10 @@ pub(crate) const HISTORY: &str = "personalization";
 const KEPT_TEXTS: &str = "personalization-kept-texts";
 const WORD_CHOICE: &str = "personalization-word-choice";
 pub(crate) const REPLY_WORDS: &str = "personalization-reply-words";
-const APP_PREFIX: &str = "personalization-app:";
+/// The start of the id of the menu of the earlier writing of an app, before the id of the app.
+pub(crate) const APP_PREFIX: &str = "personalization-app:";
+/// The button that turns the main switch on.
+pub(crate) const TURN_ON_HISTORY: &str = "personalization-turn-on";
 pub(crate) const DELETE: &str = "personalization-delete";
 const KEPT_TEXTS_CHOICES: [(KeptTexts, &str); 2] = [
     (KeptTexts::AcceptedOnly, "personalization-kept-texts-accepted"),
@@ -70,7 +72,7 @@ const WORD_CHOICE_CHOICES: [(WordChoice, &str); 4] = [
     (WordChoice::Strong, "personalization-word-choice-strong"),
 ];
 
-/// State of the Personalization pane: the settings, and whether the delete button waits for its
+/// State of the Earlier writing pane: the settings, and whether the delete button waits for its
 /// second press.
 ///
 /// ```
@@ -166,6 +168,9 @@ impl PersonalizationPane {
     pub fn action_for(&self, input: &SettingsInput) -> Option<PersonalizationAction> {
         match input {
             SettingsInput::Pressed(id) if id.as_str() == DELETE => Some(PersonalizationAction::Delete),
+            SettingsInput::Pressed(id) if id.as_str() == TURN_ON_HISTORY => {
+                Some(PersonalizationAction::SwitchHistory(HistoryAccess::On))
+            }
             SettingsInput::Picked { id, index } if id.as_str() == KEPT_TEXTS => KEPT_TEXTS_CHOICES
                 .get(*index)
                 .map(|&(kept, _)| PersonalizationAction::SelectKeptTexts(kept)),
@@ -198,25 +203,22 @@ impl PersonalizationPane {
         }
     }
 
-    /// Returns the page that the pane shows now, with the texts of `translations`. The menu of an
-    /// app is dimmed while `suggestion_places` turns its suggestions off.
+    /// Returns the page that the pane shows now, with the texts of `translations`: the settings of
+    /// the earlier writing, the link to the list of the apps, and the button that deletes all
+    /// earlier writing.
     #[must_use]
-    pub fn page(&self, suggestion_places: &SuggestionPlaces, translations: &Translations) -> Page {
+    pub fn page(&self, translations: &Translations) -> Page {
         let is_on = self.settings.history == HistoryAccess::On;
-        let apps = app_list_section(
-            self.app_rows(is_on, suggestion_places, translations),
-            "personalization-apps-footer",
-            translations,
-        );
         Page {
-            title: translations.text("personalization-title"),
-            icon: PageIcon::PersonText,
-            summary: translations.text("personalization-summary"),
-            search: None,
+            title: translations.text("earlier-writing-title"),
+            icon: PageIcon::ClockArrow,
             sections: vec![
                 self.main_section(is_on, translations),
-                apps,
-                self.delete_section(translations),
+                app_list_link(translations),
+                Section {
+                    footer: Some(translations.text("earlier-writing-footer")),
+                    ..self.delete_section(translations)
+                },
             ],
         }
     }
@@ -299,31 +301,6 @@ impl PersonalizationPane {
             }),
         })])
     }
-
-    /// The menu of each app, dimmed while the main switch is off or `suggestion_places` turns the
-    /// suggestions of the app off.
-    fn app_rows(
-        &self,
-        is_on: bool,
-        suggestion_places: &SuggestionPlaces,
-        translations: &Translations,
-    ) -> Vec<Row> {
-        self.settings
-            .apps
-            .iter()
-            .map(|app| {
-                Row::AppPicker(AppPicker {
-                    id: ControlId::from(format!("{APP_PREFIX}{}", app.app_id)),
-                    app_id: app.app_id.clone(),
-                    app_path: app.app_path.clone(),
-                    app_name: app.app_name.clone(),
-                    choices: choice_titles(&HistoryScope::CHOICES, translations),
-                    selected: choice_index(&HistoryScope::CHOICES, app.scope),
-                    is_enabled: is_on && suggestion_places.allows(Some(&app.app_id), None),
-                })
-            })
-            .collect()
-    }
 }
 
 fn change_to<Value: PartialEq>(setting: &mut Value, value: Value) -> PersonalizationChange {
@@ -337,7 +314,7 @@ fn change_to<Value: PartialEq>(setting: &mut Value, value: Value) -> Personaliza
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_support::{english, history_app, picked, suggestion_app, toggled};
+    use crate::test_support::{english, history_app, picked, toggled, writing_rule_breaks};
 
     fn pane_with(history: HistoryAccess, apps: Vec<HistoryApp>) -> PersonalizationPane {
         PersonalizationPane::new(PersonalizationSettings {
@@ -389,7 +366,7 @@ mod tests {
     fn page_shows_the_main_switch_on_by_default() {
         let pane = PersonalizationPane::new(PersonalizationSettings::default());
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let shown = pane.page(&english());
 
         assert_eq!(
             shown.row(HISTORY),
@@ -413,7 +390,7 @@ mod tests {
             ..PersonalizationSettings::default()
         });
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let shown = pane.page(&english());
 
         assert_eq!(
             (
@@ -428,7 +405,7 @@ mod tests {
     fn menus_show_a_floppy_disk_and_letters() {
         let pane = PersonalizationPane::new(PersonalizationSettings::default());
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let shown = pane.page(&english());
 
         assert_eq!(
             (
@@ -443,7 +420,7 @@ mod tests {
     fn main_switch_off_dims_the_menus_and_tells_how_to_use_the_word_choice() {
         let pane = pane_with(HistoryAccess::Off, Vec::new());
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let shown = pane.page(&english());
 
         assert_eq!(
             (
@@ -466,7 +443,7 @@ mod tests {
     fn main_switch_on_enables_the_menus() {
         let pane = pane_with(HistoryAccess::On, Vec::new());
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let shown = pane.page(&english());
 
         assert_eq!(
             (
@@ -482,7 +459,7 @@ mod tests {
     fn menus_show_their_entries_and_the_defaults() {
         let pane = pane_with(HistoryAccess::On, Vec::new());
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let shown = pane.page(&english());
 
         assert_eq!(
             [KEPT_TEXTS, WORD_CHOICE].map(|id| {
@@ -506,83 +483,48 @@ mod tests {
     }
 
     #[test]
-    fn app_menus_show_the_scope_of_each_app_and_dim_when_the_main_switch_is_off() {
-        let pane = pane_with(
-            HistoryAccess::Off,
-            vec![history_app("com.apple.mail", "Mail", HistoryScope::ThisApp)],
-        );
-
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
-
-        assert_eq!(
-            shown.sections[1].rows,
-            [Row::AppPicker(AppPicker {
-                id: ControlId::from("personalization-app:com.apple.mail".to_owned()),
-                app_id: "com.apple.mail".to_owned(),
-                app_path: None,
-                app_name: "Mail".to_owned(),
-                choices: ["Off", "Only this app", "All apps"].map(str::to_owned).to_vec(),
-                selected: 1,
-                is_enabled: false,
-            })]
-        );
-    }
-
-    #[test]
-    fn menu_of_an_app_with_suggestions_off_is_dimmed() {
-        let pane = pane_with(
-            HistoryAccess::On,
-            vec![
-                history_app("com.apple.mail", "Mail", HistoryScope::AllApps),
-                history_app("slack.exe", "Slack", HistoryScope::AllApps),
-            ],
-        );
-        let places = SuggestionPlaces {
-            apps: vec![suggestion_app("com.apple.mail", "Mail", false)],
-            ..SuggestionPlaces::default()
-        };
-
-        let shown = pane.page(&places, &english());
-
-        assert_eq!(
-            shown.sections[1]
-                .rows
-                .iter()
-                .map(|row| match row {
-                    Row::AppPicker(picker) => Some((picker.app_id.as_str(), picker.is_enabled)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>(),
-            [Some(("com.apple.mail", false)), Some(("slack.exe", true))]
-        );
-    }
-
-    #[test]
-    fn app_list_tells_what_each_scope_does() {
+    fn page_shows_the_settings_the_link_to_the_apps_and_the_delete_button_with_the_footer() {
         let pane = pane_with(HistoryAccess::On, Vec::new());
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let shown = pane.page(&english());
 
         assert_eq!(
-            shown.sections[1].footer.as_deref(),
-            Some(
-                "When you set an app to “Off”, TypeAlike deletes the text that it saved from that app. With “Only this app”, the earlier writing of an app helps only in that app. The apps with “All apps” share their earlier writing. When a suggestion shows in an app for the first time, TypeAlike adds the app to this list."
+            (
+                shown.title.as_str(),
+                shown.icon,
+                &shown.sections[1],
+                shown.sections[2].footer.as_deref()
+            ),
+            (
+                "Earlier writing",
+                PageIcon::ClockArrow,
+                &app_list_link(&english()),
+                Some("TypeAlike does not save the text of password fields.")
             )
         );
     }
 
     #[test]
-    fn empty_list_says_that_it_has_no_apps() {
-        let pane = pane_with(HistoryAccess::On, Vec::new());
+    fn page_follows_the_writing_rules() {
+        let panes = [HistoryAccess::On, HistoryAccess::Off].map(|history| pane_with(history, Vec::new()));
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let texts: Vec<_> = panes
+            .iter()
+            .flat_map(|pane| pane.page(&english()).texts())
+            .collect();
+
+        assert_eq!(writing_rule_breaks(&texts), Vec::<String>::new());
+    }
+
+    #[test]
+    fn button_of_the_page_of_an_app_turns_the_earlier_writing_on() {
+        let pane = pane_with(HistoryAccess::Off, Vec::new());
+
+        let action = pane.action_for(&SettingsInput::Pressed(ControlId::new(TURN_ON_HISTORY)));
 
         assert_eq!(
-            shown.sections[1].rows,
-            [Row::Message(Message {
-                text: "No suggestion showed in an app yet.".to_owned(),
-                button: None,
-            })]
+            action,
+            Some(PersonalizationAction::SwitchHistory(HistoryAccess::On))
         );
     }
 
@@ -590,11 +532,7 @@ mod tests {
     fn reply_words_switch_shows_on_by_default_while_the_earlier_writing_is_on() {
         let panes = [HistoryAccess::On, HistoryAccess::Off].map(|history| pane_with(history, Vec::new()));
 
-        let rows = panes.map(|pane| {
-            pane.page(&SuggestionPlaces::default(), &english())
-                .row(REPLY_WORDS)
-                .cloned()
-        });
+        let rows = panes.map(|pane| pane.page(&english()).row(REPLY_WORDS).cloned());
 
         assert_eq!(
             rows,
@@ -755,7 +693,7 @@ mod tests {
 
         assert_eq!(change, PersonalizationChange::None);
         assert_eq!(
-            delete_button(&pane.page(&SuggestionPlaces::default(), &english())),
+            delete_button(&pane.page(&english())),
             Some(&Button {
                 id: ControlId::new(DELETE),
                 label: "Press again to delete".to_owned(),
@@ -768,7 +706,7 @@ mod tests {
     fn delete_button_tells_what_it_deletes() {
         let pane = pane_with(HistoryAccess::Off, Vec::new());
 
-        let shown = pane.page(&SuggestionPlaces::default(), &english());
+        let shown = pane.page(&english());
 
         assert_eq!(
             shown.sections[2].rows,

@@ -19,6 +19,7 @@ const CONTACT_GLYPH: &str = "\u{E779}";
 const ACCEPT_GLYPH: &str = "\u{E8FB}";
 const SCAN_GLYPH: &str = "\u{E8FE}";
 const LANGUAGE_GLYPH: &str = "\u{E775}";
+const HISTORY_GLYPH: &str = "\u{E81C}";
 
 /// The picture above the title of a step in the setup window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,7 +97,7 @@ pub(super) fn row_glyph(icon: RowIcon) -> &'static str {
         RowIcon::Note => "\u{E70B}",
         RowIcon::Monitor => "\u{E7F4}",
         RowIcon::Accessibility => "\u{E776}",
-        RowIcon::ClockArrow => "\u{E81C}",
+        RowIcon::ClockArrow => HISTORY_GLYPH,
         RowIcon::FloppyDisk => "\u{E74E}",
         RowIcon::Letters => "\u{E8D2}",
         RowIcon::Pencil => "\u{E70F}",
@@ -129,6 +130,7 @@ fn color_page_icon(icon: PageIcon) -> &'static [u8] {
         PageIcon::TextCursor => include_bytes!("../../assets/fluent/edit.png"),
         PageIcon::TextViewfinder => include_bytes!("../../assets/fluent/scan_type.png"),
         PageIcon::PersonText => include_bytes!("../../assets/fluent/contact_card.png"),
+        PageIcon::ClockArrow => include_bytes!("../../assets/fluent/history.png"),
         PageIcon::AppGrid => include_bytes!("../../assets/fluent/apps.png"),
         PageIcon::Lightbulb => include_bytes!("../../assets/fluent/lightbulb.png"),
         PageIcon::Info => include_bytes!("../../assets/fluent/question_circle.png"),
@@ -143,6 +145,7 @@ fn symbol_page_icon(icon: PageIcon) -> Icon {
         PageIcon::TextCursor => Symbol::Edit.into(),
         PageIcon::TextViewfinder => Symbol::Scan.into(),
         PageIcon::PersonText => Symbol::ContactInfo.into(),
+        PageIcon::ClockArrow => Icon::font(HISTORY_GLYPH),
         PageIcon::AppGrid => Symbol::AllApps.into(),
         PageIcon::Lightbulb => Icon::font(LIGHTBULB_GLYPH),
         PageIcon::Hand => Symbol::Permissions.into(),
@@ -224,6 +227,7 @@ mod tests {
             PageIcon::TextCursor,
             PageIcon::TextViewfinder,
             PageIcon::PersonText,
+            PageIcon::ClockArrow,
             PageIcon::AppGrid,
             PageIcon::Lightbulb,
             PageIcon::Info,
@@ -231,7 +235,7 @@ mod tests {
 
         let sizes = icons.map(|icon| bitmap_size(color_page_icon(icon)));
 
-        assert_eq!(sizes, [Some((32, 32)); 10]);
+        assert_eq!(sizes, [Some((32, 32)); 11]);
     }
 
     /// The width and the height of the PNG file `bytes`, from its header.

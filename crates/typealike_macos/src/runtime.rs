@@ -28,6 +28,7 @@ use typealike_core::diagnostics::Operation;
 use typealike_core::inference::Backend;
 use typealike_core::key::{BadgeClickFilter, Disposition, Key, ReleaseFilter};
 use typealike_core::settings::{ClipboardAccess, Settings};
+use typealike_core::settings_window::languages::LanguageChoice;
 use typealike_core::settings_window::view::{SettingsInput, SettingsView};
 use typealike_core::setup::SetupView;
 use typealike_core::setup::TrayPlace;
@@ -83,6 +84,7 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
     let energy_saver_observer = EnergySaverObserver::start(on_energy_saver_change);
     let startup = Startup {
         backend_choice: BackendChoice::Platform(Backend::Metal),
+        language_choice: LanguageChoice::Os,
         energy_saver: energy_saver::read(),
         game: game::read(),
         full_screen: full_screen::read(main_thread),

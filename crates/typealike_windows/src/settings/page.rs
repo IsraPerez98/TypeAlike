@@ -6,14 +6,15 @@ use std::rc::Rc;
 
 use typealike_core::settings_window::view::{
     self as view, Access, Accessory, AppPicker, AppSwitch, ControlId, Item, Note, Output, Page, Permille,
-    PermissionRow, Picker, Row, RowIcon, SearchField, Section, SettingsInput, SiteSwitch, Switch, TextArea,
-    TextField, TextLine,
+    PermissionRow, Picker, Row, RowIcon, Section, SettingsInput, SiteSwitch, Switch, TextArea, TextField,
+    TextLine,
 };
 use windows_reactor::{
-    AutoSuggestBox, Border, Button, ButtonStyle, Callback, ComboBox, Component, EncodedImage, FontWeight,
-    Grid, GridLength, HorizontalAlignment, HyperlinkButton, Image, KeyEventInfo, KeyedView, Orientation,
+    Border, Button, ButtonStyle, Callback, ComboBox, Component, EncodedImage, FontIcon, FontWeight, Grid,
+    GridLength, HorizontalAlignment, HyperlinkButton, Image, KeyEventInfo, KeyedView, Orientation,
     ProgressBar, ProgressRing, RoutedCallback, StackPanel, Symbol, SymbolIcon, TextBlock, TextBox,
-    TextWrapping, Thickness, ToggleSwitch, VerticalAlignment, View, ViewContext, VirtualKey, keyed,
+    TextWrapping, Thickness, ToggleSwitch, TooltipExt, VerticalAlignment, View, ViewContext, VirtualKey,
+    keyed,
 };
 
 use super::RowMessage;
@@ -37,6 +38,9 @@ const RING_SIZE: f64 = 16.0;
 const APP_ICON_SIZE: f64 = 24.0;
 // WinUI makes a switch 154 px wide, which leaves a gap after its "On" at the trailing edge of a card.
 const SWITCH_MIN_WIDTH: f64 = 0.0;
+/// The chevron that points to the end of a line, in Segoe Fluent Icons and in Segoe MDL2 Assets.
+const CHEVRON_GLYPH: &str = "\u{E76C}";
+const CHEVRON_SIZE: f64 = 12.0;
 
 /// Builds the controls of a page from its core sections and rows, in the window of the component
 /// `Window`, which takes the message of each control.
@@ -51,25 +55,16 @@ where
     Window: Component,
     Window::Message: From<RowMessage> + Clone,
 {
-    /// The page at `index` of the view, with its header, its search field and its sections.
+    /// The page at `index` of the view, with its title and its sections.
     pub(super) fn page(&self, index: usize, page: &Page) -> View {
-        let header = [
-            keyed(
-                format!("{index} title"),
-                TextBlock::new()
-                    .text(&page.title)
-                    .font_size(TITLE_SIZE)
-                    .font_weight(FontWeight::SEMI_BOLD),
-            ),
-            keyed(
-                format!("{index} summary"),
-                secondary_text(&page.summary).margin(Thickness::new(0.0, 0.0, 0.0, HEADING_GAP)),
-            ),
-        ];
-        let search = page
-            .search
-            .as_ref()
-            .map(|field| keyed(format!("{index} search"), self.search(field)));
+        let title = keyed(
+            format!("{index} title"),
+            TextBlock::new()
+                .text(&page.title)
+                .font_size(TITLE_SIZE)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .margin(Thickness::new(0.0, 0.0, 0.0, HEADING_GAP)),
+        );
         let sections = page
             .sections
             .iter()
@@ -77,18 +72,8 @@ where
             .flat_map(|(section_index, section)| self.section(&format!("{index} {section_index}"), section));
         let column = StackPanel::new()
             .spacing(CARD_GAP)
-            .keyed_children(header.into_iter().chain(search).chain(sections));
+            .keyed_children(iter::once(title).chain(sections));
         scrolling_page(column.into())
-    }
-
-    fn search(&self, field: &SearchField) -> View {
-        let box_view = AutoSuggestBox::new()
-            .text(self.typed_text(&field.id, ""))
-            .placeholder_text(&field.placeholder)
-            .query_icon(Symbol::Find)
-            .automation_name(&field.placeholder)
-            .on_text_changed(self.typed_callback(&field.id));
-        self.submit_on_enter(&field.id, box_view.into())
     }
 
     /// The heading, the rows and the footer of `section`, each with a key that starts with `key`.
@@ -172,37 +157,65 @@ where
         )
     }
 
-    /// A card with the icon and the name of an app at the leading edge and its switch at the
-    /// trailing edge.
+    /// A card with the icon of an app and a label at the leading edge, and its switch at the
+    /// trailing edge, before the chevron that opens the page of the app when the row has one.
     fn app_switch_card(&self, switch: &AppSwitch) -> View {
-        let toggle = self
-            .toggle_switch(&switch.id, &switch.app_name)
+        let toggle: View = self
+            .toggle_switch(&switch.id, &switch.switch_name)
             .is_on(switch.is_on)
-            .is_enabled(switch.is_enabled);
-        self.app_card(switch.app_path.as_deref(), &switch.app_name, toggle.into())
+            .is_enabled(switch.is_enabled)
+            .into();
+        let controls = match &switch.open {
+            Some(open) => StackPanel::new()
+                .orientation(Orientation::Horizontal)
+                .spacing(CONTROL_GAP)
+                .children((toggle, self.chevron_button(open)))
+                .into(),
+            None => toggle,
+        };
+        self.app_card(switch.app_path.as_deref(), &switch.label, controls)
+    }
+
+    /// A quiet button with a chevron, which a screen reader names and a tooltip tells with the
+    /// label of `button`.
+    fn chevron_button(&self, button: &view::Button) -> View {
+        let chevron = FontIcon::new().glyph(CHEVRON_GLYPH).font_size(CHEVRON_SIZE);
+        Button::new()
+            .content(chevron)
+            .is_enabled(button.is_enabled)
+            .automation_name(&button.label)
+            .style(ButtonStyle::Subtle)
+            .vertical_alignment(VerticalAlignment::Center)
+            .on_click(
+                self.context
+                    .message(RowMessage::Input(SettingsInput::Pressed(button.id.clone())).into()),
+            )
+            .tooltip(&button.label)
     }
 
     /// A card with a globe and the host of a website at the leading edge and its switch at the
     /// trailing edge.
     fn site_switch_card(&self, switch: &SiteSwitch) -> View {
-        let toggle = self.toggle_switch(&switch.id, &switch.host).is_on(switch.is_on);
+        let toggle = self
+            .toggle_switch(&switch.id, &switch.switch_name)
+            .is_on(switch.is_on);
         let icon = SymbolIcon::new().symbol(Symbol::Globe).into();
         control_card(card_header(icon, &switch.host, "", None), toggle.into())
     }
 
-    /// A card with the icon and the name of an app at the leading edge and its menu at the
-    /// trailing edge.
+    /// A card with the icon of an app and a label at the leading edge and its menu at the trailing
+    /// edge.
     fn app_picker_card(&self, picker: &AppPicker) -> View {
         let menu = self
             .picker_menu(&picker.id, &picker.choices, picker.selected)
             .is_enabled(picker.is_enabled)
-            .automation_name(&picker.app_name);
-        self.app_card(picker.app_path.as_deref(), &picker.app_name, menu.into())
+            .automation_name(&picker.label);
+        self.app_card(picker.app_path.as_deref(), &picker.label, menu.into())
     }
 
-    /// A card with the icon of the program at `app_path` and `app_name` at the leading edge, and
+    /// A card with the icon of the program at `app_path` and `label` at the leading edge, and
     /// `control` at the trailing edge.
-    fn app_card(&self, app_path: Option<&str>, app_name: &str, control: View) -> View {
+    fn app_card(&self, app_path: Option<&str>, label: &str, control: View) -> View {
         let icon = app_path.and_then(|path| self.app_icons.get(path).cloned().flatten());
         let icon: View = match icon {
             Some(icon) => Image::new()
@@ -212,7 +225,7 @@ where
                 .into(),
             None => SymbolIcon::new().symbol(Symbol::AllApps).into(),
         };
-        control_card(card_header(icon, app_name, "", None), control)
+        control_card(card_header(icon, label, "", None), control)
     }
 
     fn picker_card(&self, picker: &Picker) -> View {

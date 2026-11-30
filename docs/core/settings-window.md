@@ -4,15 +4,26 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 
 ## Pages and rows
 
-- Core has the settings model, and the Models, General, Languages and typos, Apps and websites, Copied and screen text, Personalization, Energy saving and About panes.
-- Each pane (`settings_window`) gives its page of the settings window as a tree of sections and rows (`settings_window::view`), with a stable id for each control.
+- Core has the settings model and the panes. The sidebar shows them in this order, the same on both OSes unless a pane says otherwise:
+  1. General
+  2. Suggestions
+  3. Apps and websites
+  4. Writing languages, only where the user picks the languages (Windows)
+  5. About you
+  6. Earlier writing
+  7. Copied and screen text
+  8. Energy saving
+  9. Models
+  10. Permissions, only on an OS that asks for permissions (macOS)
+  11. About
+- Each pane (`settings_window`) gives its page of the settings window as a tree of sections and rows (`settings_window::view`), with a stable id for each control. A page has a title, an icon and its sections, and no summary below the title.
 - Each row of a setting also has a picture before its label (`RowIcon`).
 - Each platform has one renderer for each kind of row and sends back what the user did with a control, so a new setting needs no platform code.
 
 ## Settings file
 
 - The settings file is `%LOCALAPPDATA%\TypeAlike\settings.json` on Windows, `~/Library/Application Support/TypeAlike/settings.json` on macOS.
-- The General, Languages and typos, Apps and websites, Copied and screen text, Personalization, Energy saving, Models and About panes and the setup write it through `typealike_settings::SettingsFile`.
+- The panes and the setup write it through `typealike_settings::SettingsFile`. The restructure of 2026-11-30 did not change its format.
 - Without a settings file, the bin gives the settings of the first start (`SettingsFile::new`):
   - The name of the writer is the full name of the user account (`account_name` of each platform crate).
   - The notes are the default notes in the language of the UI (`WriterNotes::default_for`, `ui_language` of each platform crate).
@@ -29,18 +40,44 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 ## General pane
 
 - The General pane (`GeneralPane`) keeps the settings that no other pane keeps.
-- Its page shows the language menu first, then the autostart switch and how suggestions show.
-- The sections of the General pane show the switches of the typos on the Languages and typos page, the copied text switch on the Copied and screen text page, the name and the notes of the writer on the Personalization page, "Prepare suggestions early" on the Energy saving page, and the suggestion model and the backend menus at the top of the Models page.
+- Its page shows, top to bottom:
+  - before the first download, the note `model-needed` and the row of the recommended model (see "Model recommendation")
+  - "Open at login", with no description (the ready step of the setup keeps its description)
+  - the menu "Display language"
+  - "Reset all settings"
+- It has no status line.
+- Its settings also show on the Suggestions and About you pages, and in sections of other pages: "Use copied text" on the Copied and screen text page, "Prepare suggestions early" on the Energy saving page, and the suggestion model and the backend menus at the top of the Models page.
+
+## Suggestions pane
+
+- The Suggestions pane (`GeneralPane::suggestions_page`) has the suggestion length, "Stop at the end of a sentence", "Show words early" and "Fix typos", with their notes.
+- "Fix typos" (on by default) turns on or off the rule for typos and the typo fix together, and shows on only while both are on (`docs/core/suggestions.md`, "Rule and fix").
 - The suggestion length and "Stop at the end of a sentence" are in `docs/core/suggestions.md` and `docs/llm.md`.
 
-## Languages and typos pane
+## About you pane
 
-- The Languages and typos pane (`settings_window::languages`, `LanguagesPane`) is the page after the General page.
+- The About you pane (`GeneralPane::about_you_page`) has "Your name", "Start from an example" with no description, and "Notes about you". The step of the setup about the user keeps the description of the menu.
+
+## Earlier writing pane
+
+- The Earlier writing pane (`PersonalizationPane`) has "Use earlier writing", "Text to save", "Learn from the messages that you answer" and "Word choice". "Learn from the messages that you answer" shows only while "Use earlier writing" is on. The menus are dimmed while it is off.
+- Below them, the link "Change settings for each app" opens the Apps and websites pane, then "Delete all earlier writing" comes last.
+- The footer tells that TypeAlike does not save the text of password fields.
+- The rules of the earlier writing are in `docs/core/earlier-writing.md`.
+
+## Copied and screen text pane
+
+- The Copied and screen text pane (`ScreenTextPane`) has "Use copied text", "Use screen text" (`ScreenTextAccess`), on macOS the note about the permission of the OCR while the switch is on and the permission is missing, and the link "Change settings for each app".
+- The footer tells that TypeAlike reads the copied text and the screen text only on this computer.
+
+## Writing languages pane
+
+- The Writing languages pane (`settings_window::languages`, `LanguagesPane`) shows only where the user picks the languages (`LanguagesPane::has_language_list`, `LanguageChoice::User`, Windows). macOS has no such pane, because its spelling follows the languages of the OS (`docs/core/suggestions.md`, "Languages and dictionaries").
 - The section "Your languages" has an item for each language, with "Remove", then the menu "Add a language". The first entry of the menu adds nothing, and the other entries are the languages that the user does not write yet and that have a dictionary, by name.
+- The footer tells that TypeAlike checks the spelling of each suggestion in the languages that the user writes. The step of the setup shows no footer.
 - The menu sorts the names by their letters. A Latin letter with an accent sorts with the same letter without its accent (`name_order`), so "Čeština" comes after "Català" and before "Dansk", and "Íslenska" comes before "Italiano".
 - An item of a language whose dictionary downloads shows the progress and "Cancel download". A failed download shows why and "Try again". A language without any dictionary tells that TypeAlike cannot check its spelling.
 - Only with a hub (on Windows), the menu has a description: TypeAlike downloads a dictionary when the computer has none.
-- The section "Typos" has the switches of the rule for typos and of the typo fix of the General pane (`GeneralPane::typo_rows`).
 - The spell check has no switch, because it removes only words that no dictionary knows and that the user never wrote.
 - The texts of the page and of its setup step had a review with `impeccable clarify` on 2026-11-10: each text tells what the user gets, not how TypeAlike works, and says each fact once. The download texts name neither the OS nor GitHub.
 - The rules of the languages, the dictionaries and the downloads are in `docs/core/suggestions.md`, "Languages and dictionaries".
@@ -58,6 +95,8 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
   - the switch "Stop in energy saver" (on by default)
   - the switch "Stop during games" (on by default)
   - the switch "Stop in full screen" (on by default)
+  - a footer: after suggestions stop to free memory, they start again when the user types in a text field
+  - then "Prepare suggestions early" (on by default)
 
 ### Idle timeout
 
@@ -99,20 +138,35 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 
 ## Apps and websites
 
-- The Apps and websites pane (`SuggestionPlaces`) has:
+- The Apps and websites pane (`SuggestionPlacesPane`, `SuggestionPlaces`) has:
   - the switch "Stop in private windows" (`PrivateWindowRule`, on by default) at the top
-  - a switch for each app and for each website (host) where a suggestion showed
+  - one list of the apps where a suggestion showed. Each row has the icon and the name of the app, its switch "Show suggestions" and a chevron that opens the page of the app.
+  - a switch for each website (host) where a suggestion showed
+- The switch of a row has the name "Show suggestions in <app>" or "Show suggestions on <host>" for a screen reader (`AppSwitch::switch_name`, `SiteSwitch::switch_name`). The chevron has the name "Change settings for <app>", which is also its tooltip.
 - TypeAlike adds each place with its switch on when its first ghost text shows on the screen (`Desktop::is_ghost_shown`).
-- The Copied and screen text and Personalization panes add the app at the same time. Thus a window without a text field, such as a game, never goes into these lists.
+- The lists of the screen text and of the earlier writing (`ScreenTextSettings::apps`, `PersonalizationSettings::apps`) get the app at the same time. Thus a window without a text field, such as a game, never goes into these lists.
 - A website matches only its exact host.
+
+### Page of an app
+
+- The chevron replaces the lists with the page of the app (`SuggestionPlacesAction::OpenApp`), in the pattern of "Show license" of the About pane and "Show files" of the Models pane.
+- The page has the button "Back to apps" and the name of the app as its heading. Its rows have the texts of the badge menu and change the settings as the badge menu does:
+  - "Show suggestions in <app>" (a switch)
+  - "Use screen text in <app>" (a switch)
+  - "Earlier writing in <app>" (a menu: Off, Only this app, All apps)
+- Each row after the first shows only while the list of its pane has the app, as in the badge menu. Thus a spreadsheet app, which only the list of the suggestions has, shows only its suggestion switch until a suggestion shows in it.
+- While "Show suggestions" is off for the app, the other rows are dimmed.
+- While "Use screen text" is off, the screen text row is dimmed, and a message "Screen text is off in all apps." with the button "Turn on screen text" follows it. The button turns the main switch on. "Use earlier writing" has the same message and button.
+- The footer tells what TypeAlike keeps, where, and what each choice of the menu does.
+- The link "Change settings for each app" of the Earlier writing and the Copied and screen text panes shows the list of the apps and selects the Apps and websites pane in the open window (`Shell::show_settings` with the index of the pane). It does not ask the hub for the downloaded models again.
 
 ### Spreadsheets
 
 - Suggestions are off in a spreadsheet app (`SPREADSHEETS` in `known_apps`): Microsoft Excel and Apple Numbers. Thus Tab and Escape keep their meaning in the spreadsheet: Tab moves to the next cell, and Escape cancels the cell edit. A cell holds a short entry, so a suggestion helps little there.
 - The app matches by the start of its id in lowercase: the bundle identifier on macOS and the program file name on Windows.
-- When the badge first shows in the app, TypeAlike adds the app to the list with its switch off. The pane and the badge menu ("Show suggestions in <app>") then show the switch, and the user can turn it on.
+- When the badge first shows in the app, TypeAlike adds the app to the list with its switch off. The pane, the page of the app and the badge menu ("Show suggestions in <app>") then show the switch, and the user can turn it on.
 - An entry of the list decides for its app. Thus an entry that is on overrides the default.
-- The Copied and screen text and Personalization panes add the app only when its first ghost text shows.
+- The lists of the screen text and of the earlier writing get the app only when its first ghost text shows.
 
 ### A place that is off
 
@@ -121,7 +175,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - Without a session, only a key that types or deletes a character reads the field, one time.
 - The badge there shows as paused ("TypeAlike (off here)").
 - A session in a place that the user turns off ends, and the earlier writing keeps none of its text. The pause keeps that text.
-- The Copied and screen text and Personalization panes dim the row of an app whose suggestions are off.
+- The page of an app whose suggestions are off dims its screen text and earlier writing rows.
 
 ### Private windows
 
@@ -148,11 +202,14 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - An entry is dimmed while the main switch of its pane is off.
 - The screen text switch and the scope are also dimmed while suggestions are off in that app, on that website or in that private window.
 - The suggestion switches stay enabled.
-- A pick changes the settings as the pane does.
+- A pick changes the settings as the page of the app does. The page uses the same texts for its rows.
 
 ## Model recommendation
 
 - Until a model is downloaded, the General pane shows first the row of the model that TypeAlike recommends for the backend (`ModelsPane::recommended_row`).
+- The Models pane (`ModelsPane::page`) shows, top to bottom: the suggestion model menu with its notes (`model-paused`, `model-energy-saver` and the others) and "Run the model on" (Windows), with a footer that a model on this computer writes the suggestions; the downloaded models; the recommended models, with no footer; the link "Search for other models".
+- The link opens the page of the search (`ModelsAction::ShowSearch`): "Back to models", the search field of Hugging Face (a text field with a "Search" button), and the results or the files of a repository. "Back to models" shows the list again and forgets the search (`ModelsAction::BackToModels`).
+- The model browser of the setup (`ModelsPane::browser_sections`) shows the search field, then the recommended models or the result of the search, then the downloaded models. Each button of these lists works in the settings window and in the setup.
 - On the CPU, it is Qwen3.5 0.8B.
 - On a GPU, it is the first of Gemma 4 E4B, Gemma 4 E2B and Qwen3.5 2B whose file, 768 MiB of context (`CONTEXT_MEMORY`, Gemma 4 E4B takes 480 MiB on Metal with 4096 tokens, thus about 700 MiB with the 8192 tokens of a GPU), 64 MiB for a drafter (`DRAFTER_MEMORY`, only Gemma 4) and the margin of a load (`GPU_MEMORY_MARGIN`, 1 GiB) fit in the free memory of the GPU, else Qwen3.5 0.8B.
 - While no suggestion model is selected, the controller asks the runner for the free memory of the GPU of the backend (`InferenceRequest::ReadGpuMemory`) at the start and at each change of the backend.
@@ -259,21 +316,22 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - Each platform renders `SetupView` with the row renderers of the settings window.
 - Only Welcome, the permission and the ready step have a body below the title (`SetupView::body`), because the rows of the other steps tell what they are for.
 - Each step fits in the window without a scroll bar in each language of the UI, with one or two languages in the step of the languages.
+- Where the languages follow the OS (macOS), the setup has no step of the languages, and the step count is one less.
 
 ### Steps
 
 In the order of `SetupStep`:
 
 1. Welcome: what TypeAlike does, a demo of a suggestion and the language menu.
-2. The languages: the section of the languages of the Languages and typos pane, and one switch "Check for typos" (`SetupOutcome::Typos`). It turns on or off the rule for typos and the typo fix together. The pane has a switch for each, but the two switches and their descriptions do not fit in the window.
+2. The languages, only where the user picks them (Windows): the section of the languages of the Writing languages pane, without its footer, and the switch "Fix typos" of the Suggestions pane with a shorter description, so that the step fits in the window.
 3. The name and the notes with their examples.
-4. What suggestions can use: the switches of the earlier writing, the copied text and the screen text, and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike.
+4. What suggestions can use: the switches of the earlier writing, the copied text and the screen text (with the description of the Copied and screen text pane), and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike.
 5. The permissions, only on an OS that asks for Accessibility: Accessibility, and Screen & System Audio Recording while the screen text switch is on.
 6. The model, from top to bottom:
    - the backend menu
    - the recommended row, or "Checking the graphics card…" while the read of the GPU memory runs
    - the menu of the suggestion model while a model is downloaded
-   - last, a quiet link "Choose another model" (`Row::Link`), an option that most users do not need. The link shows the search of Hugging Face as a text field and the lists of the Models page (`ModelsPane::browser_sections`) in place of the recommended row until the step changes.
+   - last, a quiet link "Search for other models" (`Row::Link`), an option that most users do not need. The link shows the model browser (`ModelsPane::browser_sections`) in place of the recommended row until the step changes.
 7. The ready step: where to try TypeAlike, where its icon is, and "Open at login", on by default, which applies at the finish.
 
 ## UI languages

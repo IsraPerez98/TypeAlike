@@ -142,8 +142,7 @@ impl SetupView {
 impl Page {
     /// The texts of the page, without the text of the user, of a model and of an app.
     pub(crate) fn texts(&self) -> Vec<UiText> {
-        let mut texts = vec![UiText::name(&self.title), UiText::prose(&self.summary)];
-        texts.extend(self.search.iter().map(|search| UiText::name(&search.placeholder)));
+        let mut texts = vec![UiText::name(&self.title)];
         texts.extend(self.sections.iter().flat_map(section_texts));
         texts
     }
@@ -175,7 +174,11 @@ fn row_texts(row: &Row) -> Vec<UiText> {
             }
             texts
         }
-        Row::AppPicker(picker) => picker.choices.iter().map(UiText::name).collect(),
+        Row::AppPicker(picker) => {
+            let mut texts = vec![UiText::name(&picker.label)];
+            texts.extend(picker.choices.iter().map(UiText::name));
+            texts
+        }
         Row::TextArea(text_area) => {
             let mut texts = labeled(&text_area.label, &text_area.description, None);
             texts.extend(text_area.button.iter().map(button_text));
@@ -209,7 +212,12 @@ fn row_texts(row: &Row) -> Vec<UiText> {
             texts
         }
         Row::Link(button) => vec![button_text(button)],
-        Row::AppSwitch(_) | Row::SiteSwitch(_) => Vec::new(),
+        Row::AppSwitch(switch) => {
+            let mut texts = vec![UiText::name(&switch.switch_name)];
+            texts.extend(switch.open.iter().map(button_text));
+            texts
+        }
+        Row::SiteSwitch(switch) => vec![UiText::name(&switch.switch_name)],
     }
 }
 

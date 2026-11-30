@@ -8,11 +8,13 @@ use crate::inference::{Backend, InferenceRequest, SentenceEnd};
 use crate::key::Key;
 use crate::localization::UiLanguage;
 use crate::settings::{
-    ClipboardAccess, PromptPreparation, ScreenTextAccess, ScreenTextSettings, Settings, SuggestionPlaces,
+    ClipboardAccess, HistoryScope, PromptPreparation, ScreenTextAccess, ScreenTextSettings, Settings,
+    SuggestionPlaces,
 };
 use crate::settings_window::general::{
-    BACKEND, CLIPBOARD, PREPARATION, SUGGESTION_MODEL, UI_LANGUAGE, WRITER_NAME,
+    BACKEND, CLIPBOARD, PREPARATION, SUGGESTION_MODEL, TYPO_FIX, UI_LANGUAGE, WRITER_NAME,
 };
+use crate::settings_window::languages::LanguageChoice;
 use crate::settings_window::models::SEARCH;
 use crate::settings_window::screen_text::SCREEN_TEXT;
 use crate::settings_window::view::{ControlId, PageIcon, Row, SettingsInput, SettingsView};
@@ -446,21 +448,108 @@ fn is_row_enabled(view: &SettingsView, title: &str, id: &str) -> Option<bool> {
 }
 
 #[test]
-fn app_with_suggestions_off_is_dimmed_in_the_screen_text_and_personalization_panes() {
+fn page_of_an_app_with_suggestions_off_dims_its_screen_text_and_earlier_writing() {
     let mut harness = Harness::new(Settings::default());
     harness.focus_text_field_of("com.apple.mail", "Mail");
     harness.show("est regards");
     harness.toggle("suggestions-app:com.apple.mail", false);
+    harness.press_button("suggestions-app-open:com.apple.mail");
 
     let view = harness.shown_settings();
 
     assert_eq!(
         [
-            is_row_enabled(&view, "Copied and screen text", "screen-text-app:com.apple.mail"),
-            is_row_enabled(&view, "Personalization", "personalization-app:com.apple.mail"),
+            is_row_enabled(&view, "Apps and websites", "screen-text-app:com.apple.mail"),
+            is_row_enabled(&view, "Apps and websites", "personalization-app:com.apple.mail"),
         ],
         [Some(false), Some(false)]
     );
+}
+
+#[test]
+fn switches_of_the_page_of_an_app_change_its_screen_text_and_earlier_writing() {
+    let mut harness = Harness::new(Settings::default());
+    harness.focus_text_field_of("com.apple.mail", "Mail");
+    harness.show("est regards");
+    harness.press_button("suggestions-app-open:com.apple.mail");
+
+    harness.toggle("screen-text-app:com.apple.mail", false);
+    harness.pick("personalization-app:com.apple.mail", 1);
+
+    let saved = harness.saved().pop().expect("the settings are saved");
+    assert_eq!(
+        (
+            saved.screen_text.allows("com.apple.mail"),
+            saved.personalization.apps.first().map(|app| app.scope)
+        ),
+        (false, Some(HistoryScope::ThisApp))
+    );
+}
+
+#[test]
+fn button_of_the_page_of_an_app_turns_on_the_main_switch_of_its_pane() {
+    let mut harness = Harness::new(Settings {
+        screen_text: ScreenTextSettings {
+            access: ScreenTextAccess::Denied,
+            ..ScreenTextSettings::default()
+        },
+        ..Settings::default()
+    });
+
+    harness.press_button("screen-text-turn-on");
+
+    let saved = harness.saved().pop().map(|settings| settings.screen_text.access);
+    assert_eq!(saved, Some(ScreenTextAccess::Allowed));
+}
+
+#[test]
+fn link_to_the_apps_shows_the_apps_and_websites_pane_in_the_open_window() {
+    let mut harness = Harness::new(Settings::default());
+    harness.shown_settings();
+    let hub_requests = harness.hub_requests().len();
+
+    harness.press_button("app-list-link");
+
+    let shown_page = harness.take_calls().into_iter().find_map(|call| match call {
+        Call::ShowSettings(view, page) => page.map(|index| view.pages[index].icon),
+        _ => None,
+    });
+    assert_eq!(
+        (shown_page, harness.hub_requests().len()),
+        (Some(PageIcon::AppGrid), hub_requests)
+    );
+}
+
+#[test]
+fn link_to_the_apps_shows_the_list_and_not_the_page_of_an_app() {
+    let mut harness = Harness::new(Settings::default());
+    harness.focus_text_field_of("com.apple.mail", "Mail");
+    harness.show("est regards");
+    harness.press_button("suggestions-app-open:com.apple.mail");
+
+    harness.press_button("app-list-link");
+
+    let view = harness.shown_settings();
+    let apps = view.pages.iter().find(|page| page.icon == PageIcon::AppGrid);
+    assert_eq!(apps.map(|page| page.sections.len()), Some(3));
+}
+
+#[test]
+fn settings_window_with_the_page_of_an_app_follows_the_writing_rules() {
+    let mut harness = Harness::new(Settings {
+        screen_text: ScreenTextSettings {
+            access: ScreenTextAccess::Denied,
+            ..ScreenTextSettings::default()
+        },
+        ..Settings::default()
+    });
+    harness.focus_text_field_of("com.apple.Safari", "Safari");
+    harness.show("est regards");
+    harness.press_button("suggestions-app-open:com.apple.Safari");
+
+    let view = harness.shown_settings();
+
+    assert_eq!(writing_rule_breaks(&view.texts()), Vec::<String>::new());
 }
 
 #[test]
@@ -476,10 +565,12 @@ fn panes_show_in_the_language_of_the_user() {
             .collect::<Vec<_>>(),
         [
             "General",
-            "Idiomas y erratas",
+            "Sugerencias",
             "Apps y sitios web",
+            "Idiomas de escritura",
+            "Sobre ti",
+            "Escritura anterior",
             "Texto copiado y de la pantalla",
-            "Personalización",
             "Ahorro de energía",
             "Modelos",
             "Acerca de"
@@ -535,10 +626,12 @@ fn panes_show_in_the_order_of_the_navigation() {
             .collect::<Vec<_>>(),
         [
             "General",
-            "Languages and typos",
+            "Suggestions",
             "Apps and websites",
+            "Writing languages",
+            "About you",
+            "Earlier writing",
             "Copied and screen text",
-            "Personalization",
             "Energy saving",
             "Models",
             "About"
@@ -559,10 +652,19 @@ fn settings_of_the_general_pane_show_on_the_page_of_their_topic() {
             .map(|page| page.title.as_str())
     };
     assert_eq!(
-        [CLIPBOARD, WRITER_NAME, PREPARATION, SUGGESTION_MODEL, BACKEND].map(page_of),
+        [
+            CLIPBOARD,
+            TYPO_FIX,
+            WRITER_NAME,
+            PREPARATION,
+            SUGGESTION_MODEL,
+            BACKEND
+        ]
+        .map(page_of),
         [
             Some("Copied and screen text"),
-            Some("Personalization"),
+            Some("Suggestions"),
+            Some("About you"),
             Some("Energy saving"),
             Some("Models"),
             Some("Models")
@@ -593,16 +695,27 @@ fn permissions_pane_shows_after_the_models_pane_when_the_os_asks_for_permissions
         page_icons(&view),
         [
             PageIcon::Gear,
-            PageIcon::Languages,
+            PageIcon::TextCursor,
             PageIcon::AppGrid,
-            PageIcon::TextViewfinder,
+            PageIcon::Languages,
             PageIcon::PersonText,
+            PageIcon::ClockArrow,
+            PageIcon::TextViewfinder,
             PageIcon::Lightbulb,
             PageIcon::Cube,
             PageIcon::Hand,
             PageIcon::Info
         ]
     );
+}
+
+#[test]
+fn platform_whose_spelling_follows_the_os_shows_no_languages_pane() {
+    let mut harness = Harness::with_language_choice(Settings::default(), LanguageChoice::Os);
+
+    let view = harness.shown_settings();
+
+    assert!(!page_icons(&view).contains(&PageIcon::Languages));
 }
 
 #[test]

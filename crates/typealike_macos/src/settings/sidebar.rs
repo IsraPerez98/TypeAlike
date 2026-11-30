@@ -164,6 +164,7 @@ fn page_look(icon: PageIcon) -> (&'static str, Retained<NSColor>) {
         PageIcon::Languages => ("globe", NSColor::systemBlueColor()),
         PageIcon::TextViewfinder => ("text.viewfinder", NSColor::systemBlueColor()),
         PageIcon::PersonText => ("person.text.rectangle.fill", NSColor::systemOrangeColor()),
+        PageIcon::ClockArrow => ("clock.arrow.circlepath", NSColor::systemTealColor()),
         PageIcon::Cube => ("cube.fill", NSColor::systemPurpleColor()),
         PageIcon::TextCursor => ("text.cursor", NSColor::systemGreenColor()),
         PageIcon::AppGrid => ("square.grid.2x2.fill", NSColor::systemIndigoColor()),

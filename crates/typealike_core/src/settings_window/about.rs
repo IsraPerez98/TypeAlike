@@ -293,8 +293,6 @@ impl AboutPane {
         Page {
             title: translations.text("about-title"),
             icon: PageIcon::Info,
-            summary: translations.text("about-summary"),
-            search: None,
             sections: vec![self.version_section(translations), libraries],
         }
     }

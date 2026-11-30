@@ -17,6 +17,7 @@ The page icons show in the 16 px icon box of the navigation. They are PNG files 
 | `globe.png` | `ic_fluent_globe_20_color` | `PageIcon::Languages` |
 | `scan_type.png` | `ic_fluent_scan_type_20_color` | `PageIcon::TextViewfinder` |
 | `contact_card.png` | `ic_fluent_contact_card_20_color` | `PageIcon::PersonText` |
+| `history.png` | `ic_fluent_history_20_color` | `PageIcon::ClockArrow` |
 | `bot.png` | `ic_fluent_bot_20_color` | `PageIcon::Cube` |
 | `edit.png` | `ic_fluent_edit_20_color` | `PageIcon::TextCursor` |
 | `apps.png` | `ic_fluent_apps_20_color` | `PageIcon::AppGrid` |

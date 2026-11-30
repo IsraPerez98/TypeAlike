@@ -39,9 +39,7 @@ use crate::inference::{Backend, InferenceEvent, InferenceEventSink, InferenceReq
 use crate::key::{Disposition, Key, Press};
 use crate::localization::Translations;
 use crate::release::{DownloadSink, ReleaseFeed, ReleaseReadFailed, ReleaseSink};
-use crate::settings::{
-    HistoryAccess, HistoryApp, Settings, SettingsStore, Setup, SuggestionApp, TypoFix, TypoRule,
-};
+use crate::settings::{HistoryAccess, HistoryApp, Settings, SettingsStore, Setup, SuggestionApp};
 use crate::settings_window::about::{AboutAction, AboutPane, AboutRequest};
 use crate::settings_window::energy_saving::{EnergySavingAction, EnergySavingPane};
 use crate::settings_window::general::{GeneralAction, GeneralPane, ResetPress, presses_reset};
@@ -153,8 +151,8 @@ pub struct Controller {
     /// The delay of the running [`Timer::StopUnload`], while a game or an app in full screen waits
     /// before the suggestion model unloads.
     unload_delay: Option<Duration>,
-    /// Whether the Apps and websites, Screen text or Personalization pane has an app or a website
-    /// that the settings store does not have yet.
+    /// Whether the Apps and websites, Copied and screen text or Earlier writing pane has an app or
+    /// a website that the settings store does not have yet.
     has_unsaved_app: bool,
     /// The state of the setup window while it shows.
     setup: Option<SetupFlow>,
@@ -207,7 +205,8 @@ impl Controller {
             .as_ref()
             .map(|hub| hub.catalog())
             .unwrap_or_default();
-        let languages = LanguagesPane::new(settings.spelling.clone(), os_languages, catalog);
+        let languages = LanguagesPane::new(settings.spelling.clone(), os_languages, catalog)
+            .with_language_choice(startup.language_choice);
         let energy_saving = EnergySavingPane::new(settings.energy_saving);
         let suggestion_places = SuggestionPlacesPane::new(settings.suggestion_places.clone());
         let screen_text = ScreenTextPane::new(settings.screen_text.clone());
@@ -315,7 +314,7 @@ impl Controller {
         }
     }
 
-    /// Does what the Languages and typos pane asks after a change: keeps its settings, gives the
+    /// Does what the Writing languages pane asks after a change: keeps its settings, gives the
     /// work to the dictionary hub, and opens the dictionaries again.
     fn apply_languages_outcome(&mut self, outcome: LanguagesOutcome) {
         if outcome.is_settings_change {
@@ -591,7 +590,7 @@ impl Controller {
         match self.app.on_tray_command(command) {
             TrayOutcome::Paused | TrayOutcome::Resumed => self.on_stop_change(shell),
             TrayOutcome::OpenSettings if self.needs_setup() => self.open_setup(shell),
-            TrayOutcome::OpenSettings => self.open_settings(None, shell),
+            TrayOutcome::OpenSettings => self.open_settings(shell),
             TrayOutcome::Quit => self.quit(shell),
         }
     }
@@ -639,6 +638,10 @@ impl Controller {
             Some(PaneAction::Languages(action)) => {
                 let outcome = self.languages.on_action(action);
                 self.apply_languages_outcome(outcome);
+            }
+            Some(PaneAction::SuggestionPlaces(action @ SuggestionPlacesAction::ShowAppList)) => {
+                self.on_suggestion_places_action(action);
+                self.show_settings_at(Some(PageIcon::AppGrid), shell);
             }
             Some(PaneAction::SuggestionPlaces(action)) => self.on_suggestion_places_action(action),
             Some(PaneAction::ScreenText(ScreenTextAction::AskForOcrPermission)) => {
@@ -753,26 +756,12 @@ impl Controller {
         let outcome = flow.on_action(action, &self.setup_context(&installed, &permissions));
         match outcome {
             SetupOutcome::Shown => self.setup = Some(flow),
-            SetupOutcome::Typos(is_on) => {
-                self.setup = Some(flow);
-                self.switch_typos(is_on, shell);
-            }
             SetupOutcome::Finished(autostart) => {
                 shell.close_setup();
                 self.on_general_action(autostart, shell);
                 self.on_general_action(GeneralAction::FinishSetup, shell);
             }
             SetupOutcome::Done => shell.close_setup(),
-        }
-    }
-
-    /// Turns on or off the check of typos: the rule for typos with its fix.
-    fn switch_typos(&mut self, is_on: bool, shell: &mut dyn Shell) {
-        if is_on {
-            self.on_general_action(GeneralAction::SwitchTypoRule(TypoRule::HideSuggestions), shell);
-            self.on_general_action(GeneralAction::SwitchTypoFix(TypoFix::Offer), shell);
-        } else {
-            self.on_general_action(GeneralAction::SwitchTypoRule(TypoRule::Suggest), shell);
         }
     }
 
@@ -920,9 +909,9 @@ impl Controller {
         }
     }
 
-    /// Adds the app where a suggestion shows to the Apps and websites, Screen text and
-    /// Personalization panes, and its website to the Apps and websites pane, when they do not have
-    /// them. A window without a text field, such as a game, shows no suggestion, so the lists get
+    /// Adds the app where a suggestion shows to the lists of the apps of the Apps and websites,
+    /// Copied and screen text and Earlier writing panes, and its website to the Apps and websites
+    /// pane, when they do not have them. A window without a text field, such as a game, shows no suggestion, so the lists get
     /// no such app. The settings are saved when the input settles, because a key must not wait for
     /// the disk.
     fn add_suggested_place(&mut self) {
@@ -950,16 +939,16 @@ impl Controller {
         }
     }
 
-    /// Keeps the settings of the Languages and typos, Apps and websites, Copied and screen text,
-    /// Personalization and Energy saving panes for the next run, and uses them.
+    /// Keeps the settings of the Writing languages, Apps and websites, Copied and screen text,
+    /// Earlier writing and Energy saving panes for the next run, and uses them.
     fn keep_pane_settings(&mut self) {
         let settings = self.save_settings(self.general.settings().clone());
         self.app.use_settings(&settings);
     }
 
-    /// Saves `general`, the settings of the General pane, with the settings of the Languages and
-    /// typos, Apps and websites, Copied and screen text, Personalization, Energy saving and About
-    /// panes, and returns them all.
+    /// Saves `general`, the settings of the General pane, with the settings of the Writing
+    /// languages, Apps and websites, Copied and screen text, Earlier writing, Energy saving and
+    /// About panes, and returns them all.
     fn save_settings(&mut self, general: Settings) -> Settings {
         let settings = Settings {
             suggestion_places: self.suggestion_places.settings().clone(),
@@ -1338,11 +1327,17 @@ impl Controller {
         self.render_settings(shell);
     }
 
-    /// Opens the settings window at the page with the icon `page`, else at the page that it shows.
-    fn open_settings(&mut self, page: Option<PageIcon>, shell: &mut dyn Shell) {
+    /// Opens the settings window at the page that it shows, and asks the hub for the downloaded
+    /// models.
+    fn open_settings(&mut self, shell: &mut dyn Shell) {
         self.personalization.cancel_delete();
         let request = self.models.on_open();
         self.hub.submit(request, &self.hub_sink);
+        self.show_settings_at(None, shell);
+    }
+
+    /// Shows the settings window at the page with the icon `page`, else at the page that it shows.
+    fn show_settings_at(&self, page: Option<PageIcon>, shell: &mut dyn Shell) {
         let view = self.settings_view(shell);
         let page = page.and_then(|icon| view.pages.iter().position(|shown| shown.icon == icon));
         shell.show_settings(&view, page);
@@ -1352,35 +1347,38 @@ impl Controller {
         let translations = &self.translations;
         let installed = self.models.installed_files();
         let backend = self.general.settings().backend;
-        let recommended = self.models.recommended_row(backend, translations);
         let first_run: Vec<Row> = self
             .models
             .recommendation_warning(backend, translations)
             .into_iter()
-            .chain(recommended.clone())
+            .chain(self.models.recommended_row(backend, translations))
             .collect();
         let general = &self.general;
         let mut pages = vec![
             general.page(first_run, translations),
-            self.languages.page(general.typo_rows(translations), translations),
-            self.suggestion_places.page(translations),
+            general.suggestions_page(translations),
+            self.suggestion_places.page(
+                self.screen_text.settings(),
+                self.personalization.settings(),
+                translations,
+            ),
+        ];
+        pages.extend(self.languages.page(translations));
+        pages.extend([
+            general.about_you_page(translations),
+            self.personalization.page(translations),
             self.screen_text
-                .page(
-                    desktop.ocr_availability(),
-                    self.suggestion_places.settings(),
-                    translations,
-                )
+                .page(desktop.ocr_availability(), translations)
                 .with_first_section(general.copied_text_section(translations)),
-            self.personalization
-                .page(self.suggestion_places.settings(), translations)
-                .with_first_section(general.writer_section(translations)),
             self.energy_saving
                 .page(self.app.energy_saver(), translations)
                 .with_last_section(general.preparation_section(translations)),
-            self.models
-                .page(backend, translations)
-                .with_first_section(general.model_section(&self.suggestion_model, &installed, translations)),
-        ];
+            self.models.page(
+                general.model_section(&self.suggestion_model, &installed, translations),
+                backend,
+                translations,
+            ),
+        ]);
         pages.extend(permissions::page(&desktop.permissions(), translations));
         pages.push(self.about.page(translations));
         SettingsView {

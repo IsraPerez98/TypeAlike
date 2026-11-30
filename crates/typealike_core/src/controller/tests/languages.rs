@@ -3,8 +3,8 @@
 
 use crate::controller::Delivery;
 use crate::hub::ByteSize;
-use crate::settings::{Settings, Setup, SpellingSettings, TypoRule};
-use crate::settings_window::languages::ADD_LANGUAGE;
+use crate::settings::{Settings, Setup, SpellingSettings, TypoFix, TypoRule};
+use crate::settings_window::languages::{ADD_LANGUAGE, LanguageChoice};
 use crate::spelling::{DictionaryEvent, DictionaryRequest};
 
 use super::harness::Harness;
@@ -108,15 +108,31 @@ fn reset_lists_the_languages_of_the_os_again() {
 }
 
 #[test]
-fn switch_of_the_setup_turns_off_the_rule_for_typos() {
+fn switch_of_the_setup_turns_off_the_rule_for_typos_and_the_typo_fix() {
     let mut harness = Harness::new(Settings {
         setup: Setup::Needed,
         ..Settings::default()
     });
     harness.controller.on_launch(&mut harness.shell);
 
-    harness.toggle("setup-typos", false);
+    harness.toggle("typo-fix", false);
 
-    let saved = harness.saved().pop().map(|settings| settings.typo_rule);
-    assert_eq!(saved, Some(TypoRule::Suggest));
+    let saved = harness
+        .saved()
+        .pop()
+        .map(|settings| (settings.typo_rule, settings.typo_fix));
+    assert_eq!(saved, Some((TypoRule::Suggest, TypoFix::Off)));
+}
+
+#[test]
+fn platform_whose_spelling_follows_the_os_checks_the_os_languages_and_keeps_the_stored_list() {
+    let mut harness = Harness::with_language_choice(settings_with(&[CHILE]), LanguageChoice::Os);
+
+    harness.toggle("clipboard", false);
+
+    let saved = harness.saved().pop().map(|settings| settings.spelling);
+    assert_eq!(
+        (harness.opened_dictionaries(), saved),
+        (vec![strings(&["en-US"])], Some(settings_with(&[CHILE]).spelling))
+    );
 }

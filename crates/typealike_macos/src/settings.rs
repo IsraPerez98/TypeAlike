@@ -3,8 +3,7 @@
 //! the same views.
 //!
 //! Layout follows System Settings: a source list of the pages at the leading edge, and grouped
-//! lists in rounded boxes with hairline separators between rows, under a pinned header with the
-//! search field on a page that has one.
+//! lists in rounded boxes with hairline separators between rows.
 
 mod controls;
 mod layout;
@@ -27,7 +26,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
 use typealike_core::localization::UiLanguage;
-use typealike_core::settings_window::view::{self as view, ControlId, SettingsInput, SettingsView};
+use typealike_core::settings_window::view::{ControlId, SettingsInput, SettingsView};
 
 pub(crate) use crate::settings::controls::control_state;
 use crate::settings::layout::below_toolbar;
@@ -112,15 +111,11 @@ impl SettingsWindow {
     ///
     /// A switch sends `target.toggle_action`, see [`Self::toggled`], a menu sends
     /// `target.pick_action`, see [`Self::picked`], and a button sends `target.press_action`, see
-    /// [`Self::pressed`]. A text field, its button and a search field send `target.submit_action`,
+    /// [`Self::pressed`]. A text field and its button send `target.submit_action`,
     /// see [`Self::submitted`]. Each change of the text of a text view or a text field sends
     /// `target.edit_action` with the notification, see [`Self::edited`].
     pub(crate) fn new(target: ActionTarget, view: &SettingsView, main_thread: MainThreadMarker) -> Self {
-        let panes: Vec<Pane> = view
-            .pages
-            .iter()
-            .map(|page| Pane::new(page, &target, main_thread))
-            .collect();
+        let panes: Vec<Pane> = view.pages.iter().map(|_| Pane::new(main_thread)).collect();
         let tabs = pane_tabs(&panes, main_thread);
         let icons: Vec<_> = view.pages.iter().map(|page| page.icon).collect();
         let sidebar = Sidebar::new(&icons, tabs.clone(), main_thread);
@@ -186,8 +181,8 @@ impl SettingsWindow {
         self.control_id(button).map(SettingsInput::Pressed)
     }
 
-    /// Reads the input of `control`: a text field or a search field of a page, or the button that
-    /// submits the text of a text field.
+    /// Reads the input of `control`: a text field of a page, or the button that submits the text
+    /// of a text field.
     pub(crate) fn submitted(&self, control: &NSControl) -> Option<SettingsInput> {
         let id = self.control_id(control)?;
         let text = self.panes.iter().find_map(|pane| pane.page.field_text(&id))?;
@@ -230,8 +225,8 @@ struct Pane {
 }
 
 impl Pane {
-    fn new(shown: &view::Page, target: &ActionTarget, main_thread: MainThreadMarker) -> Self {
-        let page = PageView::new(shown, target, main_thread);
+    fn new(main_thread: MainThreadMarker) -> Self {
+        let page = PageView::new(main_thread);
         let controller = NSViewController::new(main_thread);
         controller.setView(&below_toolbar(&page.root, main_thread));
         let tab = NSTabViewItem::tabViewItemWithViewController(&controller);

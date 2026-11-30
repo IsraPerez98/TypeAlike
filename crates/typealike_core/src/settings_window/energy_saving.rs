@@ -159,14 +159,15 @@ impl EnergySavingPane {
         Page {
             title: translations.text("energy-saving-title"),
             icon: PageIcon::Lightbulb,
-            summary: translations.text("energy-saving-summary"),
-            search: None,
-            sections: vec![Section::new(vec![
-                Row::Picker(idle_timeout),
-                Row::Switch(energy_saver_switch),
-                Row::Switch(game_switch),
-                Row::Switch(full_screen_switch),
-            ])],
+            sections: vec![Section {
+                footer: Some(translations.text("energy-saving-footer")),
+                ..Section::new(vec![
+                    Row::Picker(idle_timeout),
+                    Row::Switch(energy_saver_switch),
+                    Row::Switch(game_switch),
+                    Row::Switch(full_screen_switch),
+                ])
+            }],
         }
     }
 }
@@ -206,7 +207,7 @@ mod tests {
                     icon: RowIcon::Moon,
                     label: "Stop after a time without use".to_owned(),
                     description: "When you do not type or click for this time, suggestions stop to free \
-                         memory. They start again when you type in a text field."
+                         memory."
                         .to_owned(),
                     choices: ["Off", "15 minutes", "30 minutes", "60 minutes"]
                         .map(str::to_owned)
@@ -232,6 +233,18 @@ mod tests {
     }
 
     #[test]
+    fn footer_tells_when_suggestions_start_again() {
+        let pane = EnergySavingPane::new(EnergySavingSettings::default());
+
+        let shown = pane.page(EnergySaver::Off, &english());
+
+        assert_eq!(
+            shown.sections[0].footer.as_deref(),
+            Some("After suggestions stop to free memory, they start again when you type in a text field.")
+        );
+    }
+
+    #[test]
     fn page_shows_the_game_switch_below_the_energy_saver_switch() {
         let pane = EnergySavingPane::new(EnergySavingSettings::default());
 
@@ -243,10 +256,8 @@ mod tests {
                 id: ControlId::new(GAME),
                 icon: RowIcon::Game,
                 label: "Stop during games".to_owned(),
-                description:
-                    "While you play a game, suggestions stop to free memory for the game. They start \
-                     again when you type in a text field."
-                        .to_owned(),
+                description: "While you play a game, suggestions stop to free memory for the game."
+                    .to_owned(),
                 is_on: true,
                 note: None,
             }))
@@ -266,7 +277,7 @@ mod tests {
                 icon: RowIcon::FullScreen,
                 label: "Stop in full screen".to_owned(),
                 description: "While an app fills the whole screen, such as a video or a game, suggestions \
-                     stop to free memory. They start again when you type in a text field."
+                     stop to free memory."
                     .to_owned(),
                 is_on: true,
                 note: None,

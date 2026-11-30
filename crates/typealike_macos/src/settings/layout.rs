@@ -196,30 +196,6 @@ pub(super) fn fill_width(view: &NSView, stack: &NSStackView) {
         .setActive(true);
 }
 
-/// The layout of a page with a search field: the pinned `header`, a divider, and `content` that
-/// scrolls.
-pub(super) fn pinned_root(
-    header: &NSView,
-    content: &NSStackView,
-    main_thread: MainThreadMarker,
-) -> Retained<NSStackView> {
-    let scroll_view = scroll_view(content, main_thread);
-    let divider = separator(main_thread);
-    let root = stack(
-        NSUserInterfaceLayoutOrientation::Vertical,
-        0.0,
-        NO_INSETS,
-        main_thread,
-    );
-    let root_views: [&NSView; 3] = [header, &divider, &scroll_view];
-    for view in root_views {
-        root.addArrangedSubview(view);
-        fill_width(view, &root);
-    }
-    root.setDistribution(NSStackViewDistribution::Fill);
-    root
-}
-
 /// Holds `content` below the toolbar, which covers the top of the panes of the window.
 pub(super) fn below_toolbar(content: &NSView, main_thread: MainThreadMarker) -> Retained<NSView> {
     let container = NSView::new(main_thread);

@@ -13,6 +13,7 @@ use crate::release::{
 };
 use crate::settings::{Autostart, SettingsStore};
 use crate::settings_window::about::Library;
+use crate::settings_window::languages::LanguageChoice;
 use crate::setup::TrayPlace;
 use crate::spelling::{DictionaryEvent, DictionaryHub, OsDictionaries};
 
@@ -30,6 +31,8 @@ pub enum BackendChoice {
 pub struct Startup {
     /// Who picks the backend that runs each model.
     pub backend_choice: BackendChoice,
+    /// Who picks the languages whose dictionaries check the words of suggestions.
+    pub language_choice: LanguageChoice,
     /// Whether the energy saver of the computer is on. The platform reports each later change to
     /// [`Controller::on_energy_saver`](super::Controller::on_energy_saver).
     pub energy_saver: EnergySaver,
@@ -52,7 +55,7 @@ pub struct Startup {
 pub enum Delivery {
     /// For the Models pane.
     Hub(HubEvent),
-    /// For the Languages and typos pane.
+    /// For the Writing languages pane.
     Dictionary(DictionaryEvent),
     /// For the load of the suggestion model.
     SuggestionModel(InferenceEvent),
@@ -87,7 +90,7 @@ pub struct Services {
     pub settings_store: Box<dyn SettingsStore>,
     /// Starts TypeAlike at login when the user turns it on in the General pane.
     pub autostart: Box<dyn Autostart>,
-    /// Keeps the earlier writing of the user while the Personalization pane allows it.
+    /// Keeps the earlier writing of the user while the Earlier writing pane allows it.
     pub history: Box<dyn WritingHistory>,
     /// The spelling dictionaries of the OS, which know the words of the languages that the user
     /// writes, so that a suggestion stops before a word that the model made up.

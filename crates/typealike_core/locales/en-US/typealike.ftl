@@ -14,7 +14,7 @@ status-energy-saver = TypeAlike (off while the computer saves energy)
 status-game = TypeAlike (off while you play a game)
 status-full-screen = TypeAlike (off while an app fills the screen)
 
-## The menu of the badge at the caret. $app is the name of an app, and $host is the host of a website, such as mail.example.com.
+## The menu of the badge at the caret. The page of an app in the Apps and websites pane uses the same texts for its rows, below a heading with the name of the app. $app is the name of an app, and $host is the host of a website, such as mail.example.com.
 
 badge-app-suggestions = Show suggestions in { $app }
 badge-site-suggestions = Show suggestions on { $host }
@@ -22,36 +22,49 @@ badge-private-windows = Stop suggestions in private windows
 badge-app-screen-text = Use screen text in { $app }
 badge-app-earlier-writing = Earlier writing in { $app }
 
-## The choices of the earlier writing of an app, in the Personalization pane and in the badge menu.
+## The choices of the earlier writing of an app, on the page of the app in the Apps and websites pane and in the badge menu.
 
 history-scope-off = Off
 history-scope-this-app = Only this app
 history-scope-all-apps = All apps
 
-## The list of apps in the Apps and websites, Copied and screen text and Personalization panes.
+## The list of apps in the Apps and websites pane, and the page of one app that opens from the list. The page has a back button, the name of the app as its heading, and three rows with the texts of the badge menu. $app is the name of an app.
 
 app-list-heading = Apps
 app-list-empty = No suggestion showed in an app yet.
 app-list-footer = When a suggestion shows in an app for the first time, TypeAlike adds the app to this list.
+# The name that screen readers say for the button at the end of each row of the list of apps. The button opens the page of the app. It is also the tooltip of the button.
+app-list-open = Change settings for { $app }
+# A link on the Earlier writing pane and on the Copied and screen text pane. It opens the Apps and websites pane, where each app has its own page.
+app-list-link = Change settings for each app
+app-page-back = Back to apps
+# Shows on the page of an app while “Use screen text” is off on the Copied and screen text pane. The button turns it on for all apps.
+app-page-screen-text-off = Screen text is off in all apps.
+app-page-turn-on-screen-text = Turn on screen text
+# Shows on the page of an app while “Use earlier writing” is off on the Earlier writing pane. The button turns it on for all apps.
+app-page-earlier-writing-off = Earlier writing is off in all apps.
+app-page-turn-on-earlier-writing = Turn on earlier writing
+app-page-footer = TypeAlike keeps the earlier writing encrypted on this computer. With “Only this app”, the earlier writing of this app helps only in this app. The apps with “All apps” share their earlier writing. When you select “Off”, TypeAlike deletes the earlier writing of this app.
 
 ## The General pane of the settings window.
 
 general-title = General
-general-summary = Change when TypeAlike starts and how suggestions show.
 general-autostart = Open at login
+# The description of “Open at login” in the last step of the setup.
 general-autostart-description = TypeAlike starts each time you log in, so you do not need to start it yourself.
-general-language = Language
-general-language-description = The windows and the menus of TypeAlike show in this language. Suggestions stay in the language of your text.
+general-language = Display language
+general-language-description = Suggestions stay in the language of your text.
 # The first entry of the language menu. The other entries are the names of the languages, which stay the same in each language.
 general-language-system = System language
-general-display = Show words early
-general-display-description = Each word of a suggestion shows as soon as the model writes it. The first word then shows sooner, but the suggestion grows while you read it.
-general-typo-rule = Hide suggestions on typos
-general-typo-rule-description = No suggestion finishes a word that looks like a typo, so that Tab does not type the typo. A rare name can also look like a typo.
-general-typo-fix = Fix typos
-general-typo-fix-description = The suggestion shows a line through the typo and the correct word after it. Press Tab to type the correct word.
+general-reset = Reset all settings
+general-reset-description = All settings go back to their defaults, and the setup opens again. Your downloaded models and your earlier writing stay.
+general-reset-confirm = Press again to reset
+
+## The Suggestions pane of the settings window. On Windows, the step of the setup about languages also shows “Fix typos”.
+
+suggestions-title = Suggestions
 general-length = Suggestion length
-general-length-description = A suggestion stops at this length. A shorter suggestion shows sooner.
+general-length-description = A shorter suggestion shows sooner.
 general-length-very-short = Very short
 general-length-short = Short
 general-length-medium = Medium
@@ -61,14 +74,15 @@ general-length-processor-note = When the model runs on the processor, suggestion
 general-sentence-end = Stop at the end of a sentence
 general-sentence-end-description = A suggestion ends after the first sentence that it finishes.
 general-sentence-end-off-note = Suggestions are often wrong after the first sentence. Turn on this switch to stop them there.
-general-reset = Reset all settings
-general-reset-description = All settings go back to their defaults, and the setup opens again. Your downloaded models and your earlier writing stay.
-general-reset-confirm = Press again to reset
+general-display = Show words early
+general-display-description = Each word of a suggestion shows as soon as the model writes it. The first word then shows sooner, but the suggestion grows while you read it.
+general-typo-fix = Fix typos
+general-typo-fix-description = When a word that you type looks like a typo, the suggestion shows the correct word. Press Tab to type it. A rare name can also look like a typo and get a wrong fix or no suggestion.
 
-## The Languages and typos pane of the settings window, and the step of the setup that shows it. The menu "Add a language" lists the names of the languages, which stay the same in each language.
+## The Writing languages pane of the settings window, only on Windows, and the step of the setup that shows its list. The menu “Add a language” lists the names of the languages, which stay the same in each language.
 
-languages-title = Languages and typos
-languages-summary = TypeAlike checks the spelling of each suggestion in the languages that you write.
+languages-title = Writing languages
+languages-footer = TypeAlike checks the spelling of each suggestion in the languages that you write.
 languages-heading = Your languages
 languages-add = Add a language
 languages-add-description-download = When this computer has no dictionary for a language, TypeAlike downloads one.
@@ -79,7 +93,6 @@ languages-no-dictionary = TypeAlike cannot check the spelling of this language.
 languages-error-offline = TypeAlike cannot download the dictionary. Check your internet connection.
 languages-error-server = TypeAlike cannot get the dictionary now. Try again later.
 languages-error-storage = TypeAlike cannot save the dictionary on this computer. Make sure that the disk has free space.
-languages-typos-heading = Typos
 
 ## The menu of the suggestion model and its status, in the Models pane. Before the first download, the note “model-needed” can also show on the General pane.
 
@@ -107,18 +120,21 @@ model-error-superseded = TypeAlike stopped this suggestion to write a newer one.
 ## The Models pane of the settings window. $developer is the company that made a model, such as Google. $owner is the account on Hugging Face that shares a model. $query is the text that the user searched for.
 
 models-title = Models
-models-summary = A model on this computer writes the suggestions. The text that you type in other apps never leaves this computer. The search and the downloads of models use the internet.
+models-footer = A model on this computer writes the suggestions. The text that you type in other apps never leaves this computer.
 models-model-description = A smaller model is faster and needs less memory, but its suggestions are wrong more often.
 models-hardware = Run the model on
 models-hardware-description = A graphics card runs the model faster than the processor, but the whole model must fit in its memory.
 models-hardware-processor = Processor (CPU)
 models-hardware-graphics-card = Graphics card (Vulkan)
 models-hardware-nvidia = NVIDIA graphics card (CUDA)
+# The link below the lists of models, and in the model step of the setup. It opens the search of Hugging Face.
+models-search-other = Search for other models
+# The back button of the search of Hugging Face. It shows the Models pane again.
+models-back-to-models = Back to models
 models-search = Search Hugging Face
 models-search-placeholder = Name of a model
 models-search-button = Search
 models-recommended-heading = Recommended models
-models-recommended-footer = If you are not sure, download the model that TypeAlike recommends for this computer. You can delete a model at any time.
 models-developer = By { $developer }
 models-developer-recommended = By { $developer } · Recommended for this computer
 models-searching = Searching Hugging Face…
@@ -169,34 +185,38 @@ models-size-gigabytes = { $size } GB
 ## The Apps and websites pane of the settings window.
 
 suggestion-places-title = Apps and websites
-suggestion-places-summary = Suggestions show in each app and on each website where you type. To stop suggestions in an app or on a website, turn off its switch.
 suggestion-places-websites = Websites
 suggestion-places-no-websites = No suggestion showed on a website yet.
 suggestion-places-websites-footer = When a suggestion shows on a website for the first time, TypeAlike adds the website to this list.
 suggestion-places-private-windows = Stop in private windows
 suggestion-places-private-windows-description = In a private or incognito window of a web browser, TypeAlike shows no suggestions, reads no screen text and saves nothing that you type.
 
-## The Copied and screen text pane of the settings window.
+## The Copied and screen text pane of the settings window. The setup step “What suggestions can use” also shows the screen text switch with its description.
 
 screen-text-title = Copied and screen text
-screen-text-summary = Suggestions can use the text that you copy and the text near the field where you type, such as the last messages of a chat. TypeAlike reads this text on this computer. It saves only some words of the messages that you answer, with your earlier writing.
 screen-text-clipboard = Use copied text
 screen-text-clipboard-description = Suggestions can use the text that you copy. TypeAlike reads it only while you use a text field, and does not save it.
 screen-text-switch = Use screen text
-screen-text-switch-description = TypeAlike reads the screen text in each app whose switch is on in the list below.
+screen-text-switch-description = Suggestions can use the text near the field where you type, such as the last messages of a chat. With your earlier writing, TypeAlike also saves some words of the messages that you answer.
 screen-text-permission = Some apps do not give their text to TypeAlike. To read their text from an image of the window, TypeAlike needs the Screen & System Audio Recording permission.
 screen-text-open-system-settings = Open System Settings
+screen-text-footer = TypeAlike reads the copied text and the screen text only on this computer.
 
-## The Personalization pane of the settings window.
+## The About you pane of the settings window, and the step of the setup about the user.
 
-personalization-title = Personalization
-personalization-summary = Suggestions can use facts about you and learn from your earlier writing. TypeAlike keeps the earlier writing encrypted on this computer. It does not save the text of password fields.
+about-you-title = About you
 personalization-name = Your name
 personalization-name-description = Suggestions can use your name, for example to sign an email.
+personalization-notes-example = Start from an example
+# The description of “Start from an example” in the step of the setup about the user.
+personalization-notes-example-description = Select the example that is closest to how you write. Then change the notes below.
 personalization-notes = Notes about you
 personalization-notes-description = Write a few short facts that help suggestions, such as your job and your languages. Start each fact with “I”, for example “I keep my emails short.”
-personalization-notes-example = Start from an example
-personalization-notes-example-description = Select the example that is closest to how you write. Then change the notes below.
+
+## The Earlier writing pane of the settings window. The setup step “What suggestions can use” also shows “Use earlier writing”.
+
+earlier-writing-title = Earlier writing
+earlier-writing-footer = TypeAlike does not save the text of password fields.
 personalization-history = Use earlier writing
 personalization-history-description = TypeAlike saves the text that you write in an encrypted file on this computer. Suggestions then use your words and your style. When you turn this off, the saved text stays until you delete it at the bottom of this page.
 personalization-kept-texts = Text to save
@@ -212,7 +232,6 @@ personalization-word-choice-light = Light
 personalization-word-choice-medium = Medium
 personalization-word-choice-strong = Strong
 personalization-word-choice-needs-history = To use this setting, turn on “Use earlier writing”.
-personalization-apps-footer = When you set an app to “Off”, TypeAlike deletes the text that it saved from that app. With “Only this app”, the earlier writing of an app helps only in that app. The apps with “All apps” share their earlier writing. When a suggestion shows in an app for the first time, TypeAlike adds the app to this list.
 personalization-delete-description = TypeAlike deletes all the text that it saved. You cannot undo this.
 personalization-delete = Delete all earlier writing
 personalization-delete-confirm = Press again to delete
@@ -220,9 +239,10 @@ personalization-delete-confirm = Press again to delete
 ## The Energy saving pane of the settings window.
 
 energy-saving-title = Energy saving
-energy-saving-summary = TypeAlike can stop suggestions when you do not type for some time, during games, in full screen and in energy saver. This frees memory and saves power.
+# The footer below the four stops. “Stop in energy saver” is not a stop to free memory, and its own description tells when suggestions start again.
+energy-saving-footer = After suggestions stop to free memory, they start again when you type in a text field.
 energy-saving-idle-timeout = Stop after a time without use
-energy-saving-idle-timeout-description = When you do not type or click for this time, suggestions stop to free memory. They start again when you type in a text field.
+energy-saving-idle-timeout-description = When you do not type or click for this time, suggestions stop to free memory.
 energy-saving-idle-timeout-off = Off
 energy-saving-idle-timeout-15 = 15 minutes
 energy-saving-idle-timeout-30 = 30 minutes
@@ -231,16 +251,15 @@ energy-saving-energy-saver = Stop in energy saver
 energy-saving-energy-saver-description = While energy saver or Low Power Mode is on, suggestions stop to save power. They start again when it goes off.
 energy-saving-energy-saver-stopped = Suggestions are off while the computer saves energy.
 energy-saving-game = Stop during games
-energy-saving-game-description = While you play a game, suggestions stop to free memory for the game. They start again when you type in a text field.
+energy-saving-game-description = While you play a game, suggestions stop to free memory for the game.
 energy-saving-full-screen = Stop in full screen
-energy-saving-full-screen-description = While an app fills the whole screen, such as a video or a game, suggestions stop to free memory. They start again when you type in a text field.
+energy-saving-full-screen-description = While an app fills the whole screen, such as a video or a game, suggestions stop to free memory.
 energy-saving-preparation = Prepare suggestions early
 energy-saving-preparation-description = When you go to a text field, the model reads the text in it at once. The first suggestion then shows sooner, but this uses more power.
 
 ## The Permissions pane of the settings window. It shows only on an OS that asks the user for permissions (macOS). The labels are the names of the permissions in System Settings.
 
 permissions-title = Permissions
-permissions-summary = TypeAlike uses these permissions to show suggestions in other apps. You give them in System Settings.
 permissions-accessibility = Accessibility
 permissions-accessibility-description = TypeAlike needs this permission to read the text where you type and to type a suggestion when you press Tab. Without it, no suggestion shows.
 permissions-screen-recording = Screen & System Audio Recording
@@ -252,7 +271,6 @@ permissions-footer = When System Settings asks you to quit and reopen TypeAlike,
 ## The About pane of the settings window: the version of TypeAlike, the check for a newer version, its install and the licenses of the third-party software. $version is a version number, such as 0.4.0.
 
 about-title = About
-about-summary = The version of TypeAlike and the licenses of the software that it contains.
 about-version = TypeAlike { $version }
 about-check-for-updates = Check for updates
 about-checking = Checking for updates…
@@ -274,7 +292,7 @@ about-libraries-footer = TypeAlike contains this open-source software. Each libr
 about-show-license = Show license
 about-back-to-libraries = Back to the list
 
-## The examples of the notes about the writer, in the menu “Start from an example” of the Personalization pane and of the setup. The text of each example goes into the notes, in the first person, and the model reads it.
+## The examples of the notes about the writer, in the menu “Start from an example” of the About you pane and of the setup. The text of each example goes into the notes, in the first person, and the model reads it.
 
 notes-example-own = Your own notes
 notes-example-general = Everyday writing
@@ -307,18 +325,16 @@ setup-demo-suggestion = report by Friday.
 setup-demo-key = Tab
 setup-model-title = Download the model
 setup-model-select-title = Select the model
-setup-model-footer = TypeAlike needs this model to write suggestions. You download it one time. The setup continues when the download finishes.
+setup-model-footer = TypeAlike needs this model to write suggestions. You download it once. The setup continues when the download finishes.
 setup-model-checking = Checking the graphics card…
-setup-other-models = Choose another model
 setup-permission-title = Give TypeAlike access to text fields
 setup-permission-body = Click “Give access”. Then turn on TypeAlike in System Settings, and come back to this window.
 setup-languages-title = Choose your languages
-setup-typos = Check for typos
+# The description of “Fix typos” in the step of the languages, only on Windows. It is shorter than the description on the Suggestions pane, so that the step fits in the window.
 setup-typos-description = When a word that you type looks like a typo, the suggestion shows the correct word. Press Tab to type it.
 setup-about-title = Tell TypeAlike about you
 setup-sources-title = What suggestions can use
-setup-history-description = TypeAlike saves what you write in an encrypted file on this computer. Suggestions then use your words and your style. You can delete this text on the Personalization page.
-setup-screen-text-description = TypeAlike reads the text near the field where you type, such as the last messages of a chat. With your earlier writing, it also saves some words of the messages that you answer.
+setup-history-description = TypeAlike saves what you write in an encrypted file on this computer. Suggestions then use your words and your style. You can delete this text on the Earlier writing page.
 setup-sources-footer = TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike. It does not save the text of password fields.
 setup-ready-title = TypeAlike is ready
 setup-ready-body = Try it now in any app, such as your email or a chat.
