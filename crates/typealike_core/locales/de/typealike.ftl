@@ -327,7 +327,7 @@ setup-finish = Einrichtung abschließen
 # The default button of the setup that shows only the permission step. It closes the window after the user gave the permission.
 setup-done = Fertig
 setup-welcome-title = Willkommen bei TypeAlike
-setup-welcome-body = TypeAlike schlägt in jeder App die nächsten Wörter vor, während du tippst. Drücke Tab, um das nächste Wort einzufügen, oder tippe weiter, um den Vorschlag zu ignorieren.
+setup-welcome-body = Drücke in jeder App Tab, um das vorgeschlagene Wort einzufügen.
 setup-demo-typed = Danke für die schnelle Antwort. Ich schicke dir den
 setup-demo-suggestion = Bericht bis Freitag.
 setup-demo-key = Tab

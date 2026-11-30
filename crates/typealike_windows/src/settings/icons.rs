@@ -178,7 +178,19 @@ mod tests {
 
         let sizes = steps.map(|step| bitmap_size(bitmap(setup_picture(step, Contrast::Standard))?));
 
-        assert_eq!(sizes, [Some((224, 224)); 8]);
+        assert_eq!(
+            sizes,
+            [
+                Some((512, 512)),
+                Some((224, 224)),
+                Some((224, 224)),
+                Some((224, 224)),
+                Some((224, 224)),
+                Some((224, 224)),
+                Some((224, 224)),
+                Some((224, 224)),
+            ]
+        );
     }
 
     #[test]

@@ -420,11 +420,16 @@ impl GeneralPane {
         }
     }
 
-    /// Returns the section of the language menu, for the General page and the setup. Its first entry
-    /// follows the language of the OS, and each other entry shows the name of its language in that
-    /// language.
+    /// Returns the section of the language menu, for the General page.
     #[must_use]
     pub fn language_section(&self, translations: &Translations) -> Section {
+        Section::new(vec![Row::Picker(self.language_picker(translations))])
+    }
+
+    /// Returns the language menu, for the General page and the setup. Its first entry follows the
+    /// language of the OS, and each other entry shows the name of its language in that language.
+    #[must_use]
+    pub fn language_picker(&self, translations: &Translations) -> Picker {
         let choices = language_choices()
             .map(|choice| {
                 choice.map_or_else(
@@ -433,7 +438,7 @@ impl GeneralPane {
                 )
             })
             .collect();
-        Section::new(vec![Row::Picker(Picker {
+        Picker {
             id: ControlId::new(UI_LANGUAGE),
             icon: RowIcon::Globe,
             label: translations.text("general-language"),
@@ -445,7 +450,7 @@ impl GeneralPane {
                 .unwrap_or_default(),
             is_enabled: true,
             note: None,
-        })])
+        }
     }
 
     /// Returns the section of the switch for the copied text, for the Copied and screen text page.

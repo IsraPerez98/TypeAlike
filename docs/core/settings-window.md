@@ -332,6 +332,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - The intro plays only the first time that a full setup opens while TypeAlike runs (`Controller` field `setup_opening`, `SetupView::opening`). A close and a reopen, Back to Welcome and a second reset in the same run show Welcome without it. The permission-only setup never plays it.
 - Each platform renders `SetupView` with the row renderers of the settings window.
 - Only Welcome, the permission and the ready step have a body below the title (`SetupView::body`), because the rows of the other steps tell what they are for.
+- Welcome is a hero screen: the app icon, the title, one sentence and the demo, with no rows. Its language menu is outside the content (`SetupView::language_menu`), and each platform shows it at the leading edge of the footer, where the other steps show the dots. The other steps have no language menu.
 - Each step fits in the window without a scroll bar in each language of the UI, with one or two languages in the step of the languages.
 - Where the languages follow the OS (macOS), the setup has no step of the languages, and the permission step takes its place in the count.
 
@@ -339,7 +340,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 
 In the order of `SetupStep`:
 
-1. Welcome: what TypeAlike does, a demo of a suggestion and the language menu.
+1. Welcome: one sentence about Tab, a demo of a suggestion, and the language menu in the footer.
 2. What suggestions can use ("Privacy"): the switches of the earlier writing, the copied text and the screen text (with the description of the Copied and screen text pane), and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike. It comes first because it builds trust, and before the permission step, which asks for the screen capture only while the screen text switch is on.
 3. The permissions ("Privacy"), only on an OS that asks for Accessibility: Accessibility, and Screen & System Audio Recording while the screen text switch is on. It comes before the model step, because the screen capture asks to quit TypeAlike, which stops a download.
 4. The model ("Model"), from top to bottom:
@@ -365,6 +366,7 @@ In the order of `SetupStep`:
 ### Language menu
 
 - The platform gives the language at start (`Startup::ui_language`).
-- The language menu of the General pane and of the Welcome step of the setup (`GeneralPane::language_section`) replaces it: "System language", then the name of each language in that language (`UiLanguage::native_name`).
+- The language menu of the General pane (`GeneralPane::language_section`) and of the footer of the Welcome step of the setup (`GeneralPane::language_picker`) replaces it: "System language", then the name of each language in that language (`UiLanguage::native_name`).
+- In the footer of Welcome, the menu shows without its label. Its label "Display language" is its name for screen readers, and its description is its tooltip.
 - A pick shows the panes, the setup and the tray in the new language at once, and notes that are an example take the text of that example in the new language.
 - The settings file keeps the pick (`ui_language`, `null` for the system language).

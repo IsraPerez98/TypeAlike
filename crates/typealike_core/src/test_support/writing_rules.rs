@@ -2,7 +2,9 @@
 //! sentence case of Fluent (`.claude/rules/windows-ui.md`), and the terms and the table "Not in the
 //! UI" of `PRODUCT.md`.
 
-use crate::settings_window::view::{Access, Accessory, Button, ChoiceText, Page, Row, Section, SettingsView};
+use crate::settings_window::view::{
+    Access, Accessory, Button, ChoiceText, Page, Picker, Row, Section, SettingsView,
+};
 use crate::setup::SetupView;
 
 /// The longest sentence that a description can have, in words.
@@ -134,6 +136,7 @@ impl SetupView {
         texts.extend(self.download.iter().map(|line| UiText::prose(&line.text)));
         texts.extend(self.body.iter().map(UiText::prose));
         texts.extend(self.sections.iter().flat_map(section_texts));
+        texts.extend(self.language_menu.iter().flat_map(picker_texts));
         texts.extend(self.footnote.iter().map(UiText::prose));
         texts.extend(self.back.iter().map(button_text));
         texts.push(button_text(&self.next));
@@ -158,6 +161,18 @@ fn section_texts(section: &Section) -> Vec<UiText> {
     texts
 }
 
+fn picker_texts(picker: &Picker) -> Vec<UiText> {
+    let mut texts = labeled(
+        &picker.label,
+        &picker.description,
+        picker.note.iter().map(|note| note.text.as_str()),
+    );
+    if picker.choice_text == ChoiceText::Label {
+        texts.extend(picker.choices.iter().map(UiText::name));
+    }
+    texts
+}
+
 fn row_texts(row: &Row) -> Vec<UiText> {
     match row {
         Row::Switch(switch) => labeled(
@@ -165,17 +180,7 @@ fn row_texts(row: &Row) -> Vec<UiText> {
             &switch.description,
             switch.note.iter().map(|note| note.text.as_str()),
         ),
-        Row::Picker(picker) => {
-            let mut texts = labeled(
-                &picker.label,
-                &picker.description,
-                picker.note.iter().map(|note| note.text.as_str()),
-            );
-            if picker.choice_text == ChoiceText::Label {
-                texts.extend(picker.choices.iter().map(UiText::name));
-            }
-            texts
-        }
+        Row::Picker(picker) => picker_texts(picker),
         Row::AppPicker(picker) => {
             let mut texts = vec![UiText::name(&picker.label)];
             texts.extend(picker.choices.iter().map(UiText::name));

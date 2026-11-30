@@ -1,7 +1,7 @@
-//! The footer of the setup window: the progress dots at the leading edge, the status of the model
-//! download in the middle, then the back button and the default button that goes on, at the
-//! trailing edge, below a separator. An accent pill marks the step that shows, and slides to the
-//! next step while the dots make room for it. A step without progress shows no dots.
+//! The footer of the setup window: the language menu or the progress dots at the leading edge, the
+//! status of the model download in the middle, then the back button and the default button that
+//! goes on, at the trailing edge, below a separator. An accent pill marks the step that shows, and
+//! slides to the next step while the dots make room for it. A step without progress shows no dots.
 
 use std::time::Duration;
 
@@ -10,16 +10,16 @@ use objc2::rc::Retained;
 use objc2_app_kit::{
     NSAccessibility as _, NSAccessibilityStaticTextRole, NSAnimationContext, NSBox, NSBoxType, NSButton,
     NSColor, NSControlSize, NSFont, NSImageView, NSLayoutConstraint, NSLayoutConstraintOrientation,
-    NSLayoutPriorityDefaultHigh, NSStackView, NSStackViewGravity, NSTextField, NSTitlePosition,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSLayoutPriority, NSLayoutPriorityDefaultHigh, NSStackView, NSStackViewGravity, NSTextField,
+    NSTitlePosition, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSArray, NSEdgeInsets, NSSize, NSString, NSTimeInterval};
 use typealike_core::setup::{DownloadLine, DownloadState, SetupView, StepProgress};
 
 use crate::settings::controls::{
-    hide_from_accessibility, push_button, set_text, show_push_button, show_status, small_symbol_view,
-    warning_color,
+    MenuChoices, hide_from_accessibility, push_button, set_text, show_push_button, show_status,
+    small_symbol_view, warning_color,
 };
 use crate::settings::layout::{NO_INSETS, fill_width, separator, stack};
 use crate::settings::rows::{GRANTED_SYMBOL, WARNING_SYMBOL};
@@ -38,6 +38,7 @@ const DOT_SIZE: CGFloat = 7.0;
 const DOT_SPACING: CGFloat = 10.0;
 const PILL_WIDTH: CGFloat = 19.0;
 const PILL_SLIDE_SECONDS: NSTimeInterval = 0.3;
+const NO_DOTS_WIDTH_PRIORITY: NSLayoutPriority = 1.0;
 const LINE_SPACING: CGFloat = 6.0;
 /// The widest download line, so that a long translation wraps to a second line.
 const LINE_MAX_WIDTH: CGFloat = 260.0;
@@ -50,6 +51,7 @@ const RETURN_KEY: &str = "\r";
 #[derive(Debug)]
 pub(super) struct Footer {
     pub(super) root: Retained<NSStackView>,
+    language: MenuChoices,
     dots: ProgressDots,
     line: DownloadLineView,
     back: Retained<NSButton>,
@@ -59,6 +61,9 @@ pub(super) struct Footer {
 impl Footer {
     /// Makes the footer, whose buttons send the press action of `target`.
     pub(super) fn new(target: &ActionTarget, main_thread: MainThreadMarker) -> Self {
+        let language = MenuChoices::new(target, main_thread);
+        language.menu.setControlSize(NSControlSize::Large);
+        language.menu.setHidden(true);
         let dots = ProgressDots::new(main_thread);
         let line = DownloadLineView::new(main_thread);
         let back = footer_button(target, main_thread);
@@ -70,6 +75,7 @@ impl Footer {
             BAR_INSETS,
             main_thread,
         );
+        bar.addView_inGravity(&language.menu, NSStackViewGravity::Leading);
         bar.addView_inGravity(&dots.root, NSStackViewGravity::Leading);
         bar.addView_inGravity(&line.root, NSStackViewGravity::Center);
         bar.addView_inGravity(&back, NSStackViewGravity::Trailing);
@@ -91,8 +97,14 @@ impl Footer {
         fill_width(&divider, &root);
         fill_width(&bar, &root);
         root.setWantsLayer(true);
+        // The welcome step stretches its content to the visible area, and the footer must not grow instead.
+        root.setHuggingPriority_forOrientation(
+            NSLayoutPriorityDefaultHigh,
+            NSLayoutConstraintOrientation::Vertical,
+        );
         Self {
             root,
+            language,
             dots,
             line,
             back,
@@ -100,9 +112,17 @@ impl Footer {
         }
     }
 
-    /// Shows the progress, the download line and the buttons of `view`, with the `motion` of the
-    /// system. The back button hides on the first step.
+    /// Shows the language menu, the progress, the download line and the buttons of `view`, with the
+    /// `motion` of the system. The back button hides on the first step. The tooltip of the language
+    /// menu is its description.
     pub(super) fn render(&mut self, view: &SetupView, motion: Motion, binder: &mut Binder<'_>) {
+        self.language.menu.setHidden(view.language_menu.is_none());
+        if let Some(menu) = &view.language_menu {
+            self.language.show_picker(menu, binder);
+            self.language
+                .menu
+                .setToolTip(Some(&NSString::from_str(&menu.description)));
+        }
         match &view.back {
             Some(back) => show_push_button(&self.back, back, None, binder),
             None => self.back.setHidden(true),
@@ -222,6 +242,10 @@ impl ProgressDots {
     fn new(main_thread: MainThreadMarker) -> Self {
         let root = NSView::new(main_thread);
         root.setTranslatesAutoresizingMaskIntoConstraints(false);
+        // Without dots, the empty stack gives the root no width, and the footer layout is ambiguous.
+        let collapse = root.widthAnchor().constraintEqualToConstant(0.0);
+        collapse.setPriority(NO_DOTS_WIDTH_PRIORITY);
+        collapse.setActive(true);
         root.setAccessibilityElement(true);
         // SAFETY: AppKit defines the role before any code runs.
         root.setAccessibilityRole(Some(unsafe { NSAccessibilityStaticTextRole }));

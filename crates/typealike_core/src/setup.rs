@@ -24,7 +24,7 @@ use crate::settings_window::personalization::HISTORY;
 use crate::settings_window::screen_text::SCREEN_TEXT;
 use crate::settings_window::suggestion_model::SuggestionModelState;
 use crate::settings_window::view::{
-    Button, ControlId, Permille, Row, RowIcon, Section, SettingsInput, Switch,
+    Button, ControlId, Permille, Picker, Row, RowIcon, Section, SettingsInput, Switch,
 };
 
 const BACK: &str = "setup-back";
@@ -51,6 +51,9 @@ pub struct SetupView {
     pub demo: Option<Demo>,
     /// The sections, top to bottom, as in the settings window.
     pub sections: Vec<Section>,
+    /// The language menu, which each platform shows in the footer, outside the content of the
+    /// step. Only the welcome step has it.
+    pub language_menu: Option<Picker>,
     /// A short line at the bottom of the step, such as the promise that the text stays on the
     /// computer.
     pub footnote: Option<String>,
@@ -383,6 +386,7 @@ impl SetupFlow {
             body: step_content.body.map(|body| translations.text(body)),
             demo: step_content.demo,
             sections: step_content.sections,
+            language_menu: step_content.language_menu,
             footnote: step_content.footnote,
             back: (index > 0).then(|| button(BACK, "setup-back", true, translations)),
             next: button(NEXT, next_label, can_continue(self.step, context), translations),
@@ -536,6 +540,7 @@ struct StepContent {
     body: Option<&'static str>,
     demo: Option<Demo>,
     sections: Vec<Section>,
+    language_menu: Option<Picker>,
     footnote: Option<String>,
 }
 
@@ -546,6 +551,7 @@ impl StepContent {
             body: None,
             demo: None,
             sections: Vec::new(),
+            language_menu: None,
             footnote: None,
         }
     }
@@ -603,8 +609,8 @@ fn can_continue(step: SetupStep, context: &SetupContext<'_>) -> bool {
     }
 }
 
-/// The step of the welcome, with a demo whose key types the part of the suggestion that Tab types,
-/// and the language menu.
+/// The step of the welcome: a demo whose key types the part of the suggestion that Tab types, and
+/// the language menu outside its content.
 fn welcome(context: &SetupContext<'_>) -> StepContent {
     let translations = context.translations;
     let suggestion = format!(" {}", translations.text("setup-demo-suggestion"));
@@ -617,7 +623,7 @@ fn welcome(context: &SetupContext<'_>) -> StepContent {
             key: translations.text("setup-demo-key"),
         }),
         body: Some("setup-welcome-body"),
-        sections: vec![context.general.language_section(translations)],
+        language_menu: Some(context.general.language_picker(translations)),
         ..StepContent::new("setup-welcome-title")
     }
 }

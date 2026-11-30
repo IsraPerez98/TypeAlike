@@ -6,15 +6,18 @@
 //! The window has a transparent title bar without a title and only a close button, like the
 //! assistants of macOS. The first opening of the setup while TypeAlike runs plays an intro. A new
 //! step slides in and its parts come in one after the other. A key press or a click in the window
-//! ends these animations at once. The demo plays each time the first step shows.
+//! ends these animations at once, and the demo shows its last frame. The demo plays each time the
+//! first step shows.
 
 mod demo;
 mod footer;
 mod motion;
 mod step;
 
+use std::cell::Cell;
 use std::mem;
 use std::ptr::NonNull;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
@@ -91,7 +94,7 @@ impl SetupWindow {
         let window = setup_window(&step.root, &footer.root, main_thread);
         let mut animated = step.animated_views();
         animated.push(Retained::into_super(footer.root.clone()));
-        let skip_monitor = skip_monitor(&window, animated);
+        let skip_monitor = skip_monitor(&window, animated, step.demo.skip_flag());
         observe_text_changes(&target);
         // SAFETY: AppKit defines the notification name before any code runs. The target implements
         // the close action, taking the notification, and the app keeps the target alive while it
@@ -279,14 +282,19 @@ fn is_turning(turned_at: Option<Instant>, now: Instant) -> bool {
 }
 
 /// A monitor of the key presses and the clicks in `window` that ends each entrance animation of
-/// `views` at once. The event then does its normal action.
-fn skip_monitor(window: &NSWindow, views: Vec<Retained<NSView>>) -> Option<Retained<AnyObject>> {
+/// `views` at once, and sets `skip_demo`. The event then does its normal action.
+fn skip_monitor(
+    window: &NSWindow,
+    views: Vec<Retained<NSView>>,
+    skip_demo: Rc<Cell<bool>>,
+) -> Option<Retained<AnyObject>> {
     let window = window.retain();
     let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         // SAFETY: AppKit gives the handler a valid event for the length of the call.
         let event_window = unsafe { event.as_ref() }.window(window.mtm());
         if event_window.is_some_and(|event_window| event_window == window) {
             end_entrance(&views);
+            skip_demo.set(true);
         }
         event.as_ptr()
     });

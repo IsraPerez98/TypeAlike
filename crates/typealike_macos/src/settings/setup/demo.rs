@@ -1,8 +1,11 @@
 //! The demo of a suggestion on the first step of the setup: a text box where the text types itself,
 //! the suggestion fades in after it in gray, the key cap shows a press, and the next part of the
 //! suggestion becomes typed text while the rest stays gray, as Tab does. It plays one time each time
-//! the step shows, and then stays on its last frame.
+//! the step shows, and then stays on its last frame. A key press or a click shows the last frame at
+//! once.
 
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use objc2::MainThreadMarker;
@@ -31,23 +34,23 @@ const SUGGESTION_FADE: Duration = Duration::from_millis(300);
 const KEY_DELAY: Duration = Duration::from_millis(900);
 const KEY_PRESS: Duration = Duration::from_millis(200);
 
-const TEXT_FONT_SIZE: CGFloat = 15.0;
-const KEY_FONT_SIZE: CGFloat = 11.0;
-const BOX_CORNER_RADIUS: CGFloat = 8.0;
+const TEXT_FONT_SIZE: CGFloat = 18.0;
+const KEY_FONT_SIZE: CGFloat = 12.0;
+const BOX_CORNER_RADIUS: CGFloat = 10.0;
 const KEY_CAP_CORNER_RADIUS: CGFloat = 5.0;
 const BORDER_WIDTH: CGFloat = 1.0;
-const COLUMN_SPACING: CGFloat = 12.0;
+const COLUMN_SPACING: CGFloat = 14.0;
 const BOX_INSETS: NSEdgeInsets = NSEdgeInsets {
-    top: 12.0,
-    left: 14.0,
-    bottom: 12.0,
-    right: 14.0,
+    top: 16.0,
+    left: 18.0,
+    bottom: 16.0,
+    right: 18.0,
 };
 const KEY_CAP_INSETS: NSEdgeInsets = NSEdgeInsets {
-    top: 2.0,
-    left: 7.0,
-    bottom: 2.0,
-    right: 7.0,
+    top: 3.0,
+    left: 8.0,
+    bottom: 3.0,
+    right: 8.0,
 };
 
 /// How the suggestion looks in a frame of the demo.
@@ -190,6 +193,8 @@ pub(super) struct DemoView {
     /// The demo that the box played last.
     played: Option<Demo>,
     playback: Option<Playback>,
+    /// Set by a key press or a click, so that the next frame is the last frame.
+    skip: Rc<Cell<bool>>,
 }
 
 /// The views in the box that show a frame of the demo.
@@ -258,7 +263,14 @@ impl DemoView {
             },
             played: None,
             playback: None,
+            skip: Rc::default(),
         }
+    }
+
+    /// The flag that makes the next frame of the demo its last frame, for the monitor of the key
+    /// presses and the clicks.
+    pub(super) fn skip_flag(&self) -> Rc<Cell<bool>> {
+        Rc::clone(&self.skip)
     }
 
     /// Whether `demo` is the demo that the box played last.
@@ -290,6 +302,7 @@ impl DemoView {
         schedule: impl FnOnce() -> Retained<NSTimer>,
     ) {
         self.stop();
+        self.skip.set(false);
         self.played = demo.cloned();
         let Some(demo) = demo else {
             return;
@@ -309,12 +322,18 @@ impl DemoView {
         });
     }
 
-    /// Shows the frame of the demo for the time now, and stops the timer at the last frame.
+    /// Shows the frame of the demo for the time now, or the last frame after a skip, and stops the
+    /// timer at the last frame.
     pub(super) fn advance(&mut self) {
         let Some(playback) = &mut self.playback else {
             return;
         };
-        let frame = DemoFrame::at(playback.start.elapsed(), playback.demo.typed.chars().count());
+        let letters = playback.demo.typed.chars().count();
+        let frame = if self.skip.take() {
+            DemoFrame::last(letters)
+        } else {
+            DemoFrame::at(playback.start.elapsed(), letters)
+        };
         if frame != playback.shown {
             playback.shown = frame;
             self.parts.show(&playback.demo, frame);

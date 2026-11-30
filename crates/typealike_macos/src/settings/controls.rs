@@ -63,6 +63,24 @@ impl MenuChoices {
         let selected = isize::try_from(selected).expect("a menu never holds isize::MAX entries");
         self.menu.selectItemAtIndex(selected);
     }
+
+    /// Shows the entries and the state of `picker`, whose label names the menu for assistive
+    /// technology.
+    pub(super) fn show_picker(&mut self, picker: &view::Picker, binder: &mut Binder<'_>) {
+        self.menu
+            .setAccessibilityLabel(Some(&NSString::from_str(&picker.label)));
+        let titles = picker
+            .choices
+            .iter()
+            .map(|choice| match picker.choice_text {
+                view::ChoiceText::Label => menu_label(choice, binder.language),
+                view::ChoiceText::Name => choice.clone(),
+            })
+            .collect();
+        self.render(titles, picker.selected);
+        self.menu.setEnabled(picker.is_enabled);
+        binder.bind(&self.menu, &picker.id);
+    }
 }
 
 /// Returns a pop-up button that sends the pick action to the target when the user picks an entry.

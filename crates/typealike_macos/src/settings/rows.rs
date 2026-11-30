@@ -17,10 +17,9 @@ use objc2_app_kit::{
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSEdgeInsets, NSString};
 use typealike_core::settings_window::view::{
-    self as view, Access, ChoiceText, ControlId, Note, NoteTone, Row, SettingsInput,
+    self as view, Access, ControlId, Note, NoteTone, Row, SettingsInput,
 };
 
-use crate::labels::menu_label;
 use crate::settings::controls::{
     MenuChoices, body_font, control_state, detail_font, label, push_button, secondary_wrapping_label,
     set_text, show_push_button, show_status, small_secondary_label, small_symbol_view, spinner,
@@ -250,21 +249,8 @@ impl PickerRow {
 
     fn render(&mut self, shown: &view::Picker, binder: &mut Binder<'_>) {
         self.setting.render(&shown.label, &shown.description);
-        self.choices
-            .menu
-            .setAccessibilityLabel(Some(&NSString::from_str(&shown.label)));
-        let titles: Vec<String> = shown
-            .choices
-            .iter()
-            .map(|choice| match shown.choice_text {
-                ChoiceText::Label => menu_label(choice, binder.language),
-                ChoiceText::Name => choice.clone(),
-            })
-            .collect();
-        self.choices.render(titles, shown.selected);
-        self.choices.menu.setEnabled(shown.is_enabled);
+        self.choices.show_picker(shown, binder);
         self.note.render(shown.note.as_ref());
-        binder.bind(&self.choices.menu, &shown.id);
     }
 }
 

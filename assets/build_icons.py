@@ -36,13 +36,13 @@ MAC_MARK_WIDTH = 600
 MAC_HEAD_WIDTH = 600
 MAC_SMALL_POINTS = 32
 MAC_ICON_POINTS = [16, 32, 128, 256, 512]
-# The setup window shows the app icon at 64 points, from a bitmap at 2x.
-MAC_SETUP_LOGO_POINTS = 64
+# The welcome step of the setup window shows the app icon at 128 points, from a bitmap at 2x.
+MAC_SETUP_LOGO_POINTS = 128
 
 WINDOWS_ICON_SIZES = [16, 20, 24, 32, 40, 48, 64, 256]
 WINDOWS_SMALL_SIZE = 24
-# The setup window shows the logo at 56 DIPs, from a bitmap of four times that size.
-WINDOWS_SETUP_LOGO_SIZE = 224
+# The welcome step of the setup window shows the logo at 128 DIPs, from a bitmap of four times that size.
+WINDOWS_SETUP_LOGO_SIZE = 512
 FLUENT_KEYLINE = 44 / 48
 WINDOWS_HEAD_STROKE = "#8EA6CC"
 SMALL_EYE_STROKE = 54

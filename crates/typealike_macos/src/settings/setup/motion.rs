@@ -1,7 +1,8 @@
 //! The motion of the setup window. A new step slides in from the side of the button that the user
 //! pressed, and its parts fade in and rise one after the other. The first opening of the setup
-//! plays a slower intro, where the app icon lands. The picture of the last step lands the same
-//! way. With Reduce Motion, a new step only fades in, with no part animation and no intro.
+//! plays an intro of about 2 s: the app icon lands, the title, the body and the demo rise, the demo
+//! types, and the footer fades in last. The picture of the last step lands in a shorter way. With
+//! Reduce Motion, a new step only fades in, with no part animation and no intro.
 
 use std::cmp::Ordering;
 use std::time::Duration;
@@ -42,25 +43,35 @@ const ENTRANCE_KEYS: [&str; 7] = [
 
 /// The wait for the open animation of the window before the intro starts.
 const INTRO_START: Duration = Duration::from_millis(150);
-const INTRO_TEXT_DELAY: Duration = Duration::from_millis(250);
-const INTRO_PART_GAP: Duration = Duration::from_millis(80);
+const INTRO_TEXT_DELAY: Duration = Duration::from_millis(400);
+const INTRO_PART_GAP: Duration = Duration::from_millis(120);
 const INTRO_RISE: CGFloat = 16.0;
-const INTRO_PART_SECONDS: f64 = 0.35;
+const INTRO_PART_SECONDS: f64 = 0.45;
 const STEP_PART_GAP: Duration = Duration::from_millis(40);
 /// The part after which the parts of a step start together, so the entrance ends in time.
 const LAST_STAGGERED_PART: u32 = 5;
 const STEP_RISE: CGFloat = 8.0;
 const STEP_PART_SECONDS: f64 = 0.25;
-const LANDING_SCALE: CGFloat = 0.8;
-const LANDING_SECONDS: f64 = 0.6;
 const LANDING_BOUNCE: CGFloat = 0.2;
-const LANDING_FADE_SECONDS: f64 = 0.3;
+const INTRO_LANDING: Landing = Landing {
+    scale: 0.6,
+    rise: 24.0,
+    seconds: 0.75,
+    fade_seconds: 0.4,
+};
+const STEP_LANDING: Landing = Landing {
+    scale: 0.8,
+    rise: 0.0,
+    seconds: 0.6,
+    fade_seconds: 0.3,
+};
 
-/// When the footer of the intro fades in, after the window shows.
-pub(super) const INTRO_FOOTER_DELAY: Duration = INTRO_START.saturating_add(Duration::from_millis(650));
-pub(super) const INTRO_FOOTER_SECONDS: f64 = 0.3;
 /// When the demo of the intro types its first letter, after the window shows.
-pub(super) const INTRO_TYPING_DELAY: Duration = INTRO_START.saturating_add(Duration::from_millis(900));
+pub(super) const INTRO_TYPING_DELAY: Duration = INTRO_START.saturating_add(Duration::from_millis(1150));
+/// When the footer of the intro fades in, after the window shows, while the demo types. Its fade
+/// ends the intro, 2 s after the window shows.
+pub(super) const INTRO_FOOTER_DELAY: Duration = INTRO_START.saturating_add(Duration::from_millis(1400));
+pub(super) const INTRO_FOOTER_SECONDS: f64 = 0.45;
 /// The fade of the download line of the footer when its state changes.
 pub(super) const LINE_FADE_SECONDS: f64 = 0.25;
 
@@ -133,6 +144,23 @@ impl RevealTiming {
             Self::Step => STEP_PART_SECONDS,
         }
     }
+
+    fn landing(self) -> Landing {
+        match self {
+            Self::Intro => INTRO_LANDING,
+            Self::Step => STEP_LANDING,
+        }
+    }
+}
+
+/// How a picture lands: it fades in, and grows from `scale` while it rises by `rise` points, on a
+/// spring of the perceptual duration `seconds`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Landing {
+    scale: CGFloat,
+    rise: CGFloat,
+    seconds: f64,
+    fade_seconds: f64,
 }
 
 /// How the first part of a step, its picture, comes in.
@@ -140,7 +168,7 @@ impl RevealTiming {
 pub(super) enum HeroEntrance {
     /// It fades in and rises as the other parts.
     Rise,
-    /// It fades in and grows from a smaller size on a soft spring.
+    /// It fades in and grows from a smaller size on a soft spring. In the intro, it also rises.
     Land,
 }
 
@@ -195,7 +223,7 @@ pub(super) fn reveal(parts: &[&NSView], timing: RevealTiming, hero: HeroEntrance
     for (index, part) in parts.iter().enumerate() {
         let begin = now + timing.delay(index).as_secs_f64();
         if index == 0 && hero == HeroEntrance::Land {
-            land(part, begin);
+            land(part, begin, timing.landing());
         } else {
             rise(part, begin, timing);
         }
@@ -226,14 +254,12 @@ fn rise(part: &NSView, begin: f64, timing: RevealTiming) {
     let Some(layer) = part.layer() else {
         return;
     };
-    let below = if is_flipped(part) {
-        timing.rise()
-    } else {
-        -timing.rise()
-    };
     for (key, animation) in [
         (REVEAL_OPACITY_KEY, ease_out_animation(OPACITY_KEY_PATH, 0.0, 1.0)),
-        (REVEAL_RISE_KEY, ease_out_animation(RISE_KEY_PATH, below, 0.0)),
+        (
+            REVEAL_RISE_KEY,
+            ease_out_animation(RISE_KEY_PATH, below(part, timing.rise()), 0.0),
+        ),
     ] {
         animation.setDuration(timing.seconds());
         start_later(&animation, begin);
@@ -241,28 +267,34 @@ fn rise(part: &NSView, begin: f64, timing: RevealTiming) {
     }
 }
 
-/// Whether the superview of `part` counts its y axis down, so that a rise from below starts at a
-/// positive offset.
-fn is_flipped(part: &NSView) -> bool {
+/// The vertical offset in points of `part` at `distance` below its place. A superview that counts
+/// its y axis down gives a positive offset.
+fn below(part: &NSView, distance: CGFloat) -> CGFloat {
     // SAFETY: the part is in the view tree of the setup window, which keeps its superview alive.
-    unsafe { part.superview() }.is_some_and(|superview| superview.isFlipped())
+    let is_flipped = unsafe { part.superview() }.is_some_and(|superview| superview.isFlipped());
+    if is_flipped { distance } else { -distance }
 }
 
-/// Grows `view` from [`LANDING_SCALE`] around its center on a spring, and fades it in, from the
-/// media time `begin`.
-fn land(view: &NSView, begin: f64) {
+/// Grows `view` around its center on a spring as `landing` says, and fades it in, from the media
+/// time `begin`.
+fn land(view: &NSView, begin: f64, landing: Landing) {
     let Some(layer) = view.layer() else {
         return;
     };
-    let offset = landing_offset(view.bounds().size);
+    let offset = landing_offset(view.bounds().size, landing.scale);
     for (key, key_path, start, end) in [
-        (LAND_SCALE_KEY, "transform.scale", LANDING_SCALE, 1.0),
+        (LAND_SCALE_KEY, "transform.scale", landing.scale, 1.0),
         (LAND_X_KEY, SLIDE_KEY_PATH, offset.width, 0.0),
-        (LAND_Y_KEY, RISE_KEY_PATH, offset.height, 0.0),
+        (
+            LAND_Y_KEY,
+            RISE_KEY_PATH,
+            offset.height + below(view, landing.rise),
+            0.0,
+        ),
     ] {
         let spring = CASpringAnimation::initWithPerceptualDuration_bounce(
             CASpringAnimation::alloc(),
-            LANDING_SECONDS,
+            landing.seconds,
             LANDING_BOUNCE,
         );
         spring.setKeyPath(Some(&NSString::from_str(key_path)));
@@ -272,15 +304,15 @@ fn land(view: &NSView, begin: f64) {
         layer.addAnimation_forKey(&spring, Some(&NSString::from_str(key)));
     }
     let fade = ease_out_animation(OPACITY_KEY_PATH, 0.0, 1.0);
-    fade.setDuration(LANDING_FADE_SECONDS);
+    fade.setDuration(landing.fade_seconds);
     start_later(&fade, begin);
     layer.addAnimation_forKey(&fade, Some(&NSString::from_str(REVEAL_OPACITY_KEY)));
 }
 
-/// The translation that keeps the center of a layer of `size` in place at the start of the
-/// landing. The anchor of the layer of a view is a corner, so a scale alone moves the center.
-fn landing_offset(size: CGSize) -> CGSize {
-    let share = (1.0 - LANDING_SCALE) / 2.0;
+/// The translation that keeps the center of a layer of `size` in place at the start of a landing
+/// from `scale`. The anchor of the layer of a view is a corner, so a scale alone moves the center.
+fn landing_offset(size: CGSize, scale: CGFloat) -> CGSize {
+    let share = (1.0 - scale) / 2.0;
     CGSize::new(size.width * share, size.height * share)
 }
 
@@ -371,20 +403,38 @@ mod tests {
     }
 
     #[test]
-    fn intro_parts_start_in_reading_order() {
-        let delays = [0, 1, 2, 3, 4].map(|index| RevealTiming::Intro.delay(index));
+    fn intro_icon_title_body_and_demo_start_in_reading_order() {
+        let delays = [0, 1, 2, 3].map(|index| RevealTiming::Intro.delay(index));
 
-        assert_eq!(delays, [150, 400, 480, 560, 640].map(Duration::from_millis));
+        assert_eq!(delays, [150, 550, 670, 790].map(Duration::from_millis));
     }
 
     #[test]
-    fn intro_footer_and_typing_come_after_the_last_part() {
-        assert!(RevealTiming::Intro.delay(4) < INTRO_FOOTER_DELAY && INTRO_FOOTER_DELAY < INTRO_TYPING_DELAY);
+    fn intro_demo_types_after_its_box_shows_and_before_the_footer_fades_in() {
+        let demo_shown = RevealTiming::Intro
+            .delay(3)
+            .saturating_add(Duration::from_secs_f64(INTRO_PART_SECONDS));
+
+        assert!(demo_shown < INTRO_TYPING_DELAY && INTRO_TYPING_DELAY < INTRO_FOOTER_DELAY);
+    }
+
+    #[test]
+    fn intro_ends_when_the_footer_fade_ends_after_2_s() {
+        let end = INTRO_FOOTER_DELAY.as_secs_f64() + INTRO_FOOTER_SECONDS;
+
+        assert!((end - 2.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn intro_icon_lands_from_lower_and_smaller_than_the_check_of_the_last_step() {
+        let (intro, step) = (RevealTiming::Intro.landing(), RevealTiming::Step.landing());
+
+        assert!(intro.scale < step.scale && intro.rise > step.rise);
     }
 
     #[test]
     fn landing_translation_keeps_the_center() {
-        let offset = landing_offset(CGSize::new(64.0, 40.0));
+        let offset = landing_offset(CGSize::new(64.0, 40.0), 0.8);
 
         assert!((offset.width - 6.4).abs() < 1e-9 && (offset.height - 4.0).abs() < 1e-9);
     }

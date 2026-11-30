@@ -32,7 +32,7 @@ Native and calm, with choreographed motion. The app icon on the welcome step is 
 
 ## Decisions
 
-Closed on 2026-11-30, from `target/setup-redesign/02-plan.md` and `03-labels.md`.
+Closed on 2026-11-30, from `target/setup-redesign/02-plan.md`, `03-labels.md` and `06-welcome.md`.
 
 1. The owner's request for a more polished setup wins over the "no logo, calm" rules only through motion, order, the app icon and OS symbols.
 2. The order is Welcome, Sources, Permission (macOS), Model, Languages (Windows), About, Suggestions, Ready. The model download starts before the long steps and runs behind them.
@@ -42,7 +42,7 @@ Closed on 2026-11-30, from `target/setup-redesign/02-plan.md` and `03-labels.md`
 6. The state of the download shows in one place, the middle of the footer, on each step except the model step and a Ready step that shows the model row. The failed line shows only on the steps after the model step.
 7. Ready has one message for each state: ready, almost ready while the model downloads, and almost ready with the recommended model when no model is there.
 8. The intro plays once per run of TypeAlike, the first time a full setup opens.
-9. The intro is a sequence of about 1 s: the icon lands, the texts and the rows rise, the footer fades in, and the demo types last. A key press or a click shows the final frame at once.
+9. The intro is a sequence of 2 s and the main moment of the setup: the icon lands from 0.6 with a small rise, the title, the sentence and the demo box rise, the demo types, and the footer fades in last while the demo types. A key press or a click shows the final frame at once, with the demo on its last frame.
 10. Each step change gets a staggered entrance of its parts, 40 ms apart.
 11. The check of Ready lands like the icon of the intro, only when the model is ready. While the model downloads or is missing, Ready shows the picture of the model, and the check lands when the download ends (`SetupView::ready`).
 12. No practice field, because TypeAlike skips its own process and the model can still download.
@@ -51,6 +51,9 @@ Closed on 2026-11-30, from `target/setup-redesign/02-plan.md` and `03-labels.md`
 15. On macOS, the symbols of one chapter share a system color. Windows keeps its Fluent color pictures.
 16. Kept as is: the permission-only setup, the Accessibility gate, the restart at Welcome after a close, the defaults, the demo text and its timings, the live permission status.
 17. Not done: a looping demo, a helper window beside System Settings, a button that downloads and continues in one press, a menu bar picture on Ready, a visible chapter list.
+18. Welcome is a hero screen, after the owner saw no redesign in the first build (references: the first-run screens of Raycast and CleanMyMac): a 128 pt or DIP app icon, a large title, one sentence and a larger demo, centered in the window, with no row card.
+19. The language menu leaves the content of Welcome. It is a native pop-up menu at the leading edge of the footer, where the other steps show the dots (`SetupView::language_menu`). It keeps its name for screen readers ("Display language") and changes the language at once.
+20. The welcome sentence keeps Tab ("Press Tab in any app to type the suggested word."), because screen readers do not read the key cap of the demo.
 
 ## Open decisions
 

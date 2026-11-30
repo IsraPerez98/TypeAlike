@@ -327,7 +327,7 @@ setup-finish = Termina
 # The default button of the setup that shows only the permission step. It closes the window after the user gave the permission.
 setup-done = Fine
 setup-welcome-title = Ti diamo il benvenuto in TypeAlike
-setup-welcome-body = TypeAlike suggerisce le prossime parole mentre scrivi, in qualsiasi app. Premi Tab per inserire la parola successiva, o continua a scrivere per ignorare il suggerimento.
+setup-welcome-body = Premi Tab in qualsiasi app per inserire la parola suggerita.
 setup-demo-typed = Grazie per la risposta veloce. Ti invio il
 setup-demo-suggestion = resoconto entro venerdì.
 setup-demo-key = Tab

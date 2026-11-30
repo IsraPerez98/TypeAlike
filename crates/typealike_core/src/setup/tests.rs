@@ -215,14 +215,15 @@ fn welcome_shows_what_typealike_does_with_a_demo() {
             step: SetupStep::Welcome,
             progress: None,
             title: "Welcome to TypeAlike".to_owned(),
-            body: Some("TypeAlike suggests the next words while you type, in any app. Press Tab to type the next word, or keep typing to ignore the suggestion.".to_owned()),
+            body: Some("Press Tab in any app to type the suggested word.".to_owned()),
             demo: Some(Demo {
                 typed: "Thanks for the quick reply. I will send you the".to_owned(),
                 next_part: " report".to_owned(),
                 rest: " by Friday.".to_owned(),
                 key: "Tab".to_owned(),
             }),
-            sections: vec![fixture.general.language_section(&english())],
+            sections: Vec::new(),
+            language_menu: Some(fixture.general.language_picker(&english())),
             footnote: None,
             back: None,
             next: button(NEXT, "Start setup", true),
@@ -232,6 +233,29 @@ fn welcome_shows_what_typealike_does_with_a_demo() {
             download: None,
             ready: None,
         }
+    );
+}
+
+#[test]
+fn only_the_welcome_step_shows_the_language_menu() {
+    let fixture = Fixture::without_accessibility().with_model();
+    let flows = [
+        flow_at(SetupStep::Welcome),
+        flow_at(SetupStep::Sources),
+        flow_at(SetupStep::Permission),
+        flow_at(SetupStep::Model),
+        flow_at(SetupStep::Languages),
+        flow_at(SetupStep::About),
+        flow_at(SetupStep::Suggestions),
+        flow_at(SetupStep::Ready),
+        SetupFlow::permission_only(),
+    ];
+
+    let has_menu = flows.map(|flow| fixture.view(&flow).language_menu.is_some());
+
+    assert_eq!(
+        has_menu,
+        [true, false, false, false, false, false, false, false, false]
     );
 }
 

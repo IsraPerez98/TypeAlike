@@ -1,6 +1,7 @@
 //! The content of a setup step, which scrolls: the picture of the step, the chapter name, the title
 //! and the body, the demo, the sections with the rows of the settings window, and the footnote, top
-//! to bottom.
+//! to bottom. The welcome step is a hero screen: a large app icon, a large title and the demo, in
+//! the middle of the window.
 
 use std::iter;
 
@@ -9,8 +10,8 @@ use objc2::runtime::AnyObject;
 use objc2::{AnyThread, MainThreadMarker, Message};
 use objc2_app_kit::{
     NSColor, NSFont, NSFontWeightRegular, NSImage, NSImageSymbolConfiguration, NSImageView,
-    NSLayoutAttribute, NSScrollView, NSStackView, NSTextAlignment, NSTextField,
-    NSUserInterfaceLayoutOrientation, NSView,
+    NSLayoutAttribute, NSLayoutConstraint, NSScrollView, NSStackView, NSStackViewGravity, NSTextAlignment,
+    NSTextField, NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSData, NSEdgeInsets, NSPoint, NSSize, NSString};
@@ -19,7 +20,7 @@ use typealike_core::setup::{ReadyState, SetupStep, SetupView};
 
 use crate::settings::Binder;
 use crate::settings::controls::{
-    hide_from_accessibility, secondary_wrapping_label, set_text, small_secondary_label, symbol,
+    body_font, hide_from_accessibility, secondary_wrapping_label, set_text, small_secondary_label, symbol,
     wrapping_label,
 };
 use crate::settings::layout::{NO_INSETS, fill_width, scroll_view, stack};
@@ -38,13 +39,15 @@ const HERO_CAPTION_SPACING: CGFloat = 8.0;
 const CAPTION_SPACING: CGFloat = 4.0;
 const TITLE_SPACING: CGFloat = 8.0;
 const SECTION_SPACING: CGFloat = 20.0;
-/// The picture of the last step, as large as the app icon of the welcome step.
 const LARGE_SYMBOL_SIZE: CGFloat = 56.0;
 /// The picture of a step of a chapter, smaller, so the chapter name fits above the title.
 const CHAPTER_SYMBOL_SIZE: CGFloat = 44.0;
-/// The size of an app icon in an alert.
-const APP_ICON_SIZE: CGFloat = 64.0;
 const LARGE_TITLE_SIZE: CGFloat = 26.0;
+const APP_ICON_SIZE: CGFloat = 128.0;
+const WELCOME_HERO_SPACING: CGFloat = 20.0;
+const WELCOME_TITLE_SIZE: CGFloat = 34.0;
+const WELCOME_BODY_SIZE: CGFloat = 15.0;
+const WELCOME_DEMO_SPACING: CGFloat = 32.0;
 const MODEL_SYMBOL: &str = "arrow.down.circle";
 
 /// The app icon of `TypeAlike.icns` at 2x. `assets/build_icons.py` makes the file.
@@ -94,6 +97,10 @@ pub(super) struct StepView {
     sections_stack: Retained<NSStackView>,
     sections: SectionList,
     footnote: Retained<NSTextField>,
+    /// Put the parts of the welcome step in the middle of the visible area: the content is as tall
+    /// as the visible area, and the room above the picture equals the room below the demo, inside
+    /// the insets. Only the welcome step turns them on.
+    centering: [Retained<NSLayoutConstraint>; 2],
 }
 
 impl StepView {
@@ -109,7 +116,6 @@ impl StepView {
         let hero = hero_view(main_thread);
         let caption = centered_label(small_secondary_label(main_thread));
         let title = centered_label(wrapping_label(main_thread));
-        title.setFont(Some(&NSFont::boldSystemFontOfSize(LARGE_TITLE_SIZE)));
         let body = centered_label(secondary_wrapping_label(main_thread));
         let demo = DemoView::new(main_thread);
         let sections_stack = stack(
@@ -119,18 +125,31 @@ impl StepView {
             main_thread,
         );
         let footnote = centered_label(small_secondary_label(main_thread));
-        content.addArrangedSubview(&hero);
+        content.addView_inGravity(&hero, NSStackViewGravity::Center);
         hero.setWantsLayer(true);
         let parts: [&NSView; 6] = [&caption, &title, &body, &demo.root, &sections_stack, &footnote];
         for part in parts {
-            content.addArrangedSubview(part);
+            content.addView_inGravity(part, NSStackViewGravity::Center);
             fill_width(part, &content);
             part.setWantsLayer(true);
         }
         content.setCustomSpacing_afterView(CAPTION_SPACING, &caption);
         content.setCustomSpacing_afterView(TITLE_SPACING, &title);
+        let root = scroll_view(&content, main_thread);
+        let room_above = content.topAnchor().anchorWithOffsetToAnchor(&hero.topAnchor());
+        let room_below = demo
+            .root
+            .bottomAnchor()
+            .anchorWithOffsetToAnchor(&content.bottomAnchor());
+        let centering = [
+            content
+                .heightAnchor()
+                .constraintGreaterThanOrEqualToAnchor(&root.contentView().heightAnchor()),
+            room_above
+                .constraintEqualToAnchor_constant(&room_below, CONTENT_INSETS.top - CONTENT_INSETS.bottom),
+        ];
         Self {
-            root: scroll_view(&content, main_thread),
+            root,
             content,
             hero,
             caption,
@@ -140,6 +159,7 @@ impl StepView {
             sections: SectionList::new(sections_stack.clone()),
             sections_stack,
             footnote,
+            centering,
         }
     }
 
@@ -180,17 +200,35 @@ impl StepView {
     /// Shows `view`. The sections keep their views while their rows keep their kinds and
     /// controls, so that the focus and the typed text stay.
     pub(super) fn render(&mut self, view: &SetupView, binder: &mut Binder<'_>) {
+        let is_welcome = view.step == SetupStep::Welcome;
+        for constraint in &self.centering {
+            constraint.setActive(is_welcome);
+        }
         show_hero(&self.hero, hero(view.step, view.ready), &view.title);
         set_text(&self.caption, view.chapter.as_deref().unwrap_or_default());
-        let hero_spacing = if view.chapter.is_some() {
-            HERO_CAPTION_SPACING
-        } else {
-            HERO_SPACING
+        self.caption.setHidden(view.chapter.is_none());
+        let hero_spacing = match (&view.chapter, is_welcome) {
+            (Some(_), _) => HERO_CAPTION_SPACING,
+            (None, true) => WELCOME_HERO_SPACING,
+            (None, false) => HERO_SPACING,
         };
         self.content.setCustomSpacing_afterView(hero_spacing, &self.hero);
+        let (title_size, body_font, body_spacing) = if is_welcome {
+            (
+                WELCOME_TITLE_SIZE,
+                NSFont::systemFontOfSize(WELCOME_BODY_SIZE),
+                WELCOME_DEMO_SPACING,
+            )
+        } else {
+            (LARGE_TITLE_SIZE, body_font(), PART_SPACING)
+        };
+        self.title
+            .setFont(Some(&NSFont::boldSystemFontOfSize(title_size)));
         set_text(&self.title, &view.title);
+        self.body.setFont(Some(&body_font));
         set_text(&self.body, view.body.as_deref().unwrap_or_default());
         self.body.setHidden(view.body.is_none());
+        self.content.setCustomSpacing_afterView(body_spacing, &self.body);
         let title_spacing = if view.body.is_some() {
             TITLE_SPACING
         } else {
@@ -251,7 +289,7 @@ fn show_hero(view: &NSImageView, hero: Hero, description: &str) {
     }
 }
 
-/// The app icon at the size of an app icon in an alert, which assistive technology reads as
+/// The app icon at the size of the hero of the welcome step, which assistive technology reads as
 /// `description`.
 fn app_icon(description: &str) -> Option<Retained<NSImage>> {
     let image = NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(APP_ICON));
@@ -302,19 +340,19 @@ mod tests {
     }
 
     #[test]
-    fn app_icon_shows_at_the_size_of_an_alert_icon() {
+    fn app_icon_shows_at_the_hero_size() {
         let icon = app_icon("TypeAlike").expect("the app icon is a PNG file");
 
         let size = icon.size();
 
-        assert_eq!(size, NSSize::new(64.0, 64.0));
+        assert_eq!(size, NSSize::new(128.0, 128.0));
     }
 
     #[test]
     fn app_icon_is_a_bitmap_for_two_times_its_size() {
         let size = bitmap_size(APP_ICON);
 
-        assert_eq!(size, Some((128, 128)));
+        assert_eq!(size, Some((256, 256)));
     }
 
     /// The width and the height of the PNG file `bytes`, from its header.

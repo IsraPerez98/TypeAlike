@@ -393,7 +393,7 @@ where
 
     /// A menu of `choices`, at least as wide as a picker, that shows the choice at `selected` and
     /// sends each pick of the user for the control `id`.
-    fn picker_menu(&self, id: &ControlId, choices: &[String], selected: usize) -> ComboBox {
+    pub(super) fn picker_menu(&self, id: &ControlId, choices: &[String], selected: usize) -> ComboBox {
         let id = id.clone();
         ComboBox::new()
             .items_source(choices.iter().map(String::as_str))
