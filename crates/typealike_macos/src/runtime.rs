@@ -18,7 +18,7 @@ use objc2_foundation::{NSPoint, NSString, NSTimeInterval, NSTimer, NSURL};
 use typealike_core::app::{BadgeMenu, BadgeView, TrayView};
 use typealike_core::controller::{
     BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange, Ghost,
-    GhostPlacement, GhostView, PlaygroundPage, Services, Shell, Startup, Timer,
+    GhostPlacement, GhostView, Services, Shell, Startup, Timer,
 };
 use typealike_core::desktop::{
     CopiedText, Desktop, EnergySaver, Field, OcrAvailability, OcrStart, Permission, PermissionState,
@@ -88,7 +88,6 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
         full_screen: full_screen::read(main_thread),
         ui_language: ui_language(),
         tray: TrayPlace::MenuBar,
-        playground: PlaygroundPage::of_build(),
     };
     tracing::info!(energy_saver = ?startup.energy_saver, "read Low Power Mode");
     tracing::info!(game = ?startup.game, full_screen = ?startup.full_screen, "read the app in front at the start");

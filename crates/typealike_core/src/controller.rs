@@ -10,7 +10,7 @@ mod shell;
 mod tab_hold;
 
 pub use ghost_view::{Ghost, GhostPlacement, GhostView, WrappedLines};
-pub use services::{BackendChoice, Delivery, DeliverySink, PlaygroundPage, Services, Startup};
+pub use services::{BackendChoice, Delivery, DeliverySink, Services, Startup};
 pub use shell::{CaretLook, CaretRead, FocusChange, Shell, Timer};
 
 use std::time::Duration;
@@ -51,8 +51,8 @@ use crate::settings_window::permissions;
 use crate::settings_window::personalization::{
     PersonalizationAction, PersonalizationChange, PersonalizationPane,
 };
-use crate::settings_window::playground::{PlaygroundAction, PlaygroundPane};
 use crate::settings_window::screen_text::{ScreenTextAction, ScreenTextPane};
+use crate::settings_window::suggestion_model::SuggestionModelState;
 use crate::settings_window::suggestion_places::{SuggestionPlacesAction, SuggestionPlacesPane};
 use crate::settings_window::view::{PageIcon, Row, SettingsInput, SettingsView};
 use crate::setup::{SetupAction, SetupContext, SetupFlow, SetupOutcome, SetupView, TrayPlace};
@@ -110,7 +110,6 @@ enum PaneAction {
     Personalization(PersonalizationAction),
     EnergySaving(EnergySavingAction),
     Models(ModelsAction),
-    Playground(PlaygroundAction),
     Permissions(Permission),
     About(AboutAction),
     Setup(SetupAction),
@@ -123,8 +122,7 @@ pub struct Controller {
     app: App,
     translations: Translations,
     models: ModelsPane,
-    playground: PlaygroundPane,
-    playground_page: PlaygroundPage,
+    suggestion_model: SuggestionModelState,
     general: GeneralPane,
     languages: LanguagesPane,
     suggestion_places: SuggestionPlacesPane,
@@ -145,7 +143,7 @@ pub struct Controller {
     history_sink: HistorySink,
     hub_sink: HubEventSink,
     dictionary_sink: DictionaryEventSink,
-    playground_sink: InferenceEventSink,
+    suggestion_model_sink: InferenceEventSink,
     suggestion_sink: InferenceEventSink,
     recommendation_sink: InferenceEventSink,
     release_sink: ReleaseSink,
@@ -223,8 +221,7 @@ impl Controller {
         if general.settings().backend != saved_backend {
             settings_store.save(general.settings());
         }
-        let mut playground = PlaygroundPane::with_backend(general.settings().backend);
-        playground.use_settings(general.settings());
+        let suggestion_model = SuggestionModelState::with_backend(general.settings().backend);
         let general = general
             .with_autostart(autostart)
             .with_system_language(startup.ui_language);
@@ -232,8 +229,7 @@ impl Controller {
             app,
             translations: Translations::new(general.language()),
             models: ModelsPane::new(),
-            playground,
-            playground_page: startup.playground,
+            suggestion_model,
             general,
             languages,
             suggestion_places,
@@ -252,7 +248,7 @@ impl Controller {
             history_sink: delivering_sink(deliver, Delivery::History),
             hub_sink: delivering_sink(deliver, Delivery::Hub),
             dictionary_sink: delivering_sink(deliver, Delivery::Dictionary),
-            playground_sink: delivering_sink(deliver, Delivery::Playground),
+            suggestion_model_sink: delivering_sink(deliver, Delivery::SuggestionModel),
             suggestion_sink: delivering_sink(deliver, Delivery::Suggestion),
             recommendation_sink: delivering_sink(deliver, Delivery::Recommendation),
             release_sink: delivering_sink(deliver, Delivery::Release),
@@ -656,11 +652,6 @@ impl Controller {
                     self.hub.submit(request, &self.hub_sink);
                 }
             }
-            Some(PaneAction::Playground(action)) => {
-                if let Some(request) = self.playground.on_action(action) {
-                    self.runner.submit(request, &self.playground_sink);
-                }
-            }
             Some(PaneAction::Permissions(permission)) => shell.ask_for_permission(permission),
             Some(PaneAction::About(action)) => {
                 let request = self.about.on_action(action);
@@ -707,7 +698,7 @@ impl Controller {
             return Some(PaneAction::ResetSettings);
         }
         self.general
-            .action_for(input, &self.playground, &installed)
+            .action_for(input, &self.suggestion_model, &installed)
             .map(PaneAction::General)
             .or_else(|| self.languages.action_for(input).map(PaneAction::Languages))
             .or_else(|| {
@@ -722,11 +713,6 @@ impl Controller {
                     .map(PaneAction::Personalization)
             })
             .or_else(|| self.energy_saving.action_for(input).map(PaneAction::EnergySaving))
-            .or_else(|| {
-                self.playground
-                    .action_for(input, &installed)
-                    .map(PaneAction::Playground)
-            })
             .or_else(|| {
                 self.models
                     .action_for(input, self.general.settings().backend, &self.translations)
@@ -806,7 +792,7 @@ impl Controller {
             general: &self.general,
             languages: &self.languages,
             models: &self.models,
-            playground: &self.playground,
+            suggestion_model: &self.suggestion_model,
             installed,
             personalization: self.personalization.settings(),
             screen_text: self.screen_text.settings(),
@@ -820,7 +806,9 @@ impl Controller {
     /// setup at its first step. The downloaded models and the earlier writing stay.
     fn reset_settings(&mut self, shell: &mut dyn Shell) {
         let first_start = self.settings_store.first_start_settings();
-        let outcome = self.general.reset(first_start.clone(), &mut self.playground);
+        let outcome = self
+            .general
+            .reset(first_start.clone(), &mut self.suggestion_model);
         self.use_language(shell);
         self.suggestion_places = SuggestionPlacesPane::new(first_start.suggestion_places);
         self.screen_text = ScreenTextPane::new(first_start.screen_text);
@@ -832,10 +820,9 @@ impl Controller {
             .on_action(AboutAction::SwitchUpdates(first_start.updates));
         let settings = self.save_settings(self.general.settings().clone());
         self.app.use_settings(&settings);
-        self.playground.use_settings(&settings);
         shell.use_clipboard_access(settings.clipboard_access);
         if let Some(request) = outcome.request {
-            self.runner.submit(request, &self.playground_sink);
+            self.runner.submit(request, &self.suggestion_model_sink);
         }
         self.load_history_when_on();
         self.read_gpu_memory_for_recommendation();
@@ -850,7 +837,7 @@ impl Controller {
         match delivery {
             Delivery::Hub(event) => self.on_hub_event(event, shell),
             Delivery::Dictionary(event) => self.on_dictionary_event(event, shell),
-            Delivery::Playground(event) => self.on_playground_event(event, shell),
+            Delivery::SuggestionModel(event) => self.on_suggestion_model_event(event, shell),
             Delivery::Suggestion(event) => self.on_suggestion_event(event, shell),
             Delivery::Recommendation(event) => self.on_recommendation_event(&event, shell),
             Delivery::Screen(read) => self.on_screen_read(read, shell),
@@ -1229,9 +1216,9 @@ impl Controller {
         self.render_settings(shell);
     }
 
-    fn on_playground_event(&mut self, event: InferenceEvent, shell: &mut dyn Shell) {
-        self.playground.on_event(event);
-        if let Some(settings) = self.general.keep_suggestion_model(&self.playground) {
+    fn on_suggestion_model_event(&mut self, event: InferenceEvent, shell: &mut dyn Shell) {
+        self.suggestion_model.on_event(event);
+        if let Some(settings) = self.general.keep_suggestion_model(&self.suggestion_model) {
             self.save_settings(settings);
         }
         self.render_settings(shell);
@@ -1246,15 +1233,14 @@ impl Controller {
 
     fn on_general_action(&mut self, action: GeneralAction, shell: &mut dyn Shell) {
         let backend = self.general.settings().backend;
-        let outcome = self.general.on_action(action, &mut self.playground);
+        let outcome = self.general.on_action(action, &mut self.suggestion_model);
         if let Some(settings) = outcome.settings {
             let settings = self.save_settings(settings);
             self.app.use_settings(&settings);
-            self.playground.use_settings(&settings);
             shell.use_clipboard_access(settings.clipboard_access);
         }
         if let Some(request) = outcome.request {
-            self.runner.submit(request, &self.playground_sink);
+            self.runner.submit(request, &self.suggestion_model_sink);
         }
         if self.general.settings().backend != backend {
             self.read_gpu_memory_for_recommendation();
@@ -1305,19 +1291,21 @@ impl Controller {
     /// its delay, the model stays as it is: a loaded model stays loaded, and an unloaded model
     /// stays unloaded with the reason of that stop.
     fn submit_model_request(&mut self) {
-        let is_unloaded = self.playground.is_model_unloaded();
+        let is_unloaded = self.suggestion_model.is_model_unloaded();
         let waiting = self
             .app
             .unload_wait()
             .filter(|_| is_unloaded)
             .map(|wait| wait.reason);
         let request = match self.app.stop_reason().or(waiting) {
-            Some(reason) => self.general.unload_suggestion_model(&mut self.playground, reason),
-            None if is_unloaded => self.general.load_suggestion_model(&mut self.playground),
+            Some(reason) => self
+                .general
+                .unload_suggestion_model(&mut self.suggestion_model, reason),
+            None if is_unloaded => self.general.load_suggestion_model(&mut self.suggestion_model),
             None => None,
         };
         if let Some(request) = request {
-            self.runner.submit(request, &self.playground_sink);
+            self.runner.submit(request, &self.suggestion_model_sink);
         }
     }
 
@@ -1391,13 +1379,10 @@ impl Controller {
                 .with_last_section(general.preparation_section(translations)),
             self.models
                 .page(backend, translations)
-                .with_first_section(general.model_section(&self.playground, &installed, translations)),
+                .with_first_section(general.model_section(&self.suggestion_model, &installed, translations)),
         ];
         pages.extend(permissions::page(&desktop.permissions(), translations));
         pages.push(self.about.page(translations));
-        if self.playground_page == PlaygroundPage::Shown {
-            pages.push(self.playground.page(&installed, recommended, translations));
-        }
         SettingsView {
             pages,
             language: translations.language(),

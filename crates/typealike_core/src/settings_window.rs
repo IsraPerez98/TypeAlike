@@ -8,7 +8,7 @@ pub mod languages;
 pub mod models;
 pub mod permissions;
 pub mod personalization;
-pub mod playground;
 pub mod screen_text;
+pub mod suggestion_model;
 pub mod suggestion_places;
 pub mod view;

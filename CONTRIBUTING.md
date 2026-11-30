@@ -19,7 +19,6 @@ To report a bug or ask a question, open an [issue](https://github.com/IsraPerez9
 
 ```sh
 cargo run                          # the app (bin TypeAlike of crates/typealike)
-cargo run --features playground    # the settings window also shows the Playground pane, to try the model
 cargo test -p typealike_core NAME  # one test
 ```
 

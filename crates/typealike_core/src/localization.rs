@@ -383,21 +383,21 @@ mod tests {
 
     #[test]
     fn a_decimal_argument_has_the_decimal_separator_of_the_language() {
-        let seconds = MessageArgument::Decimal { value: 42, digits: 2 };
+        let size = MessageArgument::Decimal { value: 42, digits: 2 };
 
         let details = UiLanguage::ALL.map(|language| {
-            Translations::new(language).text_with("playground-time", &[("seconds", seconds)])
+            Translations::new(language).text_with("models-size-gigabytes", &[("size", size)])
         });
 
         assert_eq!(
             details,
             [
-                "In 0,42 Sekunden geschrieben",
-                "Written in 0.42 seconds",
-                "Escrita en 0,42 segundos",
-                "Écrite en 0,42 secondes",
-                "Scritto in 0,42 secondi",
-                "Escrita em 0,42 segundos",
+                "0,42 GB",
+                "0.42 GB",
+                "0,42 GB",
+                "0,42\u{a0}Go",
+                "0,42 GB",
+                "0,42 GB",
             ]
             .map(str::to_owned)
         );

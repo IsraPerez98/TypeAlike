@@ -4,7 +4,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 
 ## Pages and rows
 
-- Core has the settings model, and the Models, Playground, General, Languages and typos, Apps and websites, Copied and screen text, Personalization, Energy saving and About panes.
+- Core has the settings model, and the Models, General, Languages and typos, Apps and websites, Copied and screen text, Personalization, Energy saving and About panes.
 - Each pane (`settings_window`) gives its page of the settings window as a tree of sections and rows (`settings_window::view`), with a stable id for each control.
 - Each row of a setting also has a picture before its label (`RowIcon`).
 - Each platform has one renderer for each kind of row and sends back what the user did with a control, so a new setting needs no platform code.
@@ -93,7 +93,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 ### Reason of a stop
 
 - The stops that last until a request (idle, game, full screen) are one set (`App::stops_until_request`). A game or an app in full screen goes into the set only when its delay ends (`App::end_unload_wait`). A preparation of the prompt ends only the idle stop. A request that adds text ends each stop of the set. But the stop of a game or an app in full screen that is still in front stays. A resume also ends the stops of the set, with the same exception.
-- `App::stop_reason` gives the reason for an unloaded model (pause, energy saver, game, full screen, idle, in this order), and the model menu of the General and Playground panes tells it. During its delay, a game or an app in full screen is not a reason (`App::unload_wait`). When another stop unloaded the model during the delay, the menu tells the game or the full screen.
+- `App::stop_reason` gives the reason for an unloaded model (pause, energy saver, game, full screen, idle, in this order), and the model menu of the Models pane tells it. During its delay, a game or an app in full screen is not a reason (`App::unload_wait`). When another stop unloaded the model during the delay, the menu tells the game or the full screen.
 - A pause of the user comes before a stop: the tray icon then shows the paused robot in the color of the taskbar or the menu bar, and "TypeAlike (paused)".
 - The idle timeout, and a game or an app in full screen that left the front, do not change the tray icon, because the next key gets a suggestion.
 
@@ -152,7 +152,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 
 ## Model recommendation
 
-- Until a model is downloaded, the General pane shows first the row of the model that TypeAlike recommends for the backend, and the Playground pane shows it below its model menu (`ModelsPane::recommended_row`).
+- Until a model is downloaded, the General pane shows first the row of the model that TypeAlike recommends for the backend (`ModelsPane::recommended_row`).
 - On the CPU, it is Qwen3.5 0.8B.
 - On a GPU, it is the first of Gemma 4 E4B, Gemma 4 E2B and Qwen3.5 2B whose file, 768 MiB of context (`CONTEXT_MEMORY`, Gemma 4 E4B takes 480 MiB on Metal with 4096 tokens, thus about 700 MiB with the 8192 tokens of a GPU), 64 MiB for a drafter (`DRAFTER_MEMORY`, only Gemma 4) and the margin of a load (`GPU_MEMORY_MARGIN`, 1 GiB) fit in the free memory of the GPU, else Qwen3.5 0.8B.
 - While no suggestion model is selected, the controller asks the runner for the free memory of the GPU of the backend (`InferenceRequest::ReadGpuMemory`) at the start and at each change of the backend.
@@ -193,7 +193,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 
 ## About pane
 
-- The About pane (`settings_window::about`) is the page after the Permissions pane, before the Playground pane.
+- The About pane (`settings_window::about`) is the last page, after the Permissions pane.
 - Its first row shows "TypeAlike" and the version of the build (`Build::version`), with "Check for updates" at the trailing edge. The version is `X.Y.Z` for a release build, and `X.Y.Z-dev+<commit>` for a development build.
 - A build is a development build only when `TYPEALIKE_DEVELOPMENT_BUILD` is `1` at build time (`BuildKind::from_mark`, `.cargo/config.local.example.toml`). Any other build is a release build, also a build of the release workflow. The bin gives the build to core (`Services::build`).
   - Only a development build writes the log, `TypeAlike.log` in the temp folder (`BuildKind::writes_log`). A release build writes no log at all, so that no file keeps what TypeAlike did. It does not make, move or delete a log file. A log of an earlier version stays.

@@ -185,14 +185,8 @@ impl Preface {
     }
 }
 
-/// Returns what the model reads before the text: the [`FRAME`], the notes of the `writer` on one
-/// line, the place where the user types, the earlier texts of the `writer` with their age, the
-/// `clipboard` text, the text below the field on the `screen`, the text above the field, its last
-/// line one more time and the text after the caret. The text above the field comes late, so the
-/// messages of a chat come just before the reply. The text after the caret comes last, next to the
-/// heading, so that the model writes text that leads into it. Each part that is empty is left out.
-/// The parts fill [`PREFACE_TOKENS`] in the order of their priority: the frame, the notes, the
-/// text after the caret, the place, the screen, the earlier texts and the clipboard.
+/// The text of the preface of [`preface_with_screen_lines`].
+#[cfg(test)]
 pub(crate) fn preface(
     writer: &Writer<'_>,
     surroundings: &Surroundings,
@@ -204,8 +198,16 @@ pub(crate) fn preface(
         .text
 }
 
-/// Returns the [`preface`] with its frame lines, and the lines above the field on the screen that
-/// it shows, in reading order.
+/// Returns what the model reads before the text, with its frame lines, and the lines above the
+/// field on the screen that it shows, in reading order. The preface has the [`FRAME`], the notes
+/// of the `writer` on one line, the place where the user types, the earlier texts of the `writer`
+/// with their age, the `clipboard` text, the text below the field on the `screen`, the text above
+/// the field, its last line one more time and the text after the caret. The text above the field
+/// comes late, so the messages of a chat come just before the reply. The text after the caret
+/// comes last, next to the heading, so that the model writes text that leads into it. Each part
+/// that is empty is left out. The parts fill [`PREFACE_TOKENS`] in the order of their priority:
+/// the frame, the notes, the text after the caret, the place, the screen, the earlier texts and
+/// the clipboard.
 pub(crate) fn preface_with_screen_lines(
     writer: &Writer<'_>,
     surroundings: &Surroundings,

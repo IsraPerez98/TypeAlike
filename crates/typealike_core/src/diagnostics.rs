@@ -147,7 +147,7 @@ pub fn megabytes(bytes: u64) -> f64 {
 /// Whether `delivery` tells that a model loaded, so that the memory of the model shows now.
 #[must_use]
 pub fn is_model_load(delivery: &Delivery) -> bool {
-    let (Delivery::Suggestion(event) | Delivery::Playground(event) | Delivery::Recommendation(event)) =
+    let (Delivery::Suggestion(event) | Delivery::SuggestionModel(event) | Delivery::Recommendation(event)) =
         delivery
     else {
         return false;
@@ -299,7 +299,7 @@ mod tests {
     fn only_a_model_that_loaded_is_a_model_load() {
         let deliveries = [
             Delivery::Suggestion(loaded(Ok(()))),
-            Delivery::Playground(loaded(Ok(()))),
+            Delivery::SuggestionModel(loaded(Ok(()))),
             Delivery::Recommendation(loaded(Ok(()))),
             Delivery::Suggestion(loaded(Err(InferenceError::ModelMissing))),
             Delivery::Suggestion(InferenceEvent::Partial("Dear".to_owned())),

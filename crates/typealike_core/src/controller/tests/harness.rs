@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::app::{BadgeView, TrayCommand, TrayView};
 use crate::controller::{
     BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange, Ghost, GhostView,
-    MAX_CARET_MOVE_CHECKS, PlaygroundPage, Services, Shell, Startup, Timer,
+    MAX_CARET_MOVE_CHECKS, Services, Shell, Startup, Timer,
 };
 use crate::desktop::{
     CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity, OcrAvailability,
@@ -460,7 +460,6 @@ fn default_startup() -> Startup {
         game: GameActivity::None,
         full_screen: FullScreenActivity::None,
         ui_language: UiLanguage::English,
-        playground: PlaygroundPage::Hidden,
         tray: TrayPlace::NotificationArea,
     }
 }
@@ -507,14 +506,6 @@ impl Harness {
     pub(super) fn with_ui_language(settings: Settings, ui_language: UiLanguage) -> Self {
         let startup = Startup {
             ui_language,
-            ..default_startup()
-        };
-        Self::start(settings, startup, FakeServices::default())
-    }
-
-    pub(super) fn with_playground_page(settings: Settings) -> Self {
-        let startup = Startup {
-            playground: PlaygroundPage::Shown,
             ..default_startup()
         };
         Self::start(settings, startup, FakeServices::default())

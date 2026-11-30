@@ -20,8 +20,8 @@ use crate::settings_window::languages::LanguagesPane;
 use crate::settings_window::models::ModelsPane;
 use crate::settings_window::permissions::permission_row;
 use crate::settings_window::personalization::HISTORY;
-use crate::settings_window::playground::PlaygroundPane;
 use crate::settings_window::screen_text::SCREEN_TEXT;
+use crate::settings_window::suggestion_model::SuggestionModelState;
 use crate::settings_window::view::{Button, ControlId, Row, RowIcon, Section, SettingsInput, Switch};
 
 const BACK: &str = "setup-back";
@@ -146,7 +146,7 @@ pub(crate) struct SetupContext<'context> {
     pub(crate) general: &'context GeneralPane,
     pub(crate) languages: &'context LanguagesPane,
     pub(crate) models: &'context ModelsPane,
-    pub(crate) playground: &'context PlaygroundPane,
+    pub(crate) suggestion_model: &'context SuggestionModelState,
     pub(crate) installed: &'context [ModelFile],
     pub(crate) personalization: &'context PersonalizationSettings,
     pub(crate) screen_text: &'context ScreenTextSettings,
@@ -350,8 +350,9 @@ impl SetupFlow {
             ),
         };
         let has_model = !context.installed.is_empty();
-        let model_menu = has_model
-            .then(|| general.suggestion_model_section(context.playground, context.installed, translations));
+        let model_menu = has_model.then(|| {
+            general.suggestion_model_section(context.suggestion_model, context.installed, translations)
+        });
         let title = if has_model {
             "setup-model-select-title"
         } else {
@@ -359,7 +360,7 @@ impl SetupFlow {
         };
         StepContent {
             sections: general
-                .backend_section(context.playground, translations)
+                .backend_section(context.suggestion_model, translations)
                 .into_iter()
                 .chain(models)
                 .chain(model_menu)

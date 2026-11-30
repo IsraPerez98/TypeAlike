@@ -97,7 +97,7 @@ fn typo_settings(typo_rule: TypoRule) -> Settings {
 fn edit_writer_notes(pane: &mut GeneralPane, text: &str) -> GeneralOutcome {
     pane.on_action(
         GeneralAction::EditWriterNotes(WriterNotes(text.to_owned())),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     )
 }
 
@@ -105,36 +105,36 @@ fn autostart_pane(is_enabled: bool) -> GeneralPane {
     GeneralPane::new(Settings::default()).with_autostart(Box::new(FakeAutostart { is_enabled }))
 }
 
-fn loading_playground(backend: Backend) -> PlaygroundPane {
-    let mut playground = PlaygroundPane::with_backend(backend);
-    playground.on_action(PlaygroundAction::SelectModel(model_file("model.gguf")));
-    playground
+fn loading_model(backend: Backend) -> SuggestionModelState {
+    let mut model = SuggestionModelState::with_backend(backend);
+    model.select_model(model_file("model.gguf"));
+    model
 }
 
-fn loaded_playground(backend: Backend, result: Result<(), InferenceError>) -> PlaygroundPane {
-    let mut playground = loading_playground(backend);
-    playground.on_event(InferenceEvent::Loaded {
+fn loaded_model(backend: Backend, result: Result<(), InferenceError>) -> SuggestionModelState {
+    let mut model = loading_model(backend);
+    model.on_event(InferenceEvent::Loaded {
         file: model_file("model.gguf"),
         result,
     });
-    playground
+    model
 }
 
 /// A page with each section of `pane`, so that a test finds each control of the pane.
-fn page_with(pane: &GeneralPane, playground: &PlaygroundPane, installed: &[ModelFile]) -> Page {
+fn page_with(pane: &GeneralPane, model: &SuggestionModelState, installed: &[ModelFile]) -> Page {
     let translations = english();
     let mut shown = pane.page(Vec::new(), &translations);
     shown.sections.extend([
         pane.copied_text_section(&translations),
         pane.writer_section(&translations),
         pane.preparation_section(&translations),
-        pane.model_section(playground, installed, &translations),
+        pane.model_section(model, installed, &translations),
     ]);
     shown
 }
 
 fn default_page(pane: &GeneralPane) -> Page {
-    page_with(pane, &PlaygroundPane::new(), &[])
+    page_with(pane, &SuggestionModelState::new(), &[])
 }
 
 fn row(page: &Page, id: &str) -> Row {
@@ -181,7 +181,7 @@ fn text_line(page: &Page, id: &str) -> TextLine {
 }
 
 fn action_for(pane: &GeneralPane, input: &SettingsInput) -> Option<GeneralAction> {
-    pane.action_for(input, &PlaygroundPane::new(), &[])
+    pane.action_for(input, &SuggestionModelState::new(), &[])
 }
 
 fn typo_rule_switch() -> Row {
@@ -293,7 +293,7 @@ fn language_settings(ui_language: Option<UiLanguage>) -> Settings {
 fn select_language(pane: &mut GeneralPane, ui_language: Option<UiLanguage>) -> GeneralOutcome {
     pane.on_action(
         GeneralAction::SelectUiLanguage(ui_language),
-        &mut PlaygroundPane::with_backend(Backend::Cpu),
+        &mut SuggestionModelState::with_backend(Backend::Cpu),
     )
 }
 
@@ -507,14 +507,14 @@ fn reset_gives_the_first_start_settings_and_keeps_the_suggestion_model() {
         setup: Setup::Finished,
         ..settings(Backend::Cpu)
     });
-    let mut playground = PlaygroundPane::with_backend(Backend::Cpu);
+    let mut model = SuggestionModelState::with_backend(Backend::Cpu);
     let first_start = Settings {
         backend: Backend::Vulkan,
         setup: Setup::Needed,
         ..Settings::default()
     };
 
-    let outcome = pane.reset(first_start.clone(), &mut playground);
+    let outcome = pane.reset(first_start.clone(), &mut model);
 
     let expected = Settings {
         suggestion_model: Some(model_file("model.gguf")),
@@ -529,9 +529,9 @@ fn reset_gives_the_first_start_settings_and_keeps_the_suggestion_model() {
 #[test]
 fn reset_keeps_the_backend_of_a_platform_with_one_backend() {
     let mut pane = GeneralPane::new(Settings::default()).with_platform_backend(Backend::Metal);
-    let mut playground = PlaygroundPane::with_backend(Backend::Metal);
+    let mut model = SuggestionModelState::with_backend(Backend::Metal);
 
-    pane.reset(settings(Backend::Cpu), &mut playground);
+    pane.reset(settings(Backend::Cpu), &mut model);
 
     assert_eq!(pane.settings().backend, Backend::Metal);
 }
@@ -542,9 +542,9 @@ fn finish_of_the_setup_keeps_it_finished() {
         setup: Setup::Needed,
         ..Settings::default()
     });
-    let mut playground = PlaygroundPane::with_backend(Backend::Cpu);
+    let mut model = SuggestionModelState::with_backend(Backend::Cpu);
 
-    let outcome = pane.on_action(GeneralAction::FinishSetup, &mut playground);
+    let outcome = pane.on_action(GeneralAction::FinishSetup, &mut model);
 
     assert_eq!(
         outcome.settings.map(|settings| settings.setup),
@@ -583,10 +583,10 @@ fn notes_example_menu_selects_the_example_of_the_notes() {
 #[test]
 fn pick_of_an_example_writes_its_notes_in_the_language_of_the_pane() {
     let mut pane = GeneralPane::new(Settings::default()).with_system_language(UiLanguage::Spanish);
-    let mut playground = PlaygroundPane::with_backend(Backend::Cpu);
-    let action = pane.action_for(&picked(NOTES_EXAMPLE, 4), &playground, &[]);
+    let mut model = SuggestionModelState::with_backend(Backend::Cpu);
+    let action = pane.action_for(&picked(NOTES_EXAMPLE, 4), &model, &[]);
 
-    let outcome = pane.on_action(action.expect("the menu picks an example"), &mut playground);
+    let outcome = pane.on_action(action.expect("the menu picks an example"), &mut model);
 
     assert_eq!(
         outcome.settings.map(|settings| settings.writer_notes),
@@ -599,9 +599,9 @@ fn pick_of_an_example_writes_its_notes_in_the_language_of_the_pane() {
 #[test]
 fn own_notes_entry_picks_nothing() {
     let pane = GeneralPane::new(notes_settings("I am a nurse."));
-    let playground = PlaygroundPane::with_backend(Backend::Cpu);
+    let model = SuggestionModelState::with_backend(Backend::Cpu);
 
-    let action = pane.action_for(&picked(NOTES_EXAMPLE, 0), &playground, &[]);
+    let action = pane.action_for(&picked(NOTES_EXAMPLE, 0), &model, &[]);
 
     assert_eq!(action, None);
 }
@@ -657,7 +657,11 @@ fn preparation_section_shows_the_preparation_switch() {
 fn model_section_shows_the_model_menu_and_then_the_backend_menu() {
     let pane = GeneralPane::new(settings(Backend::Vulkan));
 
-    let shown = pane.model_section(&PlaygroundPane::with_backend(Backend::Vulkan), &[], &english());
+    let shown = pane.model_section(
+        &SuggestionModelState::with_backend(Backend::Vulkan),
+        &[],
+        &english(),
+    );
 
     assert_eq!(
         shown,
@@ -741,7 +745,7 @@ fn menu_shows_each_saved_backend_as_its_own_choice() {
 fn pane_with_a_platform_backend_hides_the_menu() {
     let pane = GeneralPane::new(settings(Backend::Cpu)).with_platform_backend(Backend::Metal);
 
-    let shown = page_with(&pane, &loading_playground(Backend::Metal), &[]);
+    let shown = page_with(&pane, &loading_model(Backend::Metal), &[]);
 
     assert_eq!(shown.row(BACKEND), None);
 }
@@ -899,7 +903,11 @@ fn picking_a_suggestion_model_selects_it() {
     let pane = GeneralPane::new(Settings::default());
     let installed = [model_file("other.gguf"), model_file("model.gguf")];
 
-    let action = pane.action_for(&picked(SUGGESTION_MODEL, 2), &PlaygroundPane::new(), &installed);
+    let action = pane.action_for(
+        &picked(SUGGESTION_MODEL, 2),
+        &SuggestionModelState::new(),
+        &installed,
+    );
 
     assert_eq!(
         action,
@@ -913,7 +921,7 @@ fn picking_the_placeholder_model_does_nothing() {
 
     let action = pane.action_for(
         &picked(SUGGESTION_MODEL, 0),
-        &PlaygroundPane::new(),
+        &SuggestionModelState::new(),
         &[model_file("model.gguf")],
     );
 
@@ -946,7 +954,7 @@ fn editing_the_writer_name_keeps_it() {
 
     let outcome = pane.on_action(
         GeneralAction::EditWriterName(WriterName("Sara Novak".to_owned())),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     assert_eq!(outcome, settings_outcome(name_settings));
@@ -957,7 +965,7 @@ fn name_field_shows_the_edited_writer_name() {
     let mut pane = GeneralPane::new(Settings::default());
     pane.on_action(
         GeneralAction::EditWriterName(WriterName("Sara Novak".to_owned())),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let shown = text_line(&default_page(&pane), WRITER_NAME).text;
@@ -993,13 +1001,13 @@ fn input_for_a_control_of_another_pane_is_not_for_this_pane() {
 }
 
 #[test]
-fn selecting_a_suggestion_model_loads_it_in_the_playground() {
+fn selecting_a_suggestion_model_loads_it() {
     let mut pane = GeneralPane::new(Settings::default());
-    let mut playground = PlaygroundPane::new();
+    let mut model = SuggestionModelState::new();
 
     let outcome = pane.on_action(
         GeneralAction::SelectSuggestionModel(model_file("model.gguf")),
-        &mut playground,
+        &mut model,
     );
 
     assert_eq!(
@@ -1017,9 +1025,9 @@ fn selecting_a_suggestion_model_loads_it_in_the_playground() {
 #[test]
 fn selecting_a_backend_keeps_it() {
     let mut pane = GeneralPane::new(settings(Backend::Cpu));
-    let mut playground = PlaygroundPane::with_backend(Backend::Cpu);
+    let mut model = SuggestionModelState::with_backend(Backend::Cpu);
 
-    let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Cuda), &mut playground);
+    let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Cuda), &mut model);
 
     assert_eq!(
         (outcome, pane.settings()),
@@ -1036,9 +1044,9 @@ fn selecting_a_backend_keeps_it() {
 #[test]
 fn selecting_a_backend_loads_the_selected_model_on_it() {
     let mut pane = GeneralPane::new(settings(Backend::Cpu));
-    let mut playground = loaded_playground(Backend::Cpu, Ok(()));
+    let mut model = loaded_model(Backend::Cpu, Ok(()));
 
-    let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Vulkan), &mut playground);
+    let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Vulkan), &mut model);
 
     assert_eq!(
         outcome.request,
@@ -1052,9 +1060,9 @@ fn selecting_a_backend_loads_the_selected_model_on_it() {
 #[test]
 fn selecting_the_current_backend_does_nothing() {
     let mut pane = GeneralPane::new(settings(Backend::Vulkan));
-    let mut playground = loaded_playground(Backend::Vulkan, Ok(()));
+    let mut model = loaded_model(Backend::Vulkan, Ok(()));
 
-    let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Vulkan), &mut playground);
+    let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Vulkan), &mut model);
 
     assert_eq!(outcome, GeneralOutcome::default());
 }
@@ -1062,9 +1070,9 @@ fn selecting_the_current_backend_does_nothing() {
 #[test]
 fn selecting_a_backend_while_the_model_loads_does_nothing() {
     let mut pane = GeneralPane::new(settings(Backend::Cpu));
-    let mut playground = loading_playground(Backend::Cpu);
+    let mut model = loading_model(Backend::Cpu);
 
-    let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Vulkan), &mut playground);
+    let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Vulkan), &mut model);
 
     assert_eq!(
         (outcome, pane.settings()),
@@ -1076,7 +1084,7 @@ fn selecting_a_backend_while_the_model_loads_does_nothing() {
 fn loading_model_locks_the_backend_menu() {
     let pane = GeneralPane::new(settings(Backend::Cuda));
 
-    let shown = page_with(&pane, &loading_playground(Backend::Cuda), &[]);
+    let shown = page_with(&pane, &loading_model(Backend::Cuda), &[]);
 
     assert!(!picker(&shown, BACKEND).is_enabled);
 }
@@ -1087,7 +1095,7 @@ fn model_too_large_for_the_gpu_tells_what_to_do() {
 
     let shown = page_with(
         &pane,
-        &loaded_playground(Backend::Vulkan, Err(InferenceError::ModelTooLarge)),
+        &loaded_model(Backend::Vulkan, Err(InferenceError::ModelTooLarge)),
         &[model_file("model.gguf")],
     );
 
@@ -1148,7 +1156,7 @@ fn language_menu_comes_first_and_the_autostart_switch_after_it() {
 fn enabling_autostart_turns_the_switch_on() {
     let mut pane = autostart_pane(false);
 
-    let outcome = pane.on_action(GeneralAction::EnableAutostart, &mut PlaygroundPane::new());
+    let outcome = pane.on_action(GeneralAction::EnableAutostart, &mut SuggestionModelState::new());
 
     let is_on = switch(&default_page(&pane), AUTOSTART).is_on;
     assert_eq!((outcome, is_on), (GeneralOutcome::default(), true));
@@ -1158,7 +1166,7 @@ fn enabling_autostart_turns_the_switch_on() {
 fn disabling_autostart_turns_the_switch_off() {
     let mut pane = autostart_pane(true);
 
-    pane.on_action(GeneralAction::DisableAutostart, &mut PlaygroundPane::new());
+    pane.on_action(GeneralAction::DisableAutostart, &mut SuggestionModelState::new());
 
     assert!(!switch(&default_page(&pane), AUTOSTART).is_on);
 }
@@ -1168,19 +1176,19 @@ fn switch_shows_the_kept_state_when_the_os_refuses_a_change() {
     let mut pane = GeneralPane::new(Settings::default())
         .with_autostart(Box::new(RefusingAutostart { is_enabled: false }));
 
-    pane.on_action(GeneralAction::EnableAutostart, &mut PlaygroundPane::new());
+    pane.on_action(GeneralAction::EnableAutostart, &mut SuggestionModelState::new());
 
     assert!(!switch(&default_page(&pane), AUTOSTART).is_on);
 }
 
 #[test]
-fn suggestion_model_menu_shows_the_model_that_the_playground_selected() {
+fn suggestion_model_menu_shows_the_selected_model() {
     let other = model_file("other.gguf");
     let pane = GeneralPane::new(suggestion_settings(None));
 
     let shown = page_with(
         &pane,
-        &loaded_playground(Backend::Cpu, Ok(())),
+        &loaded_model(Backend::Cpu, Ok(())),
         &[other, model_file("model.gguf")],
     );
 
@@ -1195,11 +1203,7 @@ fn suggestion_model_menu_shows_the_model_that_the_playground_selected() {
 fn suggestion_model_menu_locks_and_shows_status_while_the_model_loads() {
     let pane = GeneralPane::new(suggestion_settings(None));
 
-    let shown = page_with(
-        &pane,
-        &loading_playground(Backend::Cpu),
-        &[model_file("model.gguf")],
-    );
+    let shown = page_with(&pane, &loading_model(Backend::Cpu), &[model_file("model.gguf")]);
 
     let menu = picker(&shown, SUGGESTION_MODEL);
     assert_eq!(
@@ -1218,7 +1222,7 @@ fn suggestion_model_menu_locks_and_shows_status_while_the_model_loads() {
 fn loaded_model_becomes_the_suggestion_model() {
     let mut pane = GeneralPane::new(suggestion_settings(None));
 
-    let settings = pane.keep_suggestion_model(&loaded_playground(Backend::Cpu, Ok(())));
+    let settings = pane.keep_suggestion_model(&loaded_model(Backend::Cpu, Ok(())));
 
     assert_eq!(
         (settings, pane.settings()),
@@ -1233,33 +1237,32 @@ fn loaded_model_becomes_the_suggestion_model() {
 fn loading_the_saved_suggestion_model_again_keeps_nothing() {
     let mut pane = GeneralPane::new(suggestion_settings(Some(model_file("model.gguf"))));
 
-    let settings = pane.keep_suggestion_model(&loaded_playground(Backend::Cpu, Ok(())));
+    let settings = pane.keep_suggestion_model(&loaded_model(Backend::Cpu, Ok(())));
 
     assert_eq!(settings, None);
 }
 
 #[test]
 fn model_that_did_not_load_is_not_kept() {
-    let playgrounds = [
-        loading_playground(Backend::Cpu),
-        loaded_playground(Backend::Cpu, Err(InferenceError::ModelInvalid)),
+    let models = [
+        loading_model(Backend::Cpu),
+        loaded_model(Backend::Cpu, Err(InferenceError::ModelInvalid)),
     ];
 
-    let kept = playgrounds
-        .map(|playground| GeneralPane::new(suggestion_settings(None)).keep_suggestion_model(&playground));
+    let kept = models.map(|model| GeneralPane::new(suggestion_settings(None)).keep_suggestion_model(&model));
 
     assert_eq!(kept, [None, None]);
 }
 
 #[test]
-fn suggestion_model_loads_in_the_playground() {
+fn saved_suggestion_model_loads() {
     let pane = GeneralPane::new(suggestion_settings(Some(model_file("model.gguf"))));
-    let mut playground = PlaygroundPane::new();
+    let mut model = SuggestionModelState::new();
 
-    let request = pane.load_suggestion_model(&mut playground);
+    let request = pane.load_suggestion_model(&mut model);
 
     assert_eq!(
-        (request, playground.is_busy()),
+        (request, model.is_loading()),
         (
             Some(InferenceRequest::Load {
                 file: model_file("model.gguf"),
@@ -1273,10 +1276,10 @@ fn suggestion_model_loads_in_the_playground() {
 #[test]
 fn unloaded_model_stays_the_suggestion_model() {
     let mut pane = GeneralPane::new(suggestion_settings(Some(model_file("model.gguf"))));
-    let mut playground = loaded_playground(Backend::Cpu, Ok(()));
-    playground.unload_model(StopReason::Paused);
+    let mut model = loaded_model(Backend::Cpu, Ok(()));
+    model.unload_model(StopReason::Paused);
 
-    let settings = pane.keep_suggestion_model(&playground);
+    let settings = pane.keep_suggestion_model(&model);
 
     assert_eq!(
         (settings, pane.settings()),
@@ -1285,14 +1288,14 @@ fn unloaded_model_stays_the_suggestion_model() {
 }
 
 #[test]
-fn unloading_the_suggestion_model_unloads_the_model_of_the_playground() {
+fn unloading_the_suggestion_model_unloads_the_loaded_model() {
     let pane = GeneralPane::new(suggestion_settings(Some(model_file("model.gguf"))));
-    let mut playground = loaded_playground(Backend::Cpu, Ok(()));
+    let mut model = loaded_model(Backend::Cpu, Ok(()));
 
-    let request = pane.unload_suggestion_model(&mut playground, StopReason::EnergySaver);
+    let request = pane.unload_suggestion_model(&mut model, StopReason::EnergySaver);
 
     assert_eq!(
-        (request, playground.loaded_model()),
+        (request, model.loaded_model()),
         (Some(InferenceRequest::Unload), None)
     );
 }
@@ -1300,11 +1303,11 @@ fn unloading_the_suggestion_model_unloads_the_model_of_the_playground() {
 #[test]
 fn unloading_before_any_load_selects_the_saved_model_without_a_load() {
     let pane = GeneralPane::new(suggestion_settings(Some(model_file("model.gguf"))));
-    let mut playground = PlaygroundPane::with_backend(Backend::Cpu);
+    let mut model = SuggestionModelState::with_backend(Backend::Cpu);
 
-    let request = pane.unload_suggestion_model(&mut playground, StopReason::EnergySaver);
+    let request = pane.unload_suggestion_model(&mut model, StopReason::EnergySaver);
 
-    let shown = page_with(&pane, &playground, &[model_file("model.gguf")]);
+    let shown = page_with(&pane, &model, &[model_file("model.gguf")]);
     let menu = picker(&shown, SUGGESTION_MODEL);
     assert_eq!(
         (request, menu.choices, menu.selected),
@@ -1315,10 +1318,10 @@ fn unloading_before_any_load_selects_the_saved_model_without_a_load() {
 #[test]
 fn unloaded_suggestion_model_loads_again() {
     let pane = GeneralPane::new(suggestion_settings(Some(model_file("model.gguf"))));
-    let mut playground = loaded_playground(Backend::Cpu, Ok(()));
-    playground.unload_model(StopReason::Paused);
+    let mut model = loaded_model(Backend::Cpu, Ok(()));
+    model.unload_model(StopReason::Paused);
 
-    let request = pane.load_suggestion_model(&mut playground);
+    let request = pane.load_suggestion_model(&mut model);
 
     assert_eq!(
         request,
@@ -1332,11 +1335,11 @@ fn unloaded_suggestion_model_loads_again() {
 #[test]
 fn no_suggestion_model_loads_nothing() {
     let pane = GeneralPane::new(suggestion_settings(None));
-    let mut playground = PlaygroundPane::new();
+    let mut model = SuggestionModelState::new();
 
-    let request = pane.load_suggestion_model(&mut playground);
+    let request = pane.load_suggestion_model(&mut model);
 
-    assert_eq!((request, playground.is_busy()), (None, false));
+    assert_eq!((request, model.is_loading()), (None, false));
 }
 
 #[test]
@@ -1387,7 +1390,7 @@ fn allowing_the_clipboard_keeps_it_and_turns_the_switch_on() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchClipboard(ClipboardAccess::Allowed),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&default_page(&pane), CLIPBOARD).is_on;
@@ -1406,7 +1409,7 @@ fn denying_the_clipboard_keeps_it_and_turns_the_switch_off() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchClipboard(ClipboardAccess::Denied),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&default_page(&pane), CLIPBOARD).is_on;
@@ -1425,7 +1428,7 @@ fn choosing_the_current_clipboard_access_does_nothing() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchClipboard(ClipboardAccess::Allowed),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     assert_eq!(outcome, GeneralOutcome::default());
@@ -1437,7 +1440,7 @@ fn preparing_on_focus_keeps_it_and_turns_the_switch_on() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchPreparation(PromptPreparation::OnFocus),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&default_page(&pane), PREPARATION).is_on;
@@ -1456,7 +1459,7 @@ fn preparing_on_the_first_key_keeps_it_and_turns_the_switch_off() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchPreparation(PromptPreparation::OnFirstKey),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&default_page(&pane), PREPARATION).is_on;
@@ -1475,7 +1478,7 @@ fn choosing_the_current_preparation_does_nothing() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchPreparation(PromptPreparation::OnFocus),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     assert_eq!(outcome, GeneralOutcome::default());
@@ -1487,7 +1490,7 @@ fn showing_word_by_word_keeps_it_and_turns_the_switch_on() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchDisplay(SuggestionDisplay::WordByWord),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&default_page(&pane), DISPLAY).is_on;
@@ -1506,7 +1509,7 @@ fn showing_when_complete_keeps_it_and_turns_the_switch_off() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchDisplay(SuggestionDisplay::WhenComplete),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&default_page(&pane), DISPLAY).is_on;
@@ -1525,7 +1528,7 @@ fn choosing_the_current_suggestion_display_does_nothing() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchDisplay(SuggestionDisplay::WordByWord),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     assert_eq!(outcome, GeneralOutcome::default());
@@ -1537,7 +1540,7 @@ fn suggesting_on_typos_keeps_it_and_turns_the_switch_off() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchTypoRule(TypoRule::Suggest),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&typo_page(&pane), TYPO_RULE).is_on;
@@ -1553,7 +1556,7 @@ fn hiding_suggestions_on_typos_keeps_it_and_turns_the_switch_on() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchTypoRule(TypoRule::HideSuggestions),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&typo_page(&pane), TYPO_RULE).is_on;
@@ -1566,7 +1569,7 @@ fn leaving_typos_keeps_it_and_turns_the_fix_switch_off() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchTypoFix(TypoFix::Off),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&typo_page(&pane), TYPO_FIX).is_on;
@@ -1586,7 +1589,7 @@ fn fixing_typos_keeps_it_and_turns_the_fix_switch_on() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchTypoFix(TypoFix::Offer),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&typo_page(&pane), TYPO_FIX).is_on;
@@ -1617,7 +1620,7 @@ fn choosing_the_current_typo_rule_does_nothing() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchTypoRule(TypoRule::HideSuggestions),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     assert_eq!(outcome, GeneralOutcome::default());
@@ -1632,7 +1635,7 @@ fn stopping_at_the_end_of_a_sentence_keeps_it_and_turns_the_switch_on() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchSentenceEnd(SentenceEnd::Stop),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let shown = row(&default_page(&pane), SENTENCE_END);
@@ -1651,7 +1654,7 @@ fn continuing_after_a_sentence_keeps_it_and_turns_the_switch_off() {
 
     let outcome = pane.on_action(
         GeneralAction::SwitchSentenceEnd(SentenceEnd::Continue),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let is_on = switch(&default_page(&pane), SENTENCE_END).is_on;
@@ -1685,7 +1688,7 @@ fn selecting_a_suggestion_length_keeps_it_and_selects_its_entry() {
 
     let outcome = pane.on_action(
         GeneralAction::SelectSuggestionLength(SuggestionLength::VeryShort),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     let selected = picker(&default_page(&pane), LENGTH).selected;
@@ -1702,7 +1705,7 @@ fn selecting_the_current_suggestion_length_does_nothing() {
 
     let outcome = pane.on_action(
         GeneralAction::SelectSuggestionLength(SuggestionLength::Medium),
-        &mut PlaygroundPane::new(),
+        &mut SuggestionModelState::new(),
     );
 
     assert_eq!(outcome, GeneralOutcome::default());

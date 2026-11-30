@@ -12,7 +12,7 @@ use crate::settings::{
     SuggestionLength, TypoFix, TypoRule, WriterName, WriterNotes,
 };
 use crate::settings_window::controls::{MenuText, picker, replace_if_changed};
-use crate::settings_window::playground::{PlaygroundAction, PlaygroundPane};
+use crate::settings_window::suggestion_model::SuggestionModelState;
 use crate::settings_window::view::{
     Button, ChoiceText, ControlId, Message, Note, NoteTone, Page, PageIcon, Picker, Row, RowIcon, Section,
     SettingsInput, Switch, TextArea, TextLine,
@@ -112,13 +112,13 @@ const BACKEND_CHOICES: [(Backend, &str); 3] = [
 /// ```
 /// use typealike_core::settings_window::general::{GeneralAction, GeneralPane};
 /// use typealike_core::inference::Backend;
-/// use typealike_core::settings_window::playground::PlaygroundPane;
+/// use typealike_core::settings_window::suggestion_model::SuggestionModelState;
 /// use typealike_core::settings::Settings;
 ///
 /// let mut pane = GeneralPane::new(Settings::default());
-/// let mut playground = PlaygroundPane::with_backend(Backend::Cpu);
+/// let mut model = SuggestionModelState::with_backend(Backend::Cpu);
 ///
-/// let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Vulkan), &mut playground);
+/// let outcome = pane.on_action(GeneralAction::SelectBackend(Backend::Vulkan), &mut model);
 ///
 /// assert_eq!(outcome.settings.map(|settings| settings.backend), Some(Backend::Vulkan));
 /// ```
@@ -229,8 +229,8 @@ impl GeneralPane {
 
     /// Gives the pane the settings of the `first_start`. The suggestion model stays, because a
     /// reset keeps the downloaded models. A platform with one backend keeps it. Else the backend of
-    /// the first start runs the models, and `playground` loads its model again on that backend.
-    pub fn reset(&mut self, first_start: Settings, playground: &mut PlaygroundPane) -> GeneralOutcome {
+    /// the first start runs the models, and `model` loads again on that backend.
+    pub fn reset(&mut self, first_start: Settings, model: &mut SuggestionModelState) -> GeneralOutcome {
         let backend = first_start.backend;
         self.settings = Settings {
             suggestion_model: self.settings.suggestion_model.take(),
@@ -238,7 +238,7 @@ impl GeneralPane {
             ..first_start
         };
         let outcome = if self.has_backend_menu {
-            self.select_backend(backend, playground)
+            self.select_backend(backend, model)
         } else {
             GeneralOutcome::default()
         };
@@ -248,31 +248,31 @@ impl GeneralPane {
         }
     }
 
-    /// Selects the saved suggestion model in `playground`, so that it loads when TypeAlike starts.
+    /// Selects the saved suggestion model in `model`, so that it loads when TypeAlike starts.
     /// Returns the request to send, if any.
-    pub fn load_suggestion_model(&self, playground: &mut PlaygroundPane) -> Option<InferenceRequest> {
+    pub fn load_suggestion_model(&self, model: &mut SuggestionModelState) -> Option<InferenceRequest> {
         let file = self.settings.suggestion_model.clone()?;
-        playground.on_action(PlaygroundAction::SelectModel(file))
+        model.select_model(file)
     }
 
-    /// Keeps the model of `playground` unloaded while `reason` applies. When `playground` has no
-    /// model, it selects the saved suggestion model without a load, so that the panes show it.
-    /// Returns the request to send, if any.
+    /// Keeps `model` unloaded while `reason` applies. When `model` has no selected model, it
+    /// selects the saved suggestion model without a load, so that the panes show it. Returns the
+    /// request to send, if any.
     pub fn unload_suggestion_model(
         &self,
-        playground: &mut PlaygroundPane,
+        model: &mut SuggestionModelState,
         reason: StopReason,
     ) -> Option<InferenceRequest> {
         if let Some(file) = self.settings.suggestion_model.clone() {
-            playground.select_unloaded_model(file, reason);
+            model.select_unloaded_model(file, reason);
         }
-        playground.unload_model(reason)
+        model.unload_model(reason)
     }
 
-    /// Makes the model that `playground` loaded the suggestion model for the next runs. Returns
-    /// the settings to keep, when they changed.
-    pub fn keep_suggestion_model(&mut self, playground: &PlaygroundPane) -> Option<Settings> {
-        let loaded = playground.loaded_model()?;
+    /// Makes the model that `model` loaded the suggestion model for the next runs. Returns the
+    /// settings to keep, when they changed.
+    pub fn keep_suggestion_model(&mut self, model: &SuggestionModelState) -> Option<Settings> {
+        let loaded = model.loaded_model()?;
         if self.settings.suggestion_model.as_ref() == Some(loaded) {
             return None;
         }
@@ -280,11 +280,11 @@ impl GeneralPane {
         Some(self.settings.clone())
     }
 
-    /// Handles a user action. The Playground pane `playground` loads the model that the user
-    /// picks, and loads its model again when the backend changes.
-    pub fn on_action(&mut self, action: GeneralAction, playground: &mut PlaygroundPane) -> GeneralOutcome {
+    /// Handles a user action. `model` loads the model that the user picks, and loads again when
+    /// the backend changes.
+    pub fn on_action(&mut self, action: GeneralAction, model: &mut SuggestionModelState) -> GeneralOutcome {
         match action {
-            GeneralAction::SelectBackend(backend) => self.select_backend(backend, playground),
+            GeneralAction::SelectBackend(backend) => self.select_backend(backend, model),
             GeneralAction::EnableAutostart => self.change_autostart(|autostart| autostart.enable()),
             GeneralAction::DisableAutostart => self.change_autostart(|autostart| autostart.disable()),
             GeneralAction::EditWriterName(name) => {
@@ -318,7 +318,7 @@ impl GeneralPane {
             }
             GeneralAction::SelectSuggestionModel(file) => GeneralOutcome {
                 settings: None,
-                request: playground.on_action(PlaygroundAction::SelectModel(file)),
+                request: model.select_model(file),
             },
             GeneralAction::SelectUiLanguage(ui_language) => self.select_language(ui_language),
             GeneralAction::FinishSetup => {
@@ -327,19 +327,19 @@ impl GeneralPane {
         }
     }
 
-    /// Returns the action of `input`, when `input` is for a control of the pane. `playground`
-    /// and the downloaded `installed` model files give the entries of the suggestion model menu.
+    /// Returns the action of `input`, when `input` is for a control of the pane. `model` and the
+    /// downloaded `installed` model files give the entries of the suggestion model menu.
     #[must_use]
     pub fn action_for(
         &self,
         input: &SettingsInput,
-        playground: &PlaygroundPane,
+        model: &SuggestionModelState,
         installed: &[ModelFile],
     ) -> Option<GeneralAction> {
         match input {
             SettingsInput::Toggled { id, is_on } => action_for_switch(id.as_str(), *is_on),
             SettingsInput::Picked { id, index } => {
-                self.action_for_pick(id.as_str(), *index, playground, installed)
+                self.action_for_pick(id.as_str(), *index, model, installed)
             }
             SettingsInput::Edited { id, text } => match id.as_str() {
                 WRITER_NAME => Some(GeneralAction::EditWriterName(WriterName(text.clone()))),
@@ -468,48 +468,44 @@ impl GeneralPane {
     }
 
     /// Returns the section of the suggestion model menu and the backend menu, for the Models page.
-    /// `playground` gives the load state of the selected model, and the downloaded `installed`
-    /// model files give the entries of the model menu.
+    /// `model` gives the load state of the selected model, and the downloaded `installed` model
+    /// files give the entries of the model menu.
     #[must_use]
     pub fn model_section(
         &self,
-        playground: &PlaygroundPane,
+        model: &SuggestionModelState,
         installed: &[ModelFile],
         translations: &Translations,
     ) -> Section {
         let backend = self
             .has_backend_menu
-            .then(|| Row::Picker(self.backend_picker(playground, translations)));
+            .then(|| Row::Picker(self.backend_picker(model, translations)));
         Section::new(
-            iter::once(Self::suggestion_model_row(playground, installed, translations))
+            iter::once(Self::suggestion_model_row(model, installed, translations))
                 .chain(backend)
                 .collect(),
         )
     }
 
-    /// Returns the section of the suggestion model menu alone, for the setup. `playground` gives
-    /// the load state of the selected model, and the downloaded `installed` model files give the
+    /// Returns the section of the suggestion model menu alone, for the setup. `model` gives the
+    /// load state of the selected model, and the downloaded `installed` model files give the
     /// entries of the menu.
     #[must_use]
     pub fn suggestion_model_section(
         &self,
-        playground: &PlaygroundPane,
+        model: &SuggestionModelState,
         installed: &[ModelFile],
         translations: &Translations,
     ) -> Section {
-        Section::new(vec![Self::suggestion_model_row(
-            playground,
-            installed,
-            translations,
-        )])
+        Section::new(vec![Self::suggestion_model_row(model, installed, translations)])
     }
 
     fn suggestion_model_row(
-        playground: &PlaygroundPane,
+        model: &SuggestionModelState,
         installed: &[ModelFile],
         translations: &Translations,
     ) -> Row {
-        Row::Picker(playground.model_picker(
+        Row::Picker(model.model_picker(
             installed,
             ControlId::new(SUGGESTION_MODEL),
             translations.text("models-model-description"),
@@ -558,15 +554,15 @@ impl GeneralPane {
     }
 
     /// Returns the section of the backend menu, for the setup, when the pane has the menu.
-    /// `playground` gives whether the menu is enabled.
+    /// `model` gives whether the menu is enabled.
     #[must_use]
     pub fn backend_section(
         &self,
-        playground: &PlaygroundPane,
+        model: &SuggestionModelState,
         translations: &Translations,
     ) -> Option<Section> {
         self.has_backend_menu
-            .then(|| Section::new(vec![Row::Picker(self.backend_picker(playground, translations))]))
+            .then(|| Section::new(vec![Row::Picker(self.backend_picker(model, translations))]))
     }
 
     fn suggestion_section(&self, translations: &Translations) -> Section {
@@ -607,14 +603,14 @@ impl GeneralPane {
         iter::once(typo_rule).chain(typo_fix).collect()
     }
 
-    fn select_backend(&mut self, backend: Backend, playground: &mut PlaygroundPane) -> GeneralOutcome {
-        if backend == self.settings.backend || playground.is_busy() {
+    fn select_backend(&mut self, backend: Backend, model: &mut SuggestionModelState) -> GeneralOutcome {
+        if backend == self.settings.backend || model.is_loading() {
             return GeneralOutcome::default();
         }
         self.settings.backend = backend;
         GeneralOutcome {
             settings: Some(self.settings.clone()),
-            request: playground.change_backend(backend),
+            request: model.change_backend(backend),
         }
     }
 
@@ -660,7 +656,7 @@ impl GeneralPane {
         &self,
         id: &str,
         index: usize,
-        playground: &PlaygroundPane,
+        model: &SuggestionModelState,
         installed: &[ModelFile],
     ) -> Option<GeneralAction> {
         match id {
@@ -671,7 +667,7 @@ impl GeneralPane {
             BACKEND if self.has_backend_menu => BACKEND_CHOICES
                 .get(index)
                 .map(|&(backend, _)| GeneralAction::SelectBackend(backend)),
-            SUGGESTION_MODEL => playground
+            SUGGESTION_MODEL => model
                 .model_at(installed, index)
                 .map(GeneralAction::SelectSuggestionModel),
             NOTES_EXAMPLE => index
@@ -727,7 +723,7 @@ impl GeneralPane {
         }
     }
 
-    fn backend_picker(&self, playground: &PlaygroundPane, translations: &Translations) -> Picker {
+    fn backend_picker(&self, model: &SuggestionModelState, translations: &Translations) -> Picker {
         let text = MenuText {
             id: BACKEND,
             icon: RowIcon::Chip,
@@ -735,7 +731,7 @@ impl GeneralPane {
             description: "models-hardware-description",
         };
         Picker {
-            is_enabled: !playground.is_busy(),
+            is_enabled: !model.is_loading(),
             ..picker(text, &BACKEND_CHOICES, self.settings.backend, translations)
         }
     }

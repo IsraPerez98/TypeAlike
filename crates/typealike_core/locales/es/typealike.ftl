@@ -81,7 +81,7 @@ languages-error-server = TypeAlike no puede obtener el diccionario ahora. Intén
 languages-error-storage = TypeAlike no puede guardar el diccionario en este equipo. Asegúrate de que el disco tenga espacio libre.
 languages-typos-heading = Erratas
 
-## The menu of the suggestion model and its status, in the General, Models and Playground panes.
+## The menu of the suggestion model and its status, in the Models pane. Before the first download, the note “model-needed” can also show on the General pane.
 
 model-menu = Modelo de sugerencias
 model-menu-select = Selecciona un modelo
@@ -103,18 +103,6 @@ model-error-no-model = Primero selecciona un modelo.
 model-error-text-too-long = El texto es demasiado largo para este modelo. Usa un texto más corto.
 model-error-failed = TypeAlike no pudo escribir una sugerencia. Inténtalo de nuevo.
 model-error-superseded = TypeAlike detuvo esta sugerencia para escribir una más reciente.
-
-## The Playground pane of the settings window. $seconds is the time that the model took to write the suggestion, with two digits after the decimal separator, such as 0.42.
-
-playground-title = Zona de pruebas
-playground-summary = Selecciona un modelo y escribe el comienzo de una oración para ver qué sugiere el modelo.
-playground-text = Texto
-playground-text-placeholder = Escribe el comienzo de una oración
-playground-suggest = Mostrar sugerencia
-playground-output = Sugerencia
-playground-writing = Escribiendo una sugerencia…
-playground-nothing-added = El modelo no tiene una sugerencia para este texto. Escribe más palabras y vuelve a intentarlo.
-playground-time = Escrita en { $seconds } segundos
 
 ## The Models pane of the settings window. $developer is the company that made a model, such as Google. $owner is the account on Hugging Face that shares a model. $query is the text that the user searched for.
 

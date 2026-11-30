@@ -8,9 +8,7 @@ use std::cell::RefCell;
 use std::sync::mpsc;
 
 use typealike_core::app::BadgeMenu;
-use typealike_core::controller::{
-    BackendChoice, Controller, Delivery, PlaygroundPage, Services, Shell, Startup, Timer,
-};
+use typealike_core::controller::{BackendChoice, Controller, Delivery, Services, Shell, Startup, Timer};
 use typealike_core::desktop::EnergySaver;
 use typealike_core::key::{BadgeClickFilter, Disposition, HeldKey, ReleaseFilter};
 use typealike_core::settings::Settings;
@@ -205,7 +203,6 @@ fn read_startup(front_app_watch: Option<&FrontAppWatch>) -> Startup {
         full_screen: front_app.full_screen,
         ui_language: ui_language(),
         tray: TrayPlace::NotificationArea,
-        playground: PlaygroundPage::of_build(),
     }
 }
 

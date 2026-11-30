@@ -14,7 +14,6 @@ use crate::settings_window::general::{
     BACKEND, CLIPBOARD, PREPARATION, SUGGESTION_MODEL, UI_LANGUAGE, WRITER_NAME,
 };
 use crate::settings_window::models::SEARCH;
-use crate::settings_window::playground::MODEL;
 use crate::settings_window::screen_text::SCREEN_TEXT;
 use crate::settings_window::view::{ControlId, PageIcon, Row, SettingsInput, SettingsView};
 use crate::test_support::{mail_app, suggestion_app, suggestion_site, writing_rule_breaks};
@@ -180,10 +179,10 @@ fn pick_that_does_nothing_renders_settings() {
 }
 
 #[test]
-fn playground_load_keeps_suggestion_model() {
-    let mut harness = Harness::with_playground_page(Settings::default());
+fn picked_model_that_loads_becomes_the_suggestion_model() {
+    let mut harness = Harness::new(Settings::default());
     harness.install(model_file());
-    harness.pick(MODEL, 1);
+    harness.pick(SUGGESTION_MODEL, 1);
 
     harness.answer(loaded());
 
@@ -191,7 +190,7 @@ fn playground_load_keeps_suggestion_model() {
 }
 
 #[test]
-fn playground_answer_renders_settings() {
+fn model_load_answer_renders_settings() {
     let mut harness = Harness::new(suggestion_settings());
 
     harness.answer(loaded());
@@ -568,18 +567,6 @@ fn settings_of_the_general_pane_show_on_the_page_of_their_topic() {
             Some("Models"),
             Some("Models")
         ]
-    );
-}
-
-#[test]
-fn playground_pane_shows_last_in_a_build_with_the_playground() {
-    let mut harness = Harness::with_playground_page(Settings::default());
-
-    let view = harness.shown_settings();
-
-    assert_eq!(
-        view.pages.last().map(|page| page.title.as_str()),
-        Some("Playground")
     );
 }
 

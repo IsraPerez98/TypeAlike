@@ -5,7 +5,6 @@ TypeAlike gives system-wide inline autocomplete: ghost text at the caret in any 
 ## Commands
 
 - `cargo run`: the app (default member `crates/typealike`, bin `TypeAlike`).
-- `cargo run --features playground`: the settings window then shows the Playground pane last, where a developer tries the suggestion model. A release build has no Playground pane (`PlaygroundPage::of_build`).
 - One test: `cargo test -p typealike_core NAME`.
 - Before each commit, run the CI checks. All must pass:
   - `cargo fmt --all --check`

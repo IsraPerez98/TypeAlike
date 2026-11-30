@@ -20,8 +20,6 @@ cuda = ["typealike_llm/cuda"]
 # Puts a private copy of the Windows App Runtime next to the program, so TypeAlike runs without
 # the installed runtime and also on Windows 10. The Windows installers use it. It adds about 30 MB.
 self-contained = ["dep:windows-reactor-setup"]
-# Shows the Playground pane in the settings window, where a developer tries the model.
-playground = ["typealike_core/playground"]
 # Writes what the user types, the screen text, the prompts and the suggestions to
 # `suggestions.jsonl` in the data folder, when that file exists at start. Only for a local build
 # that debugs the suggestions: the release builds leave it out.
