@@ -51,7 +51,13 @@ There are two kinds of UI:
 
 ## Components
 
-- **Setup window.** A window of its own for the first start: the picture of the step (a Fluent color icon on Windows, an SF Symbol on macOS), the title, a body only when the rows do not tell what the step is for, the rows of the settings window and a footer with a dot for each step, Back and Next. A step slides in with a short fade, and only fades when the OS reduces motion. A demo shows a suggestion as it shows at the caret. The window has a fixed size in the center of the screen, and each step fits in it without a scroll bar. No logo and no brand color.
+- **Setup window.** A window of its own for the first start: the picture of the step, the title, a body only when the rows do not tell what the step is for, the rows of the settings window and a footer with Back and Next.
+  - The welcome step shows the app icon. The ready step shows a large check when the model is ready, and the picture of the model while the model downloads or is missing. The check lands when the model becomes ready. Each step between them belongs to a chapter: it shows a smaller picture (a Fluent color icon on Windows, an SF Symbol in the system color of its chapter on macOS) and the chapter name in small secondary text above the title.
+  - The footer has a dot for each step of a chapter, and in the middle the state of the model download: a symbol and one or two lines of secondary text.
+  - The first opening while TypeAlike runs plays an intro of about 1 s: the app icon lands on a soft spring, then the texts, the demo and the rows rise and fade in one after the other, the footer fades in, and the demo types last. Any key or click shows the final frame at once. With reduced motion, the step is static.
+  - A new step slides in, and its parts fade in and rise one after the other, 40 ms apart. When the OS reduces motion, a step only fades in.
+  - A demo shows a suggestion as it shows at the caret.
+  - The window has a fixed size in the center of the screen, and each step fits in it without a scroll bar. No brand color and no gradient.
 - **Rows of the settings window.** Core gives each page as sections and rows (`settings_window::view`). Each platform has one renderer for each kind of row: switch, picker, text area, text line, text field, item, note, loading text, message and link. A link is a quiet button with no card, for an option that most users do not need. A new setting needs no platform code.
 - **Suggestion.** Inline text after the caret. It never takes the focus or a click, and it hides at once when the caret moves or the focus changes.
 - **Card below the caret.** The end of the typed word, then the suggestion, when text follows the caret on its line.

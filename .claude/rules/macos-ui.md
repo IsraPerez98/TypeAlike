@@ -20,6 +20,7 @@ Source: developer.apple.com/design/human-interface-guidelines (design-principles
 - Standard controls carry their own radii. A custom shape nests concentric with the corners of its container.
 - Control size: default 28×28 pt, min 20×20 pt. Padding about 12 pt around bezeled elements, about 24 pt around borderless ones.
 - No critical controls or info at the bottom edge of a window. People often move it offscreen.
+- Exception: the setup window. Its footer holds Back, Next and the state of the model download, as the assistants of macOS do.
 
 ## Materials
 - Liquid Glass = functional layer only (bars, sidebars, menus, popovers). Standard AppKit components adopt it automatically. Never in the content layer, never stacked.

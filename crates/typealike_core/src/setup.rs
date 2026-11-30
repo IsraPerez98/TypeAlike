@@ -1,15 +1,13 @@
 //! The setup: a window that shows when TypeAlike starts for the first time and after a reset of
-//! the settings, until the user finishes it. It tells what TypeAlike does, lets the user pick the
-//! languages that they write (only where the user picks the languages), asks for the name and the
-//! notes of the user, lets the user pick what suggestions use, asks for the permissions of the
-//! OS, downloads the model, and lets the user pick how suggestions work. Its rows are the rows of
-//! the settings window, so each platform renders them as in the settings window and sends back
-//! each [`SettingsInput`].
+//! the settings, until the user finishes it. It tells what TypeAlike does, lets the user pick what
+//! suggestions use, asks for the permissions of the OS, starts the model download, lets the user
+//! pick the languages that they write (only where the user picks the languages), asks for the name
+//! and the notes of the user, and lets the user pick how suggestions work. The download runs while
+//! the user goes on, and the footer shows its state. Its rows are the rows of the settings window,
+//! so each platform renders them as in the settings window and sends back each [`SettingsInput`].
 //!
 //! After the setup, the same window shows only the permission step when TypeAlike lacks a
 //! permission.
-
-use std::iter;
 
 use crate::desktop::{Permission, PermissionState};
 use crate::engine::split_next_part;
@@ -20,12 +18,14 @@ use crate::settings::{
 };
 use crate::settings_window::general::{CLIPBOARD, GeneralAction, GeneralPane};
 use crate::settings_window::languages::LanguagesPane;
-use crate::settings_window::models::ModelsPane;
+use crate::settings_window::models::{ModelDownload, ModelsPane, percent_argument};
 use crate::settings_window::permissions::permission_row;
 use crate::settings_window::personalization::HISTORY;
 use crate::settings_window::screen_text::SCREEN_TEXT;
 use crate::settings_window::suggestion_model::SuggestionModelState;
-use crate::settings_window::view::{Button, ControlId, Row, RowIcon, Section, SettingsInput, Switch};
+use crate::settings_window::view::{
+    Button, ControlId, Permille, Row, RowIcon, Section, SettingsInput, Switch,
+};
 
 const BACK: &str = "setup-back";
 const NEXT: &str = "setup-next";
@@ -39,7 +39,8 @@ pub struct SetupView {
     pub window_title: String,
     /// The step that the window shows. Each platform shows the picture of the step above its title.
     pub step: SetupStep,
-    /// Which step of how many the window shows, or `None` for a setup with only one step.
+    /// Which step of the steps between the welcome step and the last step the window shows, or
+    /// `None` on the welcome step, on the last step and in a setup with only one step.
     pub progress: Option<StepProgress>,
     /// The title of the step, in sentence case.
     pub title: String,
@@ -60,6 +61,56 @@ pub struct SetupView {
     pub next: Button,
     /// The language of the texts.
     pub language: UiLanguage,
+    /// Whether the step plays the intro: only the welcome step of a full setup, the first time
+    /// that the setup opens while TypeAlike runs.
+    pub opening: Opening,
+    /// The name of the chapter of the step, in small text above the title. The welcome step, the
+    /// last step and the setup with only the permission step have none.
+    pub chapter: Option<String>,
+    /// The status of the model download in the footer, or `None` when the step shows none.
+    pub download: Option<DownloadLine>,
+    /// Whether TypeAlike can write suggestions when the setup ends, only on the last step.
+    pub ready: Option<ReadyState>,
+}
+
+/// Whether TypeAlike can write suggestions at the end of the setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadyState {
+    /// A model is on the computer.
+    Ready,
+    /// No model is on the computer, but a model downloads.
+    Downloading,
+    /// No model is on the computer, and no model downloads.
+    ModelMissing,
+}
+
+/// Whether the welcome step plays the intro when the setup window opens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Opening {
+    /// The parts of the step show one after the other, then the demo types.
+    Intro,
+    /// The step shows at once.
+    Plain,
+}
+
+/// The status line of the model download in the footer of the setup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadLine {
+    /// The state, which gives the symbol before the text.
+    pub state: DownloadState,
+    /// The text of the line.
+    pub text: String,
+}
+
+/// The state of the model download that the footer line shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadState {
+    /// The model downloads, and this much of its file arrived.
+    Running(Permille),
+    /// The first model download of the setup finished.
+    Finished,
+    /// The model download failed.
+    Failed,
 }
 
 /// A step of the setup. The order of the variants is the order of the setup.
@@ -67,22 +118,26 @@ pub struct SetupView {
 pub enum SetupStep {
     /// What TypeAlike does.
     Welcome,
+    /// What suggestions can use: the earlier writing, the copied text and the screen text. It
+    /// comes before the permission step, which asks for the screen capture only while the screen
+    /// text is on.
+    Sources,
+    /// The permissions of the OS: Accessibility, which suggestions need, and the screen capture for
+    /// the OCR. Only an OS that asks the user for Accessibility has this step. It comes before the
+    /// model step, because the screen capture asks to quit TypeAlike, which stops a download.
+    Permission,
+    /// The model download, which goes on while the user does the next steps.
+    Model,
     /// The languages that the user writes. Only a platform where the user picks the languages has
     /// this step.
     Languages,
     /// The name and the notes of the user.
     About,
-    /// What suggestions can use: the earlier writing, the copied text and the screen text.
-    Sources,
-    /// The permissions of the OS: Accessibility, which suggestions need, and the screen capture for
-    /// the OCR. Only an OS that asks the user for Accessibility has this step.
-    Permission,
-    /// The download of the model.
-    Model,
     /// How suggestions work: the settings of the Suggestions page. It comes after the model step,
     /// because the backend of that step limits the suggestion length.
     Suggestions,
-    /// Where to try TypeAlike, where its icon is, and the switch that starts it at login.
+    /// Where to try TypeAlike, where its icon is, and the switch that starts it at login. Without a
+    /// model and a download, it also shows the model that TypeAlike recommends.
     Ready,
 }
 
@@ -185,17 +240,26 @@ pub(crate) struct SetupFlow {
     step: SetupStep,
     model_choice: ModelChoice,
     is_autostart_on: bool,
+    opening: Opening,
+    has_downloaded_first_model: bool,
 }
 
 impl SetupFlow {
-    /// A setup at its first step.
-    pub(crate) fn new() -> Self {
+    /// A setup at its first step, which plays the intro with [`Opening::Intro`].
+    pub(crate) fn new(opening: Opening) -> Self {
         Self {
             scope: SetupScope::Full,
             step: SetupStep::Welcome,
             model_choice: ModelChoice::Recommended,
             is_autostart_on: true,
+            opening,
+            has_downloaded_first_model: false,
         }
+    }
+
+    /// Keeps that the first model download finished while the setup shows.
+    pub(crate) fn on_first_model_downloaded(&mut self) {
+        self.has_downloaded_first_model = true;
     }
 
     /// A setup with only the permission step, which asks again for a permission that TypeAlike
@@ -204,7 +268,7 @@ impl SetupFlow {
         Self {
             scope: SetupScope::Permission,
             step: SetupStep::Permission,
-            ..Self::new()
+            ..Self::new(Opening::Plain)
         }
     }
 
@@ -242,6 +306,7 @@ impl SetupFlow {
     fn go_to(&mut self, step: SetupStep) {
         self.step = step;
         self.model_choice = ModelChoice::Recommended;
+        self.opening = Opening::Plain;
     }
 
     /// What the next button does on the last step.
@@ -255,9 +320,9 @@ impl SetupFlow {
         }
     }
 
-    /// The steps of the setup: the welcome, the languages only where the user picks them, the
-    /// steps about the user, then the permission step only on an OS that asks for the
-    /// Accessibility permission, the model, how suggestions work, and the last step. A setup with
+    /// The steps of the setup: the welcome, what suggestions use, the permission step only on an
+    /// OS that asks for the Accessibility permission, the model, the languages only where the user
+    /// picks them, the name and the notes, how suggestions work, and the last step. A setup with
     /// only the permission step has no other step.
     fn steps(&self, context: &SetupContext<'_>) -> Vec<SetupStep> {
         if self.scope == SetupScope::Permission {
@@ -272,11 +337,12 @@ impl SetupFlow {
             .iter()
             .any(|&(permission, _)| permission == Permission::Accessibility)
             .then_some(SetupStep::Permission);
-        iter::once(SetupStep::Welcome)
-            .chain(languages)
-            .chain([SetupStep::About, SetupStep::Sources])
+        [SetupStep::Welcome, SetupStep::Sources]
+            .into_iter()
             .chain(permission)
-            .chain([SetupStep::Model, SetupStep::Suggestions, SetupStep::Ready])
+            .chain([SetupStep::Model])
+            .chain(languages)
+            .chain([SetupStep::About, SetupStep::Suggestions, SetupStep::Ready])
             .collect()
     }
 
@@ -285,8 +351,6 @@ impl SetupFlow {
         let translations = context.translations;
         let steps = self.steps(context);
         let index = step_index(&steps, self.step);
-        let number = index + 1;
-        let count = steps.len();
         let step_content = match self.step {
             SetupStep::Welcome => welcome(context),
             SetupStep::Languages => languages(context),
@@ -314,17 +378,7 @@ impl SetupFlow {
         SetupView {
             window_title: translations.text("setup-window-title"),
             step: self.step,
-            progress: (count > 1).then(|| StepProgress {
-                number,
-                count,
-                text: translations.text_with(
-                    "setup-progress",
-                    &[
-                        ("number", count_argument(number)),
-                        ("count", count_argument(count)),
-                    ],
-                ),
-            }),
+            progress: self.progress(&steps, translations),
             title: translations.text(step_content.title),
             body: step_content.body.map(|body| translations.text(body)),
             demo: step_content.demo,
@@ -333,7 +387,72 @@ impl SetupFlow {
             back: (index > 0).then(|| button(BACK, "setup-back", true, translations)),
             next: button(NEXT, next_label, can_continue(self.step, context), translations),
             language: translations.language(),
+            opening: self.opening,
+            chapter: self.chapter().map(|chapter| translations.text(chapter)),
+            download: self.download_line(context),
+            ready: (self.step == SetupStep::Ready).then(|| ready_state(context)),
         }
+    }
+
+    /// The message of the chapter name of the step that shows. Only a full setup has chapters.
+    fn chapter(&self) -> Option<&'static str> {
+        match self.scope {
+            SetupScope::Full => chapter(self.step),
+            SetupScope::Permission => None,
+        }
+    }
+
+    /// Which step of the `steps` with a chapter shows, or `None` for a step without a chapter.
+    fn progress(&self, steps: &[SetupStep], translations: &Translations) -> Option<StepProgress> {
+        self.chapter()?;
+        let chapter_steps: Vec<SetupStep> = steps
+            .iter()
+            .copied()
+            .filter(|&step| chapter(step).is_some())
+            .collect();
+        let number = step_index(&chapter_steps, self.step) + 1;
+        let count = chapter_steps.len();
+        Some(StepProgress {
+            number,
+            count,
+            text: translations.text_with(
+                "setup-progress",
+                &[
+                    ("number", count_argument(number)),
+                    ("count", count_argument(count)),
+                ],
+            ),
+        })
+    }
+
+    /// The footer line of the model download: its progress while a model downloads, its failure
+    /// on the steps between the model step and the last step, or the end of the first model
+    /// download of the setup. The model step and the setup with only the permission step show no
+    /// line. The last step without a model shows the row of the model in its place.
+    fn download_line(&self, context: &SetupContext<'_>) -> Option<DownloadLine> {
+        let translations = context.translations;
+        if self.scope == SetupScope::Permission || self.step == SetupStep::Model {
+            return None;
+        }
+        let is_after_the_model_step = SetupStep::Model < self.step && self.step < SetupStep::Ready;
+        let (state, text) = match context.models.model_download() {
+            Some(ModelDownload::Running(progress)) => (
+                DownloadState::Running(progress),
+                translations.text_with(
+                    "setup-download-running",
+                    &[("percent", percent_argument(progress))],
+                ),
+            ),
+            Some(ModelDownload::Failed) if is_after_the_model_step && !has_model(context) => {
+                (DownloadState::Failed, translations.text("setup-download-failed"))
+            }
+            _ if self.has_downloaded_first_model && has_model(context) => (
+                DownloadState::Finished,
+                translations.text("setup-download-finished"),
+            ),
+            _ => return None,
+        };
+        Some(DownloadLine { state, text })
     }
 
     /// The step of the model, from top to bottom: the menu of the backend, the models, the menu
@@ -373,8 +492,21 @@ impl SetupFlow {
         }
     }
 
+    /// The last step. Without a model and a download, it shows the model that TypeAlike
+    /// recommends above the autostart switch.
     fn ready(&self, context: &SetupContext<'_>) -> StepContent {
         let translations = context.translations;
+        let (title, body, model) = match ready_state(context) {
+            ReadyState::Ready => ("setup-ready-title", "setup-ready-body", None),
+            ReadyState::Downloading => ("setup-almost-ready-title", "setup-almost-ready-body", None),
+            ReadyState::ModelMissing => {
+                let model = recommended_section(context).map(|section| Section {
+                    footer: None,
+                    ..section
+                });
+                ("setup-almost-ready-title", "setup-model-missing-body", model)
+            }
+        };
         let autostart = context.general.has_autostart().then(|| {
             Section::new(vec![Row::Switch(Switch {
                 id: ControlId::new(AUTOSTART),
@@ -390,10 +522,10 @@ impl SetupFlow {
             TrayPlace::MenuBar => "setup-tray-menu-bar",
         };
         StepContent {
-            body: Some("setup-ready-body"),
-            sections: autostart.into_iter().collect(),
+            body: Some(body),
+            sections: model.into_iter().chain(autostart).collect(),
             footnote: Some(translations.text(tray)),
-            ..StepContent::new("setup-ready-title")
+            ..StepContent::new(title)
         }
     }
 }
@@ -423,17 +555,43 @@ fn has_model(context: &SetupContext<'_>) -> bool {
     context.general.settings().suggestion_model.is_some() || !context.installed.is_empty()
 }
 
+fn is_downloading(context: &SetupContext<'_>) -> bool {
+    matches!(context.models.model_download(), Some(ModelDownload::Running(_)))
+}
+
+fn ready_state(context: &SetupContext<'_>) -> ReadyState {
+    if has_model(context) {
+        ReadyState::Ready
+    } else if is_downloading(context) {
+        ReadyState::Downloading
+    } else {
+        ReadyState::ModelMissing
+    }
+}
+
+/// The message of the name of the chapter of `step`. Only the steps between the welcome step and
+/// the last step have a chapter.
+fn chapter(step: SetupStep) -> Option<&'static str> {
+    match step {
+        SetupStep::Welcome | SetupStep::Ready => None,
+        SetupStep::Sources | SetupStep::Permission => Some("setup-chapter-privacy"),
+        SetupStep::Model => Some("setup-chapter-model"),
+        SetupStep::Languages | SetupStep::About => Some("setup-chapter-you"),
+        SetupStep::Suggestions => Some("setup-chapter-suggestions"),
+    }
+}
+
 /// The index of `step` in `steps`. A step that the OS does not have, such as the permission step,
 /// counts as the step before it.
 fn step_index(steps: &[SetupStep], step: SetupStep) -> usize {
     steps.iter().rposition(|&each| each <= step).unwrap_or(0)
 }
 
-/// Whether the user can go on from `step`: the model must be on the computer, so a download must
-/// finish, and the Accessibility permission must be given.
+/// Whether the user can go on from `step`: a model must be on the computer or download, and the
+/// Accessibility permission must be given.
 fn can_continue(step: SetupStep, context: &SetupContext<'_>) -> bool {
     match step {
-        SetupStep::Model => has_model(context),
+        SetupStep::Model | SetupStep::Ready => has_model(context) || is_downloading(context),
         SetupStep::Permission => context.permissions.iter().all(|&(permission, state)| {
             permission != Permission::Accessibility || state == PermissionState::Granted
         }),
@@ -441,8 +599,7 @@ fn can_continue(step: SetupStep, context: &SetupContext<'_>) -> bool {
         | SetupStep::Languages
         | SetupStep::About
         | SetupStep::Sources
-        | SetupStep::Suggestions
-        | SetupStep::Ready => true,
+        | SetupStep::Suggestions => true,
     }
 }
 

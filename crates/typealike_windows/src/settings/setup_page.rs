@@ -1,19 +1,23 @@
-//! The content of the setup window: the picture, the title and the body of the step, the demo of
-//! a suggestion, the sections of the step as on a settings page, a footnote, and a
-//! footer with the progress and the buttons. A new step slides in and the demo types its text,
-//! unless the animation effects of Windows are off. The window has a fixed size in the center of the
-//! main monitor, so the content of each step fits in it.
+//! The content of the setup window: the picture, the chapter name, the title and the body of the
+//! step, the demo of a suggestion, the sections of the step as on a settings page, a footnote, and
+//! a footer with the progress, the status of the model download and the buttons. The first opening
+//! of the setup while TypeAlike runs plays an intro. A new step slides in, its parts come in one
+//! after the other, and the demo types its text, unless the animation effects of Windows are off.
+//! A key press or a click shows all the parts at once. The window has a fixed size in the center of
+//! the main monitor, so the content of each step fits in it.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use typealike_core::settings_window::view::SettingsInput;
-use typealike_core::setup::{Demo, SetupView, StepProgress};
+use typealike_core::setup::{
+    Demo, DownloadLine, DownloadState, Opening, ReadyState, SetupStep, SetupView, StepProgress,
+};
 use windows_reactor::{
     AutomationHeadingLevel, Border, ButtonStyle, Component, ComponentContext, ComponentTimer, EncodedImage,
-    FontIcon, FontWeight, Grid, GridLength, HorizontalAlignment, Image, KeyedView, ScrollBarVisibility,
-    ScrollViewer, StackPanel, TextBlock, TextWrapping, ThemeBrush, Thickness, VerticalAlignment, View,
-    ViewContext, WindowBackdrop, WindowVisuals, keyed,
+    FontIcon, FontWeight, Grid, GridLength, HorizontalAlignment, Image, KeyEventInfo, KeyedView,
+    PointerEventInfo, RoutedCallback, ScrollBarVisibility, ScrollViewer, StackPanel, TextBlock, TextWrapping,
+    ThemeBrush, Thickness, VerticalAlignment, View, ViewContext, WindowBackdrop, WindowVisuals, keyed,
 };
 
 use super::fixed_window::{Size, WindowPlace, fix_size};
@@ -31,12 +35,17 @@ const WINDOW_SIZE: Size = Size {
 };
 const PICTURE_SIZE: f64 = 56.0;
 const GLYPH_SIZE: f64 = 48.0;
+/// The picture of a step of a chapter, smaller, so the chapter name fits above the title.
+const CHAPTER_PICTURE_SIZE: f64 = 40.0;
+const CHAPTER_GLYPH_SIZE: f64 = GLYPH_SIZE * CHAPTER_PICTURE_SIZE / PICTURE_SIZE;
 const TITLE_SIZE: f64 = 28.0;
 const BODY_SIZE: f64 = 14.0;
 const BODY_OPACITY: f64 = 0.8;
 const CONTENT_MAX_WIDTH: f64 = 560.0;
 const CONTENT_MARGIN: Thickness = Thickness::new(40.0, 32.0, 40.0, 32.0);
 const TITLE_MARGIN: Thickness = Thickness::new(0.0, 20.0, 0.0, 8.0);
+const CAPTION_MARGIN: Thickness = Thickness::new(0.0, 12.0, 0.0, 0.0);
+const TITLE_AFTER_CAPTION_MARGIN: Thickness = Thickness::new(0.0, 4.0, 0.0, 8.0);
 const BLOCK_MARGIN: Thickness = Thickness::new(0.0, 16.0, 0.0, 0.0);
 const SECTION_MARGIN: Thickness = Thickness::new(0.0, 12.0, 0.0, 0.0);
 const CARD_GAP: f64 = 4.0;
@@ -53,6 +62,12 @@ const STROKE: f64 = 1.0;
 const DEMO_COLUMN_GAP: f64 = 12.0;
 const FOOTER_PADDING: Thickness = Thickness::xy(24.0, 16.0);
 const FOOTER_GAP: f64 = 8.0;
+const LINE_GAP: f64 = 8.0;
+const LINE_GLYPH_SIZE: f64 = 14.0;
+const LINE_EXIT_TIME: Duration = Duration::from_millis(167);
+const DOWNLOAD_GLYPH: &str = "\u{E896}";
+const FINISHED_GLYPH: &str = "\u{E73E}";
+const FAILED_GLYPH: &str = "\u{E7BA}";
 const DOT_SIZE: f64 = 6.0;
 const DOT_GAP: f64 = 10.0;
 const PILL_WIDTH: f64 = 18.0;
@@ -63,6 +78,18 @@ const FADE_TIME: Duration = Duration::from_millis(200);
 /// The wait before a new step slides in. The step must exist on the screen first, because WinUI
 /// animates only a change of a shown element.
 const ENTER_DELAY: Duration = Duration::from_millis(40);
+const PART_GAP: Duration = Duration::from_millis(40);
+const PART_TIME: Duration = Duration::from_millis(250);
+const PART_RISE: f64 = 8.0;
+/// The wait for the open animation of the window before the intro starts.
+const INTRO_START: Duration = Duration::from_millis(150);
+const INTRO_TITLE_WAIT: Duration = Duration::from_millis(250);
+const INTRO_PART_GAP: Duration = Duration::from_millis(80);
+const INTRO_RISE: f64 = 16.0;
+/// The demo of the intro starts after the other parts, as its last beat.
+const INTRO_DEMO_WAIT: Duration = Duration::from_millis(1050);
+const LANDING_SCALE: f64 = 0.8;
+const LANDING_TIME: Duration = Duration::from_millis(333);
 const DEMO_START_WAIT: Duration = Duration::from_millis(600);
 const LETTER_WAIT: Duration = Duration::from_millis(35);
 const TYPED_WAIT: Duration = Duration::from_millis(400);
@@ -87,6 +114,12 @@ pub(super) enum SetupMessage {
     Row(RowMessage),
     /// The new step slides in.
     Enter,
+    /// The next part of the step shows.
+    RevealTick,
+    /// The user pressed a key or clicked, so all the parts show at once.
+    SkipIntro,
+    /// The check of the last step lands, after the model became ready while the step showed.
+    CheckLands,
     /// The demo shows its next frame.
     DemoTick,
     /// The time of a change of the step is over, and the buttons count again.
@@ -139,6 +172,125 @@ fn entrance(old: Option<&SetupView>, new: &SetupView, motion: Motion) -> Option<
         Some(_) if motion == Motion::Animated => Some(Entrance::FromStart),
         Some(_) | None => Some(Entrance::Entered),
     }
+}
+
+/// The check of the last step when the model becomes ready while the step shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckLanding {
+    /// The check is small and hidden for one render, because WinUI animates only a change of a
+    /// shown element.
+    Waiting,
+    /// The check shows at its size.
+    Landed,
+}
+
+/// Whether the check of `new` lands, because the model became ready while the last step showed.
+fn lands_check(old: Option<&SetupView>, new: &SetupView, motion: Motion) -> bool {
+    motion == Motion::Animated
+        && new.ready == Some(ReadyState::Ready)
+        && old.is_some_and(|old| old.step == new.step && old.ready != new.ready)
+}
+
+/// The step whose picture shows for `view`: the last step shows the picture of the model step
+/// until the model is ready.
+fn picture_step(view: &SetupView) -> SetupStep {
+    match view.ready {
+        Some(ReadyState::Downloading | ReadyState::ModelMissing) => SetupStep::Model,
+        Some(ReadyState::Ready) | None => view.step,
+    }
+}
+
+/// The pace of the entrance of the parts of a step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RevealTiming {
+    /// The first opening of the setup while TypeAlike runs: slower, with a longer rise, and the
+    /// footer as the last part.
+    Intro,
+    /// A change of the step.
+    Step,
+}
+
+impl RevealTiming {
+    /// The wait before the part at `index` shows, after the part before it.
+    fn wait_before(self, index: usize) -> Duration {
+        match (self, index) {
+            (Self::Step, 0) => ENTER_DELAY,
+            (Self::Step, _) => PART_GAP,
+            (Self::Intro, 0) => INTRO_START,
+            (Self::Intro, 1) => INTRO_TITLE_WAIT,
+            (Self::Intro, _) => INTRO_PART_GAP,
+        }
+    }
+
+    fn rise(self) -> f64 {
+        match self {
+            Self::Intro => INTRO_RISE,
+            Self::Step => PART_RISE,
+        }
+    }
+}
+
+/// How many parts of a step show, in reading order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Reveal {
+    timing: RevealTiming,
+    shown: usize,
+}
+
+impl Reveal {
+    /// The start of an entrance: no part shows, unless the window does not animate.
+    fn first(timing: RevealTiming, motion: Motion) -> Self {
+        match motion {
+            Motion::Animated => Self { timing, shown: 0 },
+            Motion::Still => Self::all(timing),
+        }
+    }
+
+    fn all(timing: RevealTiming) -> Self {
+        Self {
+            timing,
+            shown: usize::MAX,
+        }
+    }
+
+    /// How long to wait before the next of `count` parts shows, or `None` when all show.
+    fn wait(self, count: usize) -> Option<Duration> {
+        (self.shown < count).then(|| self.timing.wait_before(self.shown))
+    }
+
+    fn next(self) -> Self {
+        Self {
+            shown: self.shown.saturating_add(1),
+            ..self
+        }
+    }
+
+    fn shows(self, index: usize) -> bool {
+        index < self.shown
+    }
+}
+
+/// The key of the content of `step`, so that each step gets a new scroll viewer that starts at
+/// its top.
+fn step_key(step: SetupStep) -> String {
+    format!("{step:?}")
+}
+
+/// The number of parts of `view` that show one after the other: the picture, the chapter name,
+/// the title, the body, the demo, the sections and the footnote, when the step has them.
+fn part_count(view: &SetupView) -> usize {
+    [
+        true,
+        view.chapter.is_some(),
+        true,
+        view.body.is_some(),
+        view.demo.is_some(),
+        !view.sections.is_empty(),
+        view.footnote.is_some(),
+    ]
+    .into_iter()
+    .filter(|&has_part| has_part)
+    .count()
 }
 
 /// A frame of the demo of a suggestion.
@@ -214,8 +366,12 @@ pub(super) struct SetupPage {
     contrast: Contrast,
     motion: Motion,
     entrance: Entrance,
+    reveal: Reveal,
+    check: CheckLanding,
     demo: DemoFrame,
     entrance_timer: Option<ComponentTimer>,
+    reveal_timer: Option<ComponentTimer>,
+    check_timer: Option<ComponentTimer>,
     demo_timer: Option<ComponentTimer>,
     /// Runs while the step changes. Until it ends, the presses of buttons do not count.
     turn_timer: Option<ComponentTimer>,
@@ -223,6 +379,7 @@ pub(super) struct SetupPage {
 
 impl SetupPage {
     fn show(&mut self, view: SetupView, context: &ComponentContext<Self>) {
+        let is_first_view = self.view.is_none();
         let is_new_step = self.view.as_ref().is_none_or(|old| old.step != view.step);
         if is_new_step {
             self.motion = Motion::of_system();
@@ -235,10 +392,23 @@ impl SetupPage {
             self.entrance_timer =
                 (next != Entrance::Entered).then(|| context.set_timeout(ENTER_DELAY, SetupMessage::Enter));
         }
+        if lands_check(self.view.as_ref(), &view, self.motion) {
+            self.check = CheckLanding::Waiting;
+            self.check_timer = Some(context.set_timeout(ENTER_DELAY, SetupMessage::CheckLands));
+        }
         let has_demo = view.demo.is_some();
         let is_new_demo = self.view.as_ref().is_none_or(|old| old.demo != view.demo);
+        let opening = view.opening;
         self.typed.on_view(&view.sections);
         self.view = Some(view);
+        if is_new_step {
+            self.reveal = match (is_first_view, opening) {
+                (true, Opening::Intro) => Reveal::first(RevealTiming::Intro, self.motion),
+                (true, Opening::Plain) => Reveal::all(RevealTiming::Step),
+                (false, _) => Reveal::first(RevealTiming::Step, self.motion),
+            };
+            self.schedule_reveal(context);
+        }
         if is_new_step || is_new_demo {
             self.demo = DemoFrame::first(self.motion);
             self.demo_timer = None;
@@ -256,76 +426,130 @@ impl SetupPage {
     }
 
     fn schedule_demo(&mut self, context: &ComponentContext<Self>) {
-        self.demo_timer = self
-            .demo
-            .wait(self.demo_letters())
-            .map(|wait| context.set_timeout(wait, SetupMessage::DemoTick));
+        let wait = match (self.demo, self.reveal.timing) {
+            (DemoFrame::Waiting, RevealTiming::Intro) => Some(INTRO_DEMO_WAIT),
+            (frame, _) => frame.wait(self.demo_letters()),
+        };
+        self.demo_timer = wait.map(|wait| context.set_timeout(wait, SetupMessage::DemoTick));
+    }
+
+    /// The number of parts that the entrance shows one after the other. The intro shows the
+    /// footer last.
+    fn reveal_count(&self) -> usize {
+        let parts = self.view.as_ref().map_or(0, part_count);
+        match self.reveal.timing {
+            RevealTiming::Intro => parts + 1,
+            RevealTiming::Step => parts,
+        }
+    }
+
+    fn schedule_reveal(&mut self, context: &ComponentContext<Self>) {
+        self.reveal_timer = self
+            .reveal
+            .wait(self.reveal_count())
+            .map(|wait| context.set_timeout(wait, SetupMessage::RevealTick));
+    }
+
+    /// `content`, the part of the step at `index`, which fades in and rises to its place when the
+    /// entrance reaches it. The picture of the intro, and the check of the last step when the model
+    /// is `ready`, grow from a smaller size instead.
+    fn part(&self, index: usize, content: View, ready: Option<ReadyState>) -> Border {
+        let is_picture = index == 0;
+        let is_shown = self.reveal.shows(index) && !(is_picture && self.check == CheckLanding::Waiting);
+        let lands =
+            is_picture && (self.reveal.timing == RevealTiming::Intro || ready == Some(ReadyState::Ready));
+        let part = Border::new()
+            .opacity(if is_shown { 1.0 } else { 0.0 })
+            .content(content);
+        let part = match (lands, is_shown) {
+            (true, true) => part.horizontal_alignment(HorizontalAlignment::Left).scale(1.0),
+            (true, false) => part
+                .horizontal_alignment(HorizontalAlignment::Left)
+                .scale(LANDING_SCALE),
+            (false, true) => part.translation(0.0, 0.0),
+            (false, false) => part.translation(0.0, self.reveal.timing.rise()),
+        };
+        match self.motion {
+            Motion::Animated => part
+                .opacity_transition(PART_TIME)
+                .translation_transition(PART_TIME)
+                .scale_transition(LANDING_TIME),
+            Motion::Still => part,
+        }
     }
 
     /// The scrolling content of the step, which slides in from where its entrance says.
     fn step(&self, renderer: &Renderer<'_, '_, Self>, view: &SetupView) -> View {
-        let picture = keyed("picture", self.picture(view));
-        let title = keyed(
-            "title",
-            TextBlock::new()
-                .text(&view.title)
-                .font_size(TITLE_SIZE)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .text_wrapping(TextWrapping::Wrap)
-                .automation_heading_level(AutomationHeadingLevel::Level1)
-                .margin(TITLE_MARGIN),
-        );
+        let title_margin = if view.chapter.is_some() {
+            TITLE_AFTER_CAPTION_MARGIN
+        } else {
+            TITLE_MARGIN
+        };
+        let title = TextBlock::new()
+            .text(&view.title)
+            .font_size(TITLE_SIZE)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .text_wrapping(TextWrapping::Wrap)
+            .automation_heading_level(AutomationHeadingLevel::Level1)
+            .margin(title_margin);
+        let caption = view
+            .chapter
+            .as_ref()
+            .map(|chapter| ("caption", secondary_text(chapter).margin(CAPTION_MARGIN).into()));
         let body = view.body.as_ref().map(|body| {
-            keyed(
-                "body",
-                TextBlock::new()
-                    .text(body)
-                    .font_size(BODY_SIZE)
-                    .opacity(BODY_OPACITY)
-                    .text_wrapping(TextWrapping::Wrap),
-            )
+            let body = TextBlock::new()
+                .text(body)
+                .font_size(BODY_SIZE)
+                .opacity(BODY_OPACITY)
+                .text_wrapping(TextWrapping::Wrap);
+            ("body", body.into())
         });
         let demo = view.demo.as_ref().map(|demo| {
-            keyed(
-                "demo",
-                Border::new().margin(BLOCK_MARGIN).content(self.demo_view(demo)),
-            )
+            let demo = Border::new().margin(BLOCK_MARGIN).content(self.demo_view(demo));
+            ("demo", demo.into())
         });
-        let sections = view
-            .sections
-            .iter()
-            .enumerate()
-            .flat_map(|(index, section)| spaced_section(renderer, index, section));
+        let sections = (!view.sections.is_empty()).then(|| {
+            let sections = StackPanel::new().spacing(CARD_GAP).keyed_children(
+                view.sections
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, section)| spaced_section(renderer, index, section)),
+            );
+            ("sections", sections.into())
+        });
         let footnote = view
             .footnote
             .as_ref()
-            .map(|footnote| keyed("footnote", secondary_text(footnote).margin(BLOCK_MARGIN)));
+            .map(|footnote| ("footnote", secondary_text(footnote).margin(BLOCK_MARGIN).into()));
+        let parts: Vec<(&str, View)> = [
+            Some(("picture", self.picture(view))),
+            caption,
+            Some(("title", title.into())),
+        ]
+        .into_iter()
+        .chain([body, demo, sections, footnote])
+        .flatten()
+        .collect();
         let column = StackPanel::new()
             .spacing(CARD_GAP)
             .max_width(CONTENT_MAX_WIDTH)
             .keyed_children(
-                [picture, title]
+                parts
                     .into_iter()
-                    .chain(body)
-                    .chain(demo)
-                    .chain(sections)
-                    .chain(footnote),
+                    .enumerate()
+                    .map(|(index, (key, part))| keyed(key, self.part(index, part, view.ready))),
             );
         let scroll = ScrollViewer::new()
             .horizontal_scroll_bar_visibility(ScrollBarVisibility::Disabled)
             .content(Border::new().padding(CONTENT_MARGIN).content(column));
-        let (opacity, offset) = match self.entrance {
-            Entrance::FromEnd => (0.0, SLIDE_DISTANCE),
-            Entrance::FromStart => (0.0, -SLIDE_DISTANCE),
-            Entrance::Entered => (1.0, 0.0),
+        let offset = match self.entrance {
+            Entrance::FromEnd => SLIDE_DISTANCE,
+            Entrance::FromStart => -SLIDE_DISTANCE,
+            Entrance::Entered => 0.0,
         };
-        let slide = Border::new()
-            .opacity(opacity)
-            .translation(offset, 0.0)
-            .content(scroll);
+        let slide = Border::new().translation(offset, 0.0).content(scroll);
         match self.motion {
             Motion::Animated => slide
-                .opacity_transition(SLIDE_TIME)
                 .translation_transition(SLIDE_TIME)
                 .exit_fade(FADE_TIME)
                 .into(),
@@ -334,17 +558,23 @@ impl SetupPage {
     }
 
     /// The picture of the step for the contrast of the window.
+    /// The picture of a step of a chapter is smaller, so the chapter name fits above the title.
     fn picture(&self, view: &SetupView) -> View {
-        match setup_picture(view.step, self.contrast) {
+        let (picture_size, glyph_size) = if view.chapter.is_some() {
+            (CHAPTER_PICTURE_SIZE, CHAPTER_GLYPH_SIZE)
+        } else {
+            (PICTURE_SIZE, GLYPH_SIZE)
+        };
+        match setup_picture(picture_step(view), self.contrast) {
             SetupPicture::Bitmap(bitmap) => Image::new()
                 .source_data(EncodedImage::from_static(bitmap))
-                .width(PICTURE_SIZE)
-                .height(PICTURE_SIZE)
+                .width(picture_size)
+                .height(picture_size)
                 .horizontal_alignment(HorizontalAlignment::Left)
                 .into(),
             SetupPicture::Glyph(glyph) => FontIcon::new()
                 .glyph(glyph)
-                .font_size(GLYPH_SIZE)
+                .font_size(glyph_size)
                 .horizontal_alignment(HorizontalAlignment::Left)
                 .into(),
         }
@@ -422,8 +652,8 @@ impl SetupPage {
             .into()
     }
 
-    /// The bar at the bottom: the progress, then the back and the next buttons. A setup with only
-    /// one step shows no progress.
+    /// The bar at the bottom: the progress, the status of the model download, then the back and
+    /// the next buttons. A step without progress shows no dots. The intro shows the bar last.
     fn footer(&self, renderer: &Renderer<'_, '_, Self>, view: &SetupView) -> View {
         let back = view.back.as_ref().map(|back| {
             keyed(
@@ -443,6 +673,10 @@ impl SetupPage {
             .progress
             .as_ref()
             .map(|progress| keyed("progress", self.progress(progress).grid_column(0)));
+        let line = view
+            .download
+            .as_ref()
+            .map(|line| keyed(line_key(line.state), download_line(line).grid_column(1)));
         let bar = Grid::new()
             .columns([
                 GridLength::Auto,
@@ -451,19 +685,67 @@ impl SetupPage {
                 GridLength::Auto,
             ])
             .column_spacing(FOOTER_GAP)
-            .keyed_children(progress.into_iter().chain(back).chain([next]));
-        Border::new()
+            .keyed_children(progress.into_iter().chain(line).chain(back).chain([next]));
+        let is_shown = self.reveal.timing == RevealTiming::Step || self.reveal.shows(part_count(view));
+        let footer = Border::new()
             .background(ThemeBrush::CardBackground)
             .border_brush(ThemeBrush::CardStroke)
             .border_thickness(Thickness::new(0.0, STROKE, 0.0, 0.0))
             .padding(FOOTER_PADDING)
-            .content(bar)
-            .into()
+            .opacity(if is_shown { 1.0 } else { 0.0 })
+            .content(bar);
+        match self.motion {
+            Motion::Animated => footer.opacity_transition(PART_TIME).into(),
+            Motion::Still => footer.into(),
+        }
     }
 }
 
 fn is_press(message: &RowMessage) -> bool {
     matches!(message, RowMessage::Input(SettingsInput::Pressed(_)))
+}
+
+/// The key of the download line in `state`. A new state makes a new line, so the old one fades out.
+fn line_key(state: DownloadState) -> &'static str {
+    match state {
+        DownloadState::Running(_) => "line-running",
+        DownloadState::Finished => "line-finished",
+        DownloadState::Failed => "line-failed",
+    }
+}
+
+/// The status of the model download: a symbol and the text of core, which tells the state, so the
+/// symbol has no name for screen readers. A failure shows in the critical color.
+fn download_line(line: &DownloadLine) -> Border {
+    let glyph = match line.state {
+        DownloadState::Running(_) => DOWNLOAD_GLYPH,
+        DownloadState::Finished => FINISHED_GLYPH,
+        DownloadState::Failed => FAILED_GLYPH,
+    };
+    let icon = FontIcon::new()
+        .glyph(glyph)
+        .font_size(LINE_GLYPH_SIZE)
+        .grid_column(0)
+        .vertical_alignment(VerticalAlignment::Center);
+    let text = secondary_text(&line.text)
+        .grid_column(1)
+        .vertical_alignment(VerticalAlignment::Center);
+    let (icon, text) = match line.state {
+        DownloadState::Failed => (
+            icon.foreground(ThemeBrush::SystemCritical),
+            text.foreground(ThemeBrush::SystemCritical).opacity(1.0),
+        ),
+        DownloadState::Running(_) | DownloadState::Finished => (icon, text),
+    };
+    Border::new()
+        .vertical_alignment(VerticalAlignment::Center)
+        .exit_fade(LINE_EXIT_TIME)
+        .content(
+            Grid::new()
+                .columns([GridLength::Auto, GridLength::STAR])
+                .column_spacing(LINE_GAP)
+                .children((icon, text)),
+        )
 }
 
 impl SetupPage {
@@ -566,8 +848,12 @@ impl Component for SetupPage {
             contrast: SystemTheme::read().contrast,
             motion,
             entrance: Entrance::Entered,
+            reveal: Reveal::all(RevealTiming::Step),
+            check: CheckLanding::Landed,
             demo: DemoFrame::first(motion),
             entrance_timer: None,
+            reveal_timer: None,
+            check_timer: None,
             demo_timer: None,
             turn_timer: None,
         };
@@ -611,6 +897,18 @@ impl Component for SetupPage {
                 self.entrance = Entrance::Entered;
                 self.entrance_timer = None;
             }
+            SetupMessage::RevealTick => {
+                self.reveal = self.reveal.next();
+                self.schedule_reveal(context);
+            }
+            SetupMessage::SkipIntro => {
+                self.reveal_timer = None;
+                self.reveal = Reveal::all(self.reveal.timing);
+            }
+            SetupMessage::CheckLands => {
+                self.check = CheckLanding::Landed;
+                self.check_timer = None;
+            }
             SetupMessage::DemoTick => {
                 self.demo = self.demo.next(self.demo_letters());
                 self.schedule_demo(context);
@@ -631,20 +929,27 @@ impl Component for SetupPage {
             typed: &self.typed,
             app_icons: &self.app_icons,
         };
-        // The key of the step makes a new scroll viewer for each step, so each step starts at its
-        // top, and the step before fades out while the new one slides in.
-        let step_number = view.progress.as_ref().map_or(0, |progress| progress.number);
-        let step = keyed(step_number, self.step(&renderer, view));
+        let step = keyed(step_key(view.step), self.step(&renderer, view));
         let footer = keyed(
             "footer",
             Border::new().grid_row(1).content(self.footer(&renderer, view)),
         );
-        let root = Grid::new()
+        let grid = Grid::new()
             .rows([GridLength::STAR, GridLength::Auto])
             .keyed_children([
                 keyed("step", Grid::new().grid_row(0).keyed_children([step])),
                 footer,
             ]);
+        let sender = context.sender();
+        let skip_on_key = RoutedCallback::new(move |_: KeyEventInfo| {
+            // A closed page has nothing to skip, so a failed send needs nothing.
+            let _ = sender.send(SetupMessage::SkipIntro);
+            false
+        });
+        let root = Border::new()
+            .on_preview_key_down(skip_on_key)
+            .on_pointer_pressed(context.callback(|_: PointerEventInfo| SetupMessage::SkipIntro))
+            .content(grid);
         context.window_frame(view.window_title.as_str(), root)
     }
 }
@@ -659,7 +964,6 @@ impl Drop for SetupPage {
 mod tests {
     use super::*;
     use typealike_core::settings_window::view::ControlId;
-    use typealike_core::setup::SetupStep;
 
     fn view_at(step: SetupStep, number: usize) -> SetupView {
         SetupView {
@@ -682,6 +986,10 @@ mod tests {
                 is_enabled: true,
             },
             language: typealike_core::localization::UiLanguage::English,
+            opening: Opening::Plain,
+            chapter: None,
+            download: None,
+            ready: None,
         }
     }
 
@@ -772,6 +1080,103 @@ mod tests {
     #[test]
     fn demo_stops_when_the_key_typed_the_next_part() {
         assert_eq!(DemoFrame::Accepted.wait(2), None);
+    }
+
+    #[test]
+    fn revealed_parts_grow_one_at_each_tick() {
+        let mut reveal = Reveal::first(RevealTiming::Step, Motion::Animated);
+
+        let waits = [(); 4].map(|()| {
+            let wait = reveal.wait(3);
+            reveal = reveal.next();
+            wait
+        });
+
+        assert_eq!(
+            (waits, reveal.shows(2)),
+            ([Some(ENTER_DELAY), Some(PART_GAP), Some(PART_GAP), None], true)
+        );
+    }
+
+    #[test]
+    fn intro_waits_for_the_window_then_shows_the_title_after_the_picture() {
+        let waits = [0, 1, 2].map(|index| RevealTiming::Intro.wait_before(index));
+
+        assert_eq!(waits, [INTRO_START, INTRO_TITLE_WAIT, INTRO_PART_GAP]);
+    }
+
+    #[test]
+    fn still_window_reveals_all_parts_at_once() {
+        let reveal = Reveal::first(RevealTiming::Intro, Motion::Still);
+
+        assert_eq!((reveal.wait(8), reveal.shows(7)), (None, true));
+    }
+
+    #[test]
+    fn ready_step_shows_the_model_picture_until_the_model_is_ready() {
+        let views = [
+            ReadyState::Downloading,
+            ReadyState::ModelMissing,
+            ReadyState::Ready,
+        ]
+        .map(|ready| SetupView {
+            ready: Some(ready),
+            ..view_at(SetupStep::Ready, 5)
+        });
+
+        let steps = views.each_ref().map(picture_step);
+
+        assert_eq!(steps, [SetupStep::Model, SetupStep::Model, SetupStep::Ready]);
+    }
+
+    #[test]
+    fn check_lands_only_when_the_model_becomes_ready_on_the_ready_step() {
+        let downloading = SetupView {
+            ready: Some(ReadyState::Downloading),
+            ..view_at(SetupStep::Ready, 5)
+        };
+        let ready = SetupView {
+            ready: Some(ReadyState::Ready),
+            ..view_at(SetupStep::Ready, 5)
+        };
+
+        let lands = [
+            lands_check(Some(&downloading), &ready, Motion::Animated),
+            lands_check(Some(&ready), &ready, Motion::Animated),
+            lands_check(Some(&downloading), &ready, Motion::Still),
+        ];
+
+        assert_eq!(lands, [true, false, false]);
+    }
+
+    #[test]
+    fn each_step_has_its_own_key() {
+        let keys = [
+            SetupStep::Welcome,
+            SetupStep::Sources,
+            SetupStep::Permission,
+            SetupStep::Model,
+            SetupStep::Languages,
+            SetupStep::About,
+            SetupStep::Suggestions,
+            SetupStep::Ready,
+        ]
+        .map(step_key);
+
+        assert_eq!(
+            keys,
+            [
+                "Welcome",
+                "Sources",
+                "Permission",
+                "Model",
+                "Languages",
+                "About",
+                "Suggestions",
+                "Ready"
+            ]
+            .map(str::to_owned)
+        );
     }
 
     #[test]

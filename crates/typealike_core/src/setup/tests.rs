@@ -1,11 +1,12 @@
 //! The tests of the setup.
 
 use super::*;
-use crate::hub::{ByteSize, HubEvent, SizedFile};
+use crate::hub::{ByteSize, HubError, HubEvent, SizedFile};
 use crate::inference::{Backend, InferenceError};
 use crate::settings::{Autostart, Settings, SpellingSettings, TypoFix, TypoRule};
 use crate::settings_window::general::TYPO_FIX;
 use crate::settings_window::languages::{LanguageChoice, OsLanguages};
+use crate::settings_window::models::ModelsAction;
 use crate::settings_window::view::{Accessory, Item, PermissionRow};
 use crate::test_support::{english, model_file, toggled, writing_rule_breaks};
 
@@ -93,8 +94,8 @@ impl Fixture {
         self
     }
 
-    /// Presses the download button of the recommended model.
-    fn with_download(mut self) -> Self {
+    /// The action of the download button of the recommended model.
+    fn recommended_download(&self) -> ModelsAction {
         let backend = self.general.settings().backend;
         let Some(Row::Item(Item {
             accessory: Accessory::Download(download),
@@ -103,11 +104,28 @@ impl Fixture {
         else {
             panic!("the recommended model shows with its download button");
         };
-        let action =
-            self.models
-                .action_for(&SettingsInput::Pressed(download.id), backend, &self.translations);
         self.models
-            .on_action(action.expect("the button downloads the model"));
+            .action_for(&SettingsInput::Pressed(download.id), backend, &self.translations)
+            .expect("the button downloads the model")
+    }
+
+    /// Presses the download button of the recommended model.
+    fn with_download(mut self) -> Self {
+        let action = self.recommended_download();
+        self.models.on_action(action);
+        self
+    }
+
+    /// Presses the download button of the recommended model, and the download fails.
+    fn with_failed_download(mut self) -> Self {
+        let ModelsAction::Download(sized) = self.recommended_download() else {
+            panic!("the button downloads the model");
+        };
+        self.models.on_action(ModelsAction::Download(sized.clone()));
+        self.models.on_event(HubEvent::DownloadFinished {
+            file: sized.file,
+            result: Err(HubError::Offline),
+        });
         self
     }
 
@@ -140,7 +158,14 @@ impl Fixture {
 fn flow_at(step: SetupStep) -> SetupFlow {
     SetupFlow {
         step,
-        ..SetupFlow::new()
+        ..SetupFlow::new(Opening::Plain)
+    }
+}
+
+fn running_line() -> DownloadLine {
+    DownloadLine {
+        state: DownloadState::Running(Permille(0)),
+        text: "Downloading the model: 0%".to_owned(),
     }
 }
 
@@ -181,18 +206,14 @@ fn item_titles(view: &SetupView) -> Vec<&str> {
 fn welcome_shows_what_typealike_does_with_a_demo() {
     let fixture = Fixture::new();
 
-    let view = fixture.view(&SetupFlow::new());
+    let view = fixture.view(&SetupFlow::new(Opening::Plain));
 
     assert_eq!(
         view,
         SetupView {
             window_title: "TypeAlike setup".to_owned(),
             step: SetupStep::Welcome,
-            progress: Some(StepProgress {
-                number: 1,
-                count: 7,
-                text: "Step 1 of 7".to_owned(),
-            }),
+            progress: None,
             title: "Welcome to TypeAlike".to_owned(),
             body: Some("TypeAlike suggests the next words while you type, in any app. Press Tab to type the next word, or keep typing to ignore the suggestion.".to_owned()),
             demo: Some(Demo {
@@ -206,6 +227,10 @@ fn welcome_shows_what_typealike_does_with_a_demo() {
             back: None,
             next: button(NEXT, "Start setup", true),
             language: UiLanguage::English,
+            opening: Opening::Plain,
+            chapter: None,
+            download: None,
+            ready: None,
         }
     );
 }
@@ -218,7 +243,7 @@ fn demo_key_types_only_the_next_word_as_tab_does() {
             ..Fixture::new()
         };
         fixture
-            .view(&SetupFlow::new())
+            .view(&SetupFlow::new(Opening::Plain))
             .demo
             .map(|demo| (demo.next_part, demo.rest))
     });
@@ -242,12 +267,12 @@ fn os_that_asks_for_accessibility_adds_the_permission_step() {
 
     let counts = cases.map(|fixture| {
         fixture
-            .view(&SetupFlow::new())
+            .view(&flow_at(SetupStep::Sources))
             .progress
             .map(|progress| progress.count)
     });
 
-    assert_eq!(counts, [Some(7), Some(8)]);
+    assert_eq!(counts, [Some(5), Some(6)]);
 }
 
 #[test]
@@ -256,7 +281,7 @@ fn next_goes_through_each_step_in_order() {
         permissions: vec![(Permission::Accessibility, PermissionState::Granted)],
         ..Fixture::new().with_model()
     };
-    let mut flow = SetupFlow::new();
+    let mut flow = SetupFlow::new(Opening::Plain);
 
     let steps = [(); 7].map(|()| {
         fixture.act(&mut flow, SetupAction::Next);
@@ -266,11 +291,11 @@ fn next_goes_through_each_step_in_order() {
     assert_eq!(
         steps,
         [
-            SetupStep::Languages,
-            SetupStep::About,
             SetupStep::Sources,
             SetupStep::Permission,
             SetupStep::Model,
+            SetupStep::Languages,
+            SetupStep::About,
             SetupStep::Suggestions,
             SetupStep::Ready
         ]
@@ -278,9 +303,115 @@ fn next_goes_through_each_step_in_order() {
 }
 
 #[test]
+fn sources_and_the_permission_step_come_before_the_model_step() {
+    let fixture = Fixture {
+        permissions: vec![(Permission::Accessibility, PermissionState::Granted)],
+        ..Fixture::without_accessibility()
+    };
+    let mut flow = SetupFlow::new(Opening::Plain);
+
+    let steps = [(); 3].map(|()| {
+        fixture.act(&mut flow, SetupAction::Next);
+        fixture.view(&flow).step
+    });
+
+    assert_eq!(
+        steps,
+        [SetupStep::Sources, SetupStep::Permission, SetupStep::Model]
+    );
+}
+
+#[test]
+fn steps_about_the_user_come_after_the_model_step() {
+    let fixture = Fixture::new().with_model();
+    let mut flow = flow_at(SetupStep::Model);
+
+    let steps = [(); 3].map(|()| {
+        fixture.act(&mut flow, SetupAction::Next);
+        fixture.view(&flow).step
+    });
+
+    assert_eq!(
+        steps,
+        [SetupStep::Languages, SetupStep::About, SetupStep::Suggestions]
+    );
+}
+
+#[test]
+fn welcome_and_ready_steps_show_no_progress() {
+    let fixture = Fixture::new().with_model();
+
+    let progress = [SetupStep::Welcome, SetupStep::Ready].map(|step| fixture.view(&flow_at(step)).progress);
+
+    assert_eq!(progress, [None, None]);
+}
+
+#[test]
+fn progress_counts_only_the_steps_between_welcome_and_ready() {
+    let fixture = Fixture::new();
+
+    let progress = [SetupStep::Sources, SetupStep::Suggestions].map(|step| {
+        fixture
+            .view(&flow_at(step))
+            .progress
+            .map(|progress| (progress.number, progress.count, progress.text))
+    });
+
+    assert_eq!(
+        progress,
+        [
+            Some((1, 5, "Step 1 of 5".to_owned())),
+            Some((5, 5, "Step 5 of 5".to_owned()))
+        ]
+    );
+}
+
+#[test]
+fn each_step_between_welcome_and_ready_names_its_chapter() {
+    let fixture = Fixture::without_accessibility();
+
+    let chapters = [
+        SetupStep::Sources,
+        SetupStep::Permission,
+        SetupStep::Model,
+        SetupStep::Languages,
+        SetupStep::About,
+        SetupStep::Suggestions,
+    ]
+    .map(|step| fixture.view(&flow_at(step)).chapter);
+
+    assert_eq!(
+        chapters,
+        [
+            "Privacy",
+            "Privacy",
+            "Model",
+            "About you",
+            "About you",
+            "Suggestions"
+        ]
+        .map(|chapter| Some(chapter.to_owned()))
+    );
+}
+
+#[test]
+fn welcome_ready_and_the_permission_only_setup_have_no_chapter() {
+    let fixture = Fixture::without_accessibility();
+
+    let chapters = [
+        flow_at(SetupStep::Welcome),
+        flow_at(SetupStep::Ready),
+        SetupFlow::permission_only(),
+    ]
+    .map(|flow| fixture.view(&flow).chapter);
+
+    assert_eq!(chapters, [None, None, None]);
+}
+
+#[test]
 fn platform_whose_spelling_follows_the_os_skips_the_languages_step() {
-    let fixture = Fixture::new().with_os_languages();
-    let mut flow = SetupFlow::new();
+    let fixture = Fixture::new().with_os_languages().with_model();
+    let mut flow = flow_at(SetupStep::Model);
 
     fixture.act(&mut flow, SetupAction::Next);
 
@@ -290,18 +421,18 @@ fn platform_whose_spelling_follows_the_os_skips_the_languages_step() {
             view.step,
             view.progress.map(|progress| (progress.number, progress.count))
         ),
-        (SetupStep::About, Some((2, 6)))
+        (SetupStep::About, Some((3, 4)))
     );
 }
 
 #[test]
-fn back_from_the_about_step_goes_to_the_welcome_without_the_languages_step() {
+fn back_from_the_about_step_goes_to_the_model_step_without_the_languages_step() {
     let fixture = Fixture::new().with_os_languages();
     let mut flow = flow_at(SetupStep::About);
 
     fixture.act(&mut flow, SetupAction::Back);
 
-    assert_eq!(fixture.view(&flow).step, SetupStep::Welcome);
+    assert_eq!(fixture.view(&flow).step, SetupStep::Model);
 }
 
 #[test]
@@ -325,7 +456,7 @@ fn step_that_the_os_does_not_have_counts_as_the_step_before_it() {
 
     assert_eq!(
         progress.map(|progress| (progress.number, progress.count)),
-        Some((4, 7))
+        Some((1, 5))
     );
 }
 
@@ -356,7 +487,7 @@ fn model_step_shows_the_backend_then_the_recommended_model_then_the_other_models
             None,
             vec!["backend", "Qwen3.5 0.8B", OTHER_MODELS],
             Some(
-                "TypeAlike needs this model to write suggestions. You download it once. The setup continues when the download finishes."
+                "TypeAlike needs this model to write suggestions. You download it once, and you can continue while it downloads."
             )
         )
     );
@@ -433,26 +564,50 @@ fn new_step_shows_the_recommended_model_again() {
 }
 
 #[test]
-fn model_step_waits_until_the_download_finishes() {
+fn model_step_waits_until_a_download_starts() {
     let cases = [
         Fixture::new(),
+        Fixture::new().with_failed_download(),
         Fixture::new().with_download(),
         Fixture::new().with_model(),
     ];
 
     let enabled = cases.map(|fixture| fixture.view(&flow_at(SetupStep::Model)).next.is_enabled);
 
-    assert_eq!(enabled, [false, false, true]);
+    assert_eq!(enabled, [false, false, true, true]);
 }
 
 #[test]
-fn next_does_nothing_while_the_model_downloads() {
+fn model_step_allows_next_while_the_model_downloads() {
     let fixture = Fixture::new().with_download();
     let mut flow = flow_at(SetupStep::Model);
 
     fixture.act(&mut flow, SetupAction::Next);
 
-    assert_eq!(fixture.view(&flow).step, SetupStep::Model);
+    assert_eq!(fixture.view(&flow).step, SetupStep::Languages);
+}
+
+#[test]
+fn finish_works_while_the_model_downloads() {
+    let fixture = Fixture::new().with_download();
+    let mut flow = flow_at(SetupStep::Ready);
+
+    let outcome = fixture.act(&mut flow, SetupAction::Next);
+
+    assert_eq!(outcome, SetupOutcome::Finished(GeneralAction::EnableAutostart));
+}
+
+#[test]
+fn finish_waits_for_a_model_after_a_failed_download() {
+    let fixture = Fixture::new().with_failed_download();
+    let mut flow = flow_at(SetupStep::Ready);
+
+    let outcome = fixture.act(&mut flow, SetupAction::Next);
+
+    assert_eq!(
+        (outcome, fixture.view(&flow).next.is_enabled),
+        (SetupOutcome::Shown, false)
+    );
 }
 
 #[test]
@@ -657,7 +812,7 @@ fn sources_step_shows_what_suggestions_can_use() {
     assert_eq!(
         (view.title.as_str(), view.body.as_deref(), switches),
         (
-            "What suggestions can use",
+            "Choose what suggestions can use",
             None,
             vec![(HISTORY, false), (CLIPBOARD, true), (SCREEN_TEXT, true)]
         )
@@ -679,6 +834,249 @@ fn ready_step_tells_where_to_try_typealike_and_where_its_icon_is() {
             button(NEXT, "Finish setup", true),
         )
     );
+}
+
+#[test]
+fn ready_step_tells_whether_the_model_is_ready() {
+    let fixtures = [
+        Fixture::new().with_model(),
+        Fixture::new().with_download(),
+        Fixture::new().with_failed_download(),
+        Fixture::new(),
+    ];
+
+    let states = fixtures.map(|fixture| fixture.view(&flow_at(SetupStep::Ready)).ready);
+
+    assert_eq!(
+        states,
+        [
+            Some(ReadyState::Ready),
+            Some(ReadyState::Downloading),
+            Some(ReadyState::ModelMissing),
+            Some(ReadyState::ModelMissing),
+        ]
+    );
+}
+
+#[test]
+fn steps_before_the_ready_step_have_no_ready_state() {
+    let fixture = Fixture::new().with_model();
+
+    let states = [SetupStep::Welcome, SetupStep::Model, SetupStep::Suggestions]
+        .map(|step| fixture.view(&flow_at(step)).ready);
+
+    assert_eq!(states, [None, None, None]);
+}
+
+#[test]
+fn ready_step_with_a_model_says_that_typealike_is_ready() {
+    let fixture = Fixture::new().with_model();
+
+    let view = fixture.view(&flow_at(SetupStep::Ready));
+
+    assert_eq!(
+        (view.title.as_str(), view.body.as_deref(), section_starts(&view)),
+        (
+            "TypeAlike is ready",
+            Some("Try it now in any app, such as your email or a chat."),
+            vec![AUTOSTART]
+        )
+    );
+}
+
+#[test]
+fn ready_step_tells_that_suggestions_start_when_the_download_ends() {
+    let fixture = Fixture::new().with_download();
+
+    let view = fixture.view(&flow_at(SetupStep::Ready));
+
+    assert_eq!(
+        (
+            view.title.as_str(),
+            view.body.as_deref(),
+            section_starts(&view),
+            view.next.is_enabled
+        ),
+        (
+            "TypeAlike is almost ready",
+            Some(
+                "Suggestions start when the model download ends. Then try them in any app, such as your email or a chat."
+            ),
+            vec![AUTOSTART],
+            true
+        )
+    );
+}
+
+#[test]
+fn ready_step_without_a_model_shows_the_recommended_model() {
+    let fixture = Fixture::new();
+
+    let view = fixture.view(&flow_at(SetupStep::Ready));
+
+    assert_eq!(
+        (
+            view.title.as_str(),
+            view.body.as_deref(),
+            section_starts(&view),
+            view.sections[0].footer.as_deref(),
+            view.next.is_enabled
+        ),
+        (
+            "TypeAlike is almost ready",
+            Some(
+                "TypeAlike needs a model to write suggestions. Download the model below to finish the setup."
+            ),
+            vec!["Qwen3.5 0.8B", AUTOSTART],
+            None,
+            false
+        )
+    );
+}
+
+#[test]
+fn download_line_shows_the_progress_on_each_step_except_the_model_step() {
+    let fixture = Fixture::new().with_download();
+
+    let lines = [
+        SetupStep::Sources,
+        SetupStep::Model,
+        SetupStep::Languages,
+        SetupStep::About,
+        SetupStep::Suggestions,
+        SetupStep::Ready,
+    ]
+    .map(|step| fixture.view(&flow_at(step)).download);
+
+    assert_eq!(
+        lines,
+        [
+            Some(running_line()),
+            None,
+            Some(running_line()),
+            Some(running_line()),
+            Some(running_line()),
+            Some(running_line())
+        ]
+    );
+}
+
+#[test]
+fn download_line_shows_on_the_welcome_step_while_the_model_downloads() {
+    let fixture = Fixture::new().with_download();
+
+    let line = fixture.view(&flow_at(SetupStep::Welcome)).download;
+
+    assert_eq!(line, Some(running_line()));
+}
+
+#[test]
+fn download_line_tells_that_the_download_failed() {
+    let fixture = Fixture::new().with_failed_download();
+
+    let lines = [SetupStep::Sources, SetupStep::Languages].map(|step| fixture.view(&flow_at(step)).download);
+
+    assert_eq!(
+        lines,
+        [
+            None,
+            Some(DownloadLine {
+                state: DownloadState::Failed,
+                text: "The model download failed. Try again at the end of the setup.".to_owned(),
+            })
+        ]
+    );
+}
+
+#[test]
+fn download_line_tells_that_the_first_model_is_ready() {
+    let fixture = Fixture::new().with_model();
+    let mut flow = flow_at(SetupStep::About);
+
+    flow.on_first_model_downloaded();
+
+    assert_eq!(
+        fixture.view(&flow).download,
+        Some(DownloadLine {
+            state: DownloadState::Finished,
+            text: "The model is ready.".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn no_download_line_when_a_model_was_on_the_computer_before_the_setup() {
+    let fixture = Fixture::new().with_model();
+
+    let lines = [
+        SetupStep::Welcome,
+        SetupStep::Sources,
+        SetupStep::About,
+        SetupStep::Ready,
+    ]
+    .map(|step| fixture.view(&flow_at(step)).download);
+
+    assert_eq!(lines, [None, None, None, None]);
+}
+
+#[test]
+fn ready_step_with_the_recommended_model_shows_no_download_line() {
+    let fixture = Fixture::new().with_failed_download();
+
+    let view = fixture.view(&flow_at(SetupStep::Ready));
+
+    assert_eq!(
+        (section_starts(&view).first().copied(), view.download.as_ref()),
+        (Some("Qwen3.5 0.8B"), None)
+    );
+}
+
+#[test]
+fn permission_only_setup_shows_no_download_line() {
+    let fixture = Fixture::without_accessibility().with_download();
+
+    let line = fixture.view(&SetupFlow::permission_only()).download;
+
+    assert_eq!(line, None);
+}
+
+#[test]
+fn first_opening_plays_the_intro_on_the_welcome_step() {
+    let fixture = Fixture::new();
+
+    let opening = fixture.view(&SetupFlow::new(Opening::Intro)).opening;
+
+    assert_eq!(opening, Opening::Intro);
+}
+
+#[test]
+fn later_opening_shows_the_welcome_step_without_the_intro() {
+    let fixture = Fixture::new();
+
+    let opening = fixture.view(&SetupFlow::new(Opening::Plain)).opening;
+
+    assert_eq!(opening, Opening::Plain);
+}
+
+#[test]
+fn back_to_the_welcome_step_shows_it_without_the_intro() {
+    let fixture = Fixture::new();
+    let mut flow = SetupFlow::new(Opening::Intro);
+    fixture.act(&mut flow, SetupAction::Next);
+
+    fixture.act(&mut flow, SetupAction::Back);
+
+    let view = fixture.view(&flow);
+    assert_eq!((view.step, view.opening), (SetupStep::Welcome, Opening::Plain));
+}
+
+#[test]
+fn permission_only_setup_has_no_intro() {
+    let fixture = Fixture::without_accessibility();
+
+    let opening = fixture.view(&SetupFlow::permission_only()).opening;
+
+    assert_eq!(opening, Opening::Plain);
 }
 
 #[test]
@@ -753,15 +1151,16 @@ fn each_step_follows_the_writing_rules() {
     let fixtures = [
         Fixture::without_accessibility(),
         Fixture::new().with_download(),
+        Fixture::new().with_failed_download(),
         Fixture::new().with_model(),
     ];
     let steps = [
         SetupStep::Welcome,
-        SetupStep::Languages,
-        SetupStep::About,
         SetupStep::Sources,
         SetupStep::Permission,
         SetupStep::Model,
+        SetupStep::Languages,
+        SetupStep::About,
         SetupStep::Suggestions,
         SetupStep::Ready,
     ];
@@ -770,12 +1169,15 @@ fn each_step_follows_the_writing_rules() {
         model_choice: ModelChoice::Other,
         ..flow_at(SetupStep::Model)
     };
+    let mut finished_download = flow_at(SetupStep::About);
+    finished_download.on_first_model_downloaded();
 
     let texts: Vec<_> = fixtures
         .iter()
         .flat_map(|fixture| {
             steps.map(|step| fixture.view(&flow_at(step))).into_iter().chain([
                 fixture.view(&other_models),
+                fixture.view(&finished_download),
                 fixture.view(&SetupFlow::permission_only()),
             ])
         })
@@ -792,7 +1194,7 @@ fn setup_shows_in_spanish() {
         ..Fixture::new()
     };
 
-    let view = fixture.view(&SetupFlow::new());
+    let view = fixture.view(&flow_at(SetupStep::Sources));
 
     assert_eq!(
         (
@@ -801,8 +1203,8 @@ fn setup_shows_in_spanish() {
             view.language
         ),
         (
-            "Te damos la bienvenida a TypeAlike",
-            Some("Paso 1 de 7".to_owned()),
+            "Elige qué pueden usar las sugerencias",
+            Some("Paso 1 de 5".to_owned()),
             UiLanguage::Spanish
         )
     );
@@ -831,7 +1233,7 @@ fn languages_step_shows_only_the_languages() {
     assert_eq!(
         (view.title.as_str(), view.sections),
         (
-            "Choose your languages",
+            "Choose your writing languages",
             vec![fixture.languages.languages_section(&english())]
         )
     );

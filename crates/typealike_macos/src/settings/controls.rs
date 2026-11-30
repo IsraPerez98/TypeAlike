@@ -153,6 +153,16 @@ pub(super) fn small_symbol_view(main_thread: MainThreadMarker) -> Retained<NSIma
     view
 }
 
+/// Hides `control` from assistive technology, for a part that only repeats or decorates a text
+/// that assistive technology reads elsewhere.
+pub(super) fn hide_from_accessibility(control: &NSControl) {
+    control.setAccessibilityElement(false);
+    // AppKit still exposes the cell of a control that is hidden from assistive technology.
+    if let Some(cell) = control.cell() {
+        cell.setAccessibilityElement(false);
+    }
+}
+
 /// The color of a warning: the system yellow in a dark appearance. On a light row the system
 /// yellow is too light for text, so a light appearance gets a dark amber.
 pub(super) fn warning_color() -> Retained<NSColor> {

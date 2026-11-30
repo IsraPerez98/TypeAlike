@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::settings_window::models::catalog::SUGGESTED_MODELS;
-use crate::settings_window::view::{Accessory, Item, Message, Permille, RowIcon, TextField};
+use crate::settings_window::view::{Accessory, Item, Message, RowIcon, TextField};
 use crate::test_support::{english, writing_rule_breaks};
 
 const REPO: &str = "owner/Model-GGUF";
@@ -1496,4 +1496,51 @@ fn every_failed_search_follows_the_writing_rules() {
         .collect();
 
     assert_eq!(writing_rule_breaks(&texts), Vec::<String>::new());
+}
+
+#[test]
+fn model_download_gives_the_progress_of_the_first_running_download() {
+    let mut pane = downloading("b.gguf", 100);
+    pane.on_action(ModelsAction::Download(sized("a.gguf", 2_000_000)));
+
+    pane.on_event(HubEvent::DownloadProgress {
+        file: file("a.gguf"),
+        received: ByteSize(500_000),
+    });
+
+    assert_eq!(pane.model_download(), Some(ModelDownload::Running(Permille(250))));
+}
+
+#[test]
+fn model_download_fails_after_a_failed_download_without_a_model() {
+    let mut pane = downloading("a.gguf", 100);
+
+    pane.on_event(HubEvent::DownloadFinished {
+        file: file("a.gguf"),
+        result: Err(HubError::Offline),
+    });
+
+    assert_eq!(pane.model_download(), Some(ModelDownload::Failed));
+}
+
+#[test]
+fn model_download_is_none_after_a_failed_download_beside_a_downloaded_model() {
+    let mut pane = installed("a.gguf", 100);
+    pane.on_action(ModelsAction::Download(sized("b.gguf", 100)));
+
+    pane.on_event(HubEvent::DownloadFinished {
+        file: file("b.gguf"),
+        result: Err(HubError::Offline),
+    });
+
+    assert_eq!(pane.model_download(), None);
+}
+
+#[test]
+fn model_download_is_none_after_a_cancel() {
+    let mut pane = downloading("a.gguf", 100);
+
+    pane.on_action(ModelsAction::Cancel(file("a.gguf")));
+
+    assert_eq!(pane.model_download(), None);
 }

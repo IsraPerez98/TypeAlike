@@ -28,7 +28,7 @@ The view box of each SVG is cut to the live area of the icon (`2 2 16 16`) befor
 
 ## Setup pictures
 
-The pictures above the title of each step of the setup window after the welcome step are in `setup/`. The welcome step shows the app logo (`../logo.png`, `docs/icons.md`). They show at 56 DIPs. They are PNG files of 224 x 224 px, made from the icons at the largest size that the source has in color:
+The pictures above the title of each step of the setup window after the welcome step are in `setup/`. The welcome step shows the app logo (`../logo.png`, `docs/icons.md`). They show at 40 DIPs on the steps of a chapter and at 56 DIPs on the ready step. They are PNG files of 224 x 224 px, made from the icons at the largest size that the source has in color:
 
 | File | Icon | Setup step |
 | --- | --- | --- |

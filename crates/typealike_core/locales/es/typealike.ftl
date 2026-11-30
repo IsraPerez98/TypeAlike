@@ -195,7 +195,7 @@ suggestion-places-websites-footer = Cuando una sugerencia aparece por primera ve
 suggestion-places-private-windows = Detener en ventanas privadas
 suggestion-places-private-windows-description = En una ventana privada o de incógnito de un navegador web, TypeAlike no muestra sugerencias, no lee el texto de la pantalla y no guarda nada de lo que escribes.
 
-## The Copied and screen text pane of the settings window. The setup step “What suggestions can use” also shows the screen text switch with its description.
+## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the screen text switch with its description.
 
 screen-text-title = Texto copiado y de la pantalla
 screen-text-clipboard = Usar el texto copiado
@@ -217,7 +217,7 @@ personalization-notes-example-description = Elige el ejemplo más parecido a tu 
 personalization-notes = Notas sobre ti
 personalization-notes-description = Escribe algunos datos breves que ayuden a las sugerencias, como tu trabajo y tus idiomas. Escríbelos en primera persona, por ejemplo: «Escribo correos breves».
 
-## The Earlier writing pane of the settings window. The setup step “What suggestions can use” also shows “Use earlier writing”.
+## The Earlier writing pane of the settings window. The setup step “Choose what suggestions can use” also shows “Use earlier writing”.
 
 earlier-writing-title = Escritura anterior
 earlier-writing-footer = TypeAlike no guarda el texto de los campos de contraseña.
@@ -312,10 +312,14 @@ notes-example-study-text = Estudio. Escribo ensayos, apuntes y correos a mis pro
 notes-example-software = Desarrollo de software
 notes-example-software-text = Trabajo en desarrollo de software. Escribo revisiones de código, informes de errores y documentos técnicos. Uso los nombres exactos del código y de las herramientas.
 
-## The setup, which shows when TypeAlike starts for the first time and after a reset of the settings. After the setup, it shows only the permission step when TypeAlike lacks a permission. $number is the number of the step, and $count is the number of steps. The demo shows the typed text, then the suggestion after it in gray, then the key that types its next word.
+## The setup, which shows when TypeAlike starts for the first time and after a reset of the settings. After the welcome, the steps are in four chapters, and then the last step shows. “Privacy” has what suggestions can use and the permission on macOS. “Model” has the model download. “About you” has the writing languages on Windows, and the name and the notes. “Suggestions” has how suggestions work. Each step of a chapter shows the chapter name in small text above its title. After the setup, it shows only the permission step when TypeAlike lacks a permission. $number is the number of the step, and $count is the number of steps between the welcome and the last step. $percent is a whole number from 0 to 100. The demo shows the typed text, then the suggestion after it in gray, then the key that types its next word.
 
 setup-window-title = Configuración de TypeAlike
 setup-progress = Paso { $number } de { $count }
+setup-chapter-privacy = Privacidad
+setup-chapter-model = Modelo
+setup-chapter-you = Sobre ti
+setup-chapter-suggestions = Sugerencias
 setup-back = Atrás
 setup-continue = Continuar
 setup-start = Empezar
@@ -329,17 +333,28 @@ setup-demo-suggestion = informe el viernes.
 setup-demo-key = Tab
 setup-model-title = Descarga el modelo
 setup-model-select-title = Elige el modelo
-setup-model-footer = TypeAlike necesita este modelo para escribir sugerencias. Lo descargas una sola vez. La configuración continúa cuando termina la descarga.
+# Below the recommended model on the model step. The user can press “Continue” while the model downloads.
+setup-model-footer = TypeAlike necesita este modelo para escribir sugerencias. Lo descargas una sola vez y puedes continuar durante la descarga.
+# The status line in the footer of the setup while the model downloads. The model step does not show it, because its row shows the progress.
+setup-download-running = Descargando el modelo: { $percent } %
+setup-download-finished = El modelo está listo.
+# The status line after the model download failed. The last step then shows the model again with its button.
+setup-download-failed = La descarga del modelo falló. Inténtalo de nuevo al final de la configuración.
 setup-model-checking = Revisando la tarjeta gráfica…
 setup-permission-title = Da a TypeAlike acceso a los campos de texto
 setup-permission-body = Haz clic en «Dar acceso». Después activa TypeAlike en Ajustes del Sistema y vuelve a esta ventana.
-setup-languages-title = Elige tus idiomas
+setup-languages-title = Elige tus idiomas de escritura
 setup-about-title = Cuéntale a TypeAlike sobre ti
-setup-sources-title = Qué pueden usar las sugerencias
+setup-sources-title = Elige qué pueden usar las sugerencias
 setup-history-description = TypeAlike guarda lo que escribes en un archivo cifrado en este equipo. Así las sugerencias usan tus palabras y tu estilo. Puedes eliminar este texto en la página Escritura anterior.
 setup-sources-footer = TypeAlike usa internet solo para buscar y descargar modelos, para descargar diccionarios y para obtener sus nuevas versiones. No guarda el texto de los campos de contraseña.
 setup-suggestions-title = Elige cómo funcionan las sugerencias
 setup-ready-title = TypeAlike está listo
 setup-ready-body = Pruébalo ahora en cualquier app, como tu correo o un chat.
+setup-almost-ready-title = TypeAlike está casi listo
+# The last step while the model downloads. The footer line shows the progress.
+setup-almost-ready-body = Las sugerencias empiezan a funcionar cuando termine la descarga del modelo. Luego pruébalas en cualquier app, como tu correo o un chat.
+# The last step when no model is on the computer and no download runs. The recommended model shows below this text, with its button.
+setup-model-missing-body = TypeAlike necesita un modelo para escribir sugerencias. Descarga el modelo aquí abajo para terminar la configuración.
 setup-tray-notification-area = TypeAlike está en el área de notificaciones de la barra de tareas. Usa su icono para pausar las sugerencias o para abrir los ajustes.
 setup-tray-menu-bar = TypeAlike está en la barra de menús. Usa su icono para pausar las sugerencias o para abrir los ajustes.

@@ -1,18 +1,19 @@
 //! Tests of the setup window: when it shows, how it ends, and the reset of the settings that
 //! opens it again.
 
+use super::first_run::finish_download;
 use super::harness::{Call, Harness, first_start_settings, loaded, model_file};
 use crate::app::TrayCommand;
 use crate::controller::{Delivery, FIRST_UPDATE_CHECK_DELAY, Timer};
 use crate::desktop::{Permission, PermissionState};
-use crate::hub::HubRequest;
-use crate::inference::{Backend, InferenceError, InferenceEvent};
+use crate::hub::{HubRequest, ModelFile};
+use crate::inference::{Backend, InferenceError, InferenceEvent, InferenceRequest};
 use crate::localization::UiLanguage;
 use crate::settings::{HistoryAccess, Settings, Setup, WriterNotes};
 use crate::settings_window::general::UI_LANGUAGE;
 use crate::settings_window::personalization::HISTORY;
-use crate::settings_window::view::{ControlId, Row, SettingsInput};
-use crate::setup::SetupStep;
+use crate::settings_window::view::{Accessory, ControlId, Item, Permille, Row, SettingsInput};
+use crate::setup::{DownloadLine, DownloadState, Opening, ReadyState, SetupStep};
 
 const NEXT: &str = "setup-next";
 const RESET: &str = "reset-settings";
@@ -26,6 +27,39 @@ fn needed() -> Settings {
 
 fn shown_step(harness: &mut Harness) -> Option<SetupStep> {
     harness.last_setup().map(|view| view.step)
+}
+
+/// Opens the setup, goes to the model step and presses the download button of the recommended
+/// model. Returns the file that downloads.
+fn download_in_the_setup(harness: &mut Harness) -> ModelFile {
+    harness.controller.on_launch(&mut harness.shell);
+    harness.press_button(NEXT);
+    harness.press_button(NEXT);
+    let view = harness.last_setup().expect("the model step shows");
+    let download = view
+        .sections
+        .iter()
+        .flat_map(|section| &section.rows)
+        .find_map(|row| match row {
+            Row::Item(Item {
+                accessory: Accessory::Download(button),
+                ..
+            }) => Some(button.id.clone()),
+            _ => None,
+        })
+        .expect("the model step offers the download of the recommended model");
+    harness
+        .controller
+        .on_settings_input(&SettingsInput::Pressed(download), &mut harness.shell);
+    harness
+        .hub_requests()
+        .into_iter()
+        .rev()
+        .find_map(|request| match request {
+            HubRequest::Download { file } => Some(file),
+            _ => None,
+        })
+        .expect("the button starts the download")
 }
 
 #[test]
@@ -150,7 +184,7 @@ fn next_shows_the_next_step() {
 
     harness.press_button(NEXT);
 
-    assert_eq!(shown_step(&mut harness), Some(SetupStep::Languages));
+    assert_eq!(shown_step(&mut harness), Some(SetupStep::Sources));
 }
 
 #[test]
@@ -241,10 +275,10 @@ fn finish_closes_the_setup_and_keeps_it_finished() {
         ),
         (
             [
-                Some(SetupStep::Languages),
-                Some(SetupStep::About),
                 Some(SetupStep::Sources),
                 Some(SetupStep::Model),
+                Some(SetupStep::Languages),
+                Some(SetupStep::About),
                 Some(SetupStep::Suggestions),
                 Some(SetupStep::Ready)
             ],
@@ -328,7 +362,6 @@ fn search_of_the_setup_searches_hugging_face() {
     harness.controller.on_launch(&mut harness.shell);
     harness.press_button(NEXT);
     harness.press_button(NEXT);
-    harness.press_button(NEXT);
     harness.press_button("setup-other-models");
 
     let search = SettingsInput::Submitted {
@@ -340,4 +373,130 @@ fn search_of_the_setup_searches_hugging_face() {
     assert!(harness.hub_requests().contains(&HubRequest::Search {
         query: "qwen".to_owned()
     }));
+}
+
+#[test]
+fn first_opening_of_the_setup_in_a_run_plays_the_intro() {
+    let mut harness = Harness::new(needed());
+
+    harness.controller.on_launch(&mut harness.shell);
+
+    assert_eq!(
+        harness.last_setup().map(|view| view.opening),
+        Some(Opening::Intro)
+    );
+}
+
+#[test]
+fn setup_that_opens_again_in_the_same_run_skips_the_intro() {
+    let mut harness = Harness::new(needed());
+    harness.controller.on_launch(&mut harness.shell);
+    harness.controller.on_setup_closed();
+
+    harness
+        .controller
+        .on_tray_command(TrayCommand::OpenSettings, &mut harness.shell);
+
+    assert_eq!(
+        harness.last_setup().map(|view| view.opening),
+        Some(Opening::Plain)
+    );
+}
+
+#[test]
+fn launch_without_accessibility_keeps_the_intro_of_the_first_opening() {
+    let mut harness = Harness::new(needed());
+    harness.shell.permissions = vec![(Permission::Accessibility, PermissionState::Missing)];
+    harness.controller.on_launch(&mut harness.shell);
+
+    harness.controller.on_missing_permission(&mut harness.shell);
+
+    assert_eq!(
+        harness.last_setup().map(|view| (view.step, view.opening)),
+        Some((SetupStep::Welcome, Opening::Intro))
+    );
+}
+
+#[test]
+fn closed_setup_keeps_the_model_download() {
+    let mut harness = Harness::new(needed());
+    download_in_the_setup(&mut harness);
+    harness.controller.on_setup_closed();
+
+    harness
+        .controller
+        .on_tray_command(TrayCommand::OpenSettings, &mut harness.shell);
+
+    assert_eq!(
+        harness
+            .last_setup()
+            .and_then(|view| view.download)
+            .map(|line| line.state),
+        Some(DownloadState::Running(Permille(0)))
+    );
+}
+
+#[test]
+fn finish_during_a_download_selects_the_model_when_the_download_ends() {
+    let mut harness = Harness::new(needed());
+    let file = download_in_the_setup(&mut harness);
+    harness.press_button(NEXT);
+    harness.press_button(NEXT);
+    harness.press_button(NEXT);
+    harness.press_button(NEXT);
+    harness.press_button(NEXT);
+
+    finish_download(&mut harness, file.clone());
+
+    assert_eq!(
+        (
+            harness.saved().last().map(|saved| saved.setup),
+            harness.last_request()
+        ),
+        (
+            Some(Setup::Finished),
+            Some(InferenceRequest::Load {
+                file,
+                backend: Backend::Cpu
+            })
+        )
+    );
+}
+
+#[test]
+fn ready_step_turns_ready_when_the_first_download_ends() {
+    let mut harness = Harness::new(needed());
+    let file = download_in_the_setup(&mut harness);
+    harness.press_button(NEXT);
+    harness.press_button(NEXT);
+    harness.press_button(NEXT);
+    harness.press_button(NEXT);
+    let before = harness.last_setup().map(|view| (view.step, view.ready));
+
+    finish_download(&mut harness, file);
+
+    assert_eq!(
+        (before, harness.last_setup().map(|view| (view.step, view.ready))),
+        (
+            Some((SetupStep::Ready, Some(ReadyState::Downloading))),
+            Some((SetupStep::Ready, Some(ReadyState::Ready)))
+        )
+    );
+}
+
+#[test]
+fn first_finished_download_tells_the_setup_that_the_model_is_ready() {
+    let mut harness = Harness::new(needed());
+    let file = download_in_the_setup(&mut harness);
+    harness.press_button(NEXT);
+
+    finish_download(&mut harness, file);
+
+    assert_eq!(
+        harness.last_setup().and_then(|view| view.download),
+        Some(DownloadLine {
+            state: DownloadState::Finished,
+            text: "The model is ready.".to_owned(),
+        })
+    );
 }

@@ -226,6 +226,8 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - A download of a file that already downloads does not start.
 - The list of the downloaded models has only the files whose folder and file names have only letters, digits, `.`, `_` and `-`. The hub can load and delete only these files.
 - An entry of the models folder that the hub cannot read, such as a link to a disconnected drive, only goes to the log. The list keeps the other models.
+- A download goes on after a close of the setup window and after the end of the setup, because the `Controller` owns its state. A quit stops it, and the next download starts again from zero.
+- `ModelsPane::model_download` gives the state that the setup shows: the progress of the first model that downloads, by repository and then name, else a failure while no model is downloaded. A download that stops counts as no download.
 
 ## Drafters
 
@@ -312,29 +314,43 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
   - It shows no step progress (`SetupView::progress` is `None`) and no Back button.
   - Its default button is "Done". Done works only after the user gives Accessibility. It closes the window and changes no setting (`SetupOutcome::Done`).
   - A close by the user also ends it. The next missing permission opens it again.
-- Next waits until a model is on the computer, so a download must finish, and for the Accessibility permission.
-- A close by the user (`Controller::on_setup_closed`) keeps the setup to do, and the setup starts again at its first step.
+- Next waits for the Accessibility permission on the permission step.
+- On the model step, Next waits until a model is on the computer or a model downloads (`ModelDownload::Running`). Finish on the ready step has the same rule. Thus the download runs while the user does the next steps. A failed or canceled download without a model turns Next off again.
+- A close by the user (`Controller::on_setup_closed`) keeps the setup to do, and the setup starts again at its first step. The model download goes on.
+- Welcome and the ready step are frame pages: they show no progress. The progress (`SetupView::progress`) counts only the steps between them, five on each OS.
+- Each step between them belongs to a chapter, and shows its name in small text above the title (`SetupView::chapter`): "Privacy" (what suggestions can use, the permissions), "Model", "About you" (the languages, the name and the notes) and "Suggestions". Welcome, the ready step and the setup with only the permission step have no chapter.
+- The footer shows the state of the model download between the dots and the buttons (`SetupView::download`, `DownloadLine`):
+  - "Downloading the model: 42%" while a model downloads, on each step except the model step, whose row shows the progress.
+  - "The model is ready." after the first model download of the setup finished (`SetupFlow::on_first_model_downloaded`), until the setup ends. A model that was on the computer before the setup shows no line.
+  - "The model download failed. Try again at the end of the setup." only on the steps between the model step and the ready step. On an earlier step, the model step itself shows the failed row with "Try again".
+  - The model step, the ready step that shows the model row, and the setup with only the permission step show no line.
+- The ready step has one message for each state (`SetupView::ready`, `ReadyState`):
+  - A model on the computer (`Ready`): "TypeAlike is ready" and where to try it.
+  - A model downloads (`Downloading`): "TypeAlike is almost ready", and suggestions start when the download ends. Finish closes the window, and the first downloaded model becomes the suggestion model as usual.
+  - No model and no download (`ModelMissing`): "TypeAlike is almost ready", the reason, and the rows of the recommended model with its Download button, without the section footer. Finish waits.
+- The platform shows the picture of the model on the ready step until the state is `Ready`, and then the check. When the first download ends while the ready step shows, the state changes to `Ready`, and the check lands.
+- The intro plays only the first time that a full setup opens while TypeAlike runs (`Controller` field `setup_opening`, `SetupView::opening`). A close and a reopen, Back to Welcome and a second reset in the same run show Welcome without it. The permission-only setup never plays it.
 - Each platform renders `SetupView` with the row renderers of the settings window.
 - Only Welcome, the permission and the ready step have a body below the title (`SetupView::body`), because the rows of the other steps tell what they are for.
 - Each step fits in the window without a scroll bar in each language of the UI, with one or two languages in the step of the languages.
-- Where the languages follow the OS (macOS), the setup has no step of the languages, and the step count is one less.
+- Where the languages follow the OS (macOS), the setup has no step of the languages, and the permission step takes its place in the count.
 
 ### Steps
 
 In the order of `SetupStep`:
 
 1. Welcome: what TypeAlike does, a demo of a suggestion and the language menu.
-2. The languages, only where the user picks them (Windows): the section of the languages of the Writing languages pane, without its footer.
-3. The name and the notes with their examples.
-4. What suggestions can use: the switches of the earlier writing, the copied text and the screen text (with the description of the Copied and screen text pane), and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike.
-5. The permissions, only on an OS that asks for Accessibility: Accessibility, and Screen & System Audio Recording while the screen text switch is on.
-6. The model, from top to bottom:
+2. What suggestions can use ("Privacy"): the switches of the earlier writing, the copied text and the screen text (with the description of the Copied and screen text pane), and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike. It comes first because it builds trust, and before the permission step, which asks for the screen capture only while the screen text switch is on.
+3. The permissions ("Privacy"), only on an OS that asks for Accessibility: Accessibility, and Screen & System Audio Recording while the screen text switch is on. It comes before the model step, because the screen capture asks to quit TypeAlike, which stops a download.
+4. The model ("Model"), from top to bottom:
    - the backend menu
-   - the recommended row, or "Checking the graphics card…" while the read of the GPU memory runs
+   - the recommended row, or "Checking the graphics card…" while the read of the GPU memory runs. The section footer tells that the user can continue while the model downloads.
    - the menu of the suggestion model while a model is downloaded
    - last, a quiet link "Search for other models" (`Row::Link`), an option that most users do not need. The link shows the model browser (`ModelsPane::browser_sections`) in place of the recommended row until the step changes.
-7. How suggestions work: the section of the Suggestions pane. The step comes after the model step, because the backend of that step limits the suggestion length.
-8. The ready step: where to try TypeAlike, where its icon is, and "Open at login", on by default, which applies at the finish.
+5. The languages ("About you"), only where the user picks them (Windows): the section of the languages of the Writing languages pane, without its footer.
+6. The name and the notes with their examples ("About you"). It is the longest step, so the download runs behind it.
+7. How suggestions work ("Suggestions"): the section of the Suggestions pane. The step comes after the model step, because the backend of that step limits the suggestion length.
+8. The ready step: where to try TypeAlike, where its icon is, and "Open at login", on by default, which applies at the finish. Its title and body follow the state of the model.
 
 ## UI languages
 

@@ -53,7 +53,7 @@ use crate::settings_window::screen_text::{ScreenTextAction, ScreenTextPane};
 use crate::settings_window::suggestion_model::SuggestionModelState;
 use crate::settings_window::suggestion_places::{SuggestionPlacesAction, SuggestionPlacesPane};
 use crate::settings_window::view::{PageIcon, Row, SettingsInput, SettingsView};
-use crate::setup::{SetupAction, SetupContext, SetupFlow, SetupOutcome, SetupView, TrayPlace};
+use crate::setup::{Opening, SetupAction, SetupContext, SetupFlow, SetupOutcome, SetupView, TrayPlace};
 use crate::spelling::{
     DictionaryEvent, DictionaryEventSink, DictionaryHub, DictionaryRequest, OsDictionaries,
 };
@@ -156,6 +156,9 @@ pub struct Controller {
     has_unsaved_app: bool,
     /// The state of the setup window while it shows.
     setup: Option<SetupFlow>,
+    /// Whether the next full setup that opens plays the intro: only the first one while
+    /// TypeAlike runs.
+    setup_opening: Opening,
     tray: TrayPlace,
 }
 
@@ -257,6 +260,7 @@ impl Controller {
             unload_delay: None,
             has_unsaved_app: false,
             setup: None,
+            setup_opening: Opening::Intro,
             tray: startup.tray,
         };
         controller.use_dictionaries();
@@ -741,7 +745,10 @@ impl Controller {
     fn open_setup(&mut self, shell: &mut dyn Shell) {
         let request = self.models.on_open();
         self.hub.submit(request, &self.hub_sink);
-        self.setup.get_or_insert_with(SetupFlow::new);
+        if self.setup.is_none() {
+            self.setup = Some(SetupFlow::new(self.setup_opening));
+            self.setup_opening = Opening::Plain;
+        }
         if let Some(view) = self.setup_view(shell) {
             shell.show_setup(&view);
         }
@@ -1200,6 +1207,9 @@ impl Controller {
             finished.filter(|file| is_first_model && self.models.installed_files().contains(file));
         if let Some(file) = first_model {
             self.on_general_action(GeneralAction::SelectSuggestionModel(file), shell);
+            if let Some(flow) = &mut self.setup {
+                flow.on_first_model_downloaded();
+            }
         }
         self.install_downloaded_release(shell);
         self.render_settings(shell);

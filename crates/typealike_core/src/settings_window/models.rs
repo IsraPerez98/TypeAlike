@@ -5,6 +5,7 @@ mod catalog;
 mod page;
 
 pub(crate) use catalog::drafter_of;
+pub(crate) use page::percent_argument;
 pub(in crate::settings_window) use page::{permille, size_text};
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,7 +16,7 @@ use crate::hub::{
 use crate::inference::{Backend, InferenceError};
 use crate::localization::Translations;
 use crate::settings_window::view::{
-    Button, ControlId, Note, NoteTone, Page, PageIcon, Row, Section, SettingsInput,
+    Button, ControlId, Note, NoteTone, Page, PageIcon, Permille, Row, Section, SettingsInput,
 };
 
 /// Something the user did in the Models pane.
@@ -40,6 +41,15 @@ pub enum ModelsAction {
 }
 
 pub(crate) const SEARCH: &str = "models-search";
+
+/// The state of the model download that the setup shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModelDownload {
+    /// A model downloads, and this much of its file arrived.
+    Running(Permille),
+    /// The download of a model failed, and no model is downloaded.
+    Failed,
+}
 
 /// State of the Models pane: running downloads, downloaded files, the current search, and whether
 /// the page of the search shows.
@@ -266,6 +276,24 @@ impl ModelsPane {
                 FileState::Downloading { .. } | FileState::Canceling
             )
         })
+    }
+
+    /// Returns the progress of the first model that downloads now, by repository and then name.
+    /// Else, after a failed download while no model is downloaded, it returns
+    /// [`ModelDownload::Failed`]. A download that stops counts as no download.
+    #[must_use]
+    pub fn model_download(&self) -> Option<ModelDownload> {
+        let running = self.files.values().find_map(|tracked| match tracked.state {
+            FileState::Downloading { received } => {
+                Some(ModelDownload::Running(permille(received, tracked.size)))
+            }
+            _ => None,
+        });
+        let has_failed = self
+            .files
+            .values()
+            .any(|tracked| matches!(tracked.state, FileState::Failed(_)));
+        running.or_else(|| (has_failed && self.installed_files().is_empty()).then_some(ModelDownload::Failed))
     }
 
     /// Returns the warning that TypeAlike cannot read the graphics card, with the texts of

@@ -4,9 +4,9 @@
 
 use crate::hub::{ByteSize, HubError};
 use crate::language::{closest_languages, language_of, same_tag};
-use crate::localization::{MessageArgument, Translations};
+use crate::localization::Translations;
 use crate::settings::SpellingSettings;
-use crate::settings_window::models::{permille, size_text};
+use crate::settings_window::models::{percent_argument, permille, size_text};
 use crate::settings_window::view::{
     Accessory, Button, ChoiceText, ControlId, Item, Page, PageIcon, Picker, Row, RowIcon, Section,
     SettingsInput,
@@ -515,9 +515,11 @@ impl LanguagesPane {
         let (subtitle, accessory) = match self.download(language) {
             Some(Download::Running { received }) => {
                 let progress = permille(received, size.unwrap_or(ByteSize(0)));
-                let percent = MessageArgument::Number(u32::from(progress.0 / 10));
                 (
-                    translations.text_with("models-download-progress", &[("percent", percent)]),
+                    translations.text_with(
+                        "models-download-progress",
+                        &[("percent", percent_argument(progress))],
+                    ),
                     Accessory::Downloading {
                         progress,
                         cancel: button(CANCEL_PREFIX, "models-cancel-download"),

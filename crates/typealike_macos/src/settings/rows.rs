@@ -33,9 +33,9 @@ use crate::settings::rows::text::{TextAreaRow, TextFieldRow, TextLineRow};
 use crate::settings::{Binder, ControlAction};
 
 const MESSAGE_SPACING: CGFloat = 8.0;
-const WARNING_SYMBOL: &str = "exclamationmark.triangle.fill";
+pub(super) const WARNING_SYMBOL: &str = "exclamationmark.triangle.fill";
 const WARNING_DESCRIPTION: &str = "Warning";
-const GRANTED_SYMBOL: &str = "checkmark.circle.fill";
+pub(super) const GRANTED_SYMBOL: &str = "checkmark.circle.fill";
 const MESSAGE_INSETS: NSEdgeInsets = NSEdgeInsets {
     top: 28.0,
     left: 16.0,

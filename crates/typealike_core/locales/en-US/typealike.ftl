@@ -191,7 +191,7 @@ suggestion-places-websites-footer = When a suggestion shows on a website for the
 suggestion-places-private-windows = Stop in private windows
 suggestion-places-private-windows-description = In a private or incognito window of a web browser, TypeAlike shows no suggestions, reads no screen text and saves nothing that you type.
 
-## The Copied and screen text pane of the settings window. The setup step “What suggestions can use” also shows the screen text switch with its description.
+## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the screen text switch with its description.
 
 screen-text-title = Copied and screen text
 screen-text-clipboard = Use copied text
@@ -213,7 +213,7 @@ personalization-notes-example-description = Select the example that is closest t
 personalization-notes = Notes about you
 personalization-notes-description = Write a few short facts that help suggestions, such as your job and your languages. Start each fact with “I”, for example “I keep my emails short.”
 
-## The Earlier writing pane of the settings window. The setup step “What suggestions can use” also shows “Use earlier writing”.
+## The Earlier writing pane of the settings window. The setup step “Choose what suggestions can use” also shows “Use earlier writing”.
 
 earlier-writing-title = Earlier writing
 earlier-writing-footer = TypeAlike does not save the text of password fields.
@@ -308,10 +308,14 @@ notes-example-study-text = I am a student. I write essays, notes and emails to m
 notes-example-software = Software development
 notes-example-software-text = I am a software developer. I write code reviews, bug reports and technical documents. I use the exact names of code and tools.
 
-## The setup, which shows when TypeAlike starts for the first time and after a reset of the settings. After the setup, it shows only the permission step when TypeAlike lacks a permission. $number is the number of the step, and $count is the number of steps. The demo shows the typed text, then the suggestion after it in gray, then the key that types its next word.
+## The setup, which shows when TypeAlike starts for the first time and after a reset of the settings. After the welcome, the steps are in four chapters, and then the last step shows. “Privacy” has what suggestions can use and the permission on macOS. “Model” has the model download. “About you” has the writing languages on Windows, and the name and the notes. “Suggestions” has how suggestions work. Each step of a chapter shows the chapter name in small text above its title. After the setup, it shows only the permission step when TypeAlike lacks a permission. $number is the number of the step, and $count is the number of steps between the welcome and the last step. $percent is a whole number from 0 to 100. The demo shows the typed text, then the suggestion after it in gray, then the key that types its next word.
 
 setup-window-title = TypeAlike setup
 setup-progress = Step { $number } of { $count }
+setup-chapter-privacy = Privacy
+setup-chapter-model = Model
+setup-chapter-you = About you
+setup-chapter-suggestions = Suggestions
 setup-back = Back
 setup-continue = Continue
 setup-start = Start setup
@@ -325,17 +329,28 @@ setup-demo-suggestion = report by Friday.
 setup-demo-key = Tab
 setup-model-title = Download the model
 setup-model-select-title = Select the model
-setup-model-footer = TypeAlike needs this model to write suggestions. You download it once. The setup continues when the download finishes.
+# Below the recommended model on the model step. The user can press “Continue” while the model downloads.
+setup-model-footer = TypeAlike needs this model to write suggestions. You download it once, and you can continue while it downloads.
+# The status line in the footer of the setup while the model downloads. The model step does not show it, because its row shows the progress.
+setup-download-running = Downloading the model: { $percent }%
+setup-download-finished = The model is ready.
+# The status line after the model download failed. The last step then shows the model again with its button.
+setup-download-failed = The model download failed. Try again at the end of the setup.
 setup-model-checking = Checking the graphics card…
 setup-permission-title = Give TypeAlike access to text fields
 setup-permission-body = Click “Give access”. Then turn on TypeAlike in System Settings, and come back to this window.
-setup-languages-title = Choose your languages
+setup-languages-title = Choose your writing languages
 setup-about-title = Tell TypeAlike about you
-setup-sources-title = What suggestions can use
+setup-sources-title = Choose what suggestions can use
 setup-history-description = TypeAlike saves what you write in an encrypted file on this computer. Suggestions then use your words and your style. You can delete this text on the Earlier writing page.
 setup-sources-footer = TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike. It does not save the text of password fields.
 setup-suggestions-title = Choose how suggestions work
 setup-ready-title = TypeAlike is ready
 setup-ready-body = Try it now in any app, such as your email or a chat.
+setup-almost-ready-title = TypeAlike is almost ready
+# The last step while the model downloads. The footer line shows the progress.
+setup-almost-ready-body = Suggestions start when the model download ends. Then try them in any app, such as your email or a chat.
+# The last step when no model is on the computer and no download runs. The recommended model shows below this text, with its button.
+setup-model-missing-body = TypeAlike needs a model to write suggestions. Download the model below to finish the setup.
 setup-tray-notification-area = TypeAlike stays in the notification area of the taskbar. Use its icon to pause suggestions or to open the settings.
 setup-tray-menu-bar = TypeAlike stays in the menu bar. Use its icon to pause suggestions or to open the settings.

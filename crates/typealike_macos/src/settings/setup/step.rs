@@ -1,22 +1,26 @@
-//! The content of a setup step, which scrolls: the picture of the step, the title and the body, the
-//! demo, the sections with the rows of the settings window, and the footnote, top to bottom.
+//! The content of a setup step, which scrolls: the picture of the step, the chapter name, the title
+//! and the body, the demo, the sections with the rows of the settings window, and the footnote, top
+//! to bottom.
+
+use std::iter;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{AnyThread, MainThreadMarker};
+use objc2::{AnyThread, MainThreadMarker, Message};
 use objc2_app_kit::{
-    NSAccessibility as _, NSColor, NSFont, NSFontWeightRegular, NSImage, NSImageSymbolConfiguration,
-    NSImageView, NSLayoutAttribute, NSScrollView, NSStackView, NSTextAlignment, NSTextField,
+    NSColor, NSFont, NSFontWeightRegular, NSImage, NSImageSymbolConfiguration, NSImageView,
+    NSLayoutAttribute, NSScrollView, NSStackView, NSTextAlignment, NSTextField,
     NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSData, NSEdgeInsets, NSPoint, NSSize, NSString};
 use typealike_core::settings_window::view::{ControlId, SettingsInput};
-use typealike_core::setup::{SetupStep, SetupView};
+use typealike_core::setup::{ReadyState, SetupStep, SetupView};
 
 use crate::settings::Binder;
 use crate::settings::controls::{
-    secondary_wrapping_label, set_text, small_secondary_label, symbol, wrapping_label,
+    hide_from_accessibility, secondary_wrapping_label, set_text, small_secondary_label, symbol,
+    wrapping_label,
 };
 use crate::settings::layout::{NO_INSETS, fill_width, scroll_view, stack};
 use crate::settings::page::SectionList;
@@ -30,12 +34,18 @@ const CONTENT_INSETS: NSEdgeInsets = NSEdgeInsets {
 };
 const PART_SPACING: CGFloat = 24.0;
 const HERO_SPACING: CGFloat = 16.0;
+const HERO_CAPTION_SPACING: CGFloat = 8.0;
+const CAPTION_SPACING: CGFloat = 4.0;
 const TITLE_SPACING: CGFloat = 8.0;
 const SECTION_SPACING: CGFloat = 20.0;
-const HERO_SYMBOL_SIZE: CGFloat = 56.0;
+/// The picture of the last step, as large as the app icon of the welcome step.
+const LARGE_SYMBOL_SIZE: CGFloat = 56.0;
+/// The picture of a step of a chapter, smaller, so the chapter name fits above the title.
+const CHAPTER_SYMBOL_SIZE: CGFloat = 44.0;
 /// The size of an app icon in an alert.
 const APP_ICON_SIZE: CGFloat = 64.0;
 const LARGE_TITLE_SIZE: CGFloat = 26.0;
+const MODEL_SYMBOL: &str = "arrow.down.circle";
 
 /// The app icon of `TypeAlike.icns` at 2x. `assets/build_icons.py` makes the file.
 const APP_ICON: &[u8] = include_bytes!("../../../assets/logo.png");
@@ -44,21 +54,30 @@ const APP_ICON: &[u8] = include_bytes!("../../../assets/logo.png");
 enum Hero {
     /// The app icon.
     AppIcon,
-    /// An SF Symbol and its system color, which names the step and never a state.
-    Symbol(&'static str, Retained<NSColor>),
+    /// An SF Symbol, its size and its system color, which names the chapter.
+    Symbol(&'static str, CGFloat, Retained<NSColor>),
 }
 
-/// The picture of each step. The welcome step shows the app icon.
-fn hero(step: SetupStep) -> Hero {
+/// The picture of each step. The welcome step shows the app icon, and the steps of one chapter
+/// share a color. The last step shows the picture of the model until the model is `ready`.
+fn hero(step: SetupStep, ready: Option<ReadyState>) -> Hero {
+    let chapter_symbol = |name, color| Hero::Symbol(name, CHAPTER_SYMBOL_SIZE, color);
     match step {
         SetupStep::Welcome => Hero::AppIcon,
-        SetupStep::Languages => Hero::Symbol("character.bubble", NSColor::systemBlueColor()),
-        SetupStep::About => Hero::Symbol("person.text.rectangle", NSColor::systemGreenColor()),
-        SetupStep::Sources => Hero::Symbol("text.viewfinder", NSColor::systemPurpleColor()),
-        SetupStep::Permission => Hero::Symbol("hand.raised", NSColor::systemOrangeColor()),
-        SetupStep::Model => Hero::Symbol("arrow.down.circle", NSColor::systemIndigoColor()),
-        SetupStep::Suggestions => Hero::Symbol("text.cursor", NSColor::systemPinkColor()),
-        SetupStep::Ready => Hero::Symbol("checkmark.circle", NSColor::systemTealColor()),
+        SetupStep::Sources => chapter_symbol("text.viewfinder", NSColor::systemPurpleColor()),
+        SetupStep::Permission => chapter_symbol("hand.raised", NSColor::systemPurpleColor()),
+        SetupStep::Model => chapter_symbol(MODEL_SYMBOL, NSColor::systemIndigoColor()),
+        SetupStep::Languages => chapter_symbol("character.bubble", NSColor::systemGreenColor()),
+        SetupStep::About => chapter_symbol("person.text.rectangle", NSColor::systemGreenColor()),
+        SetupStep::Suggestions => chapter_symbol("text.cursor", NSColor::systemPinkColor()),
+        SetupStep::Ready => match ready {
+            Some(ReadyState::Downloading | ReadyState::ModelMissing) => {
+                Hero::Symbol(MODEL_SYMBOL, LARGE_SYMBOL_SIZE, NSColor::systemIndigoColor())
+            }
+            Some(ReadyState::Ready) | None => {
+                Hero::Symbol("checkmark.circle", LARGE_SYMBOL_SIZE, NSColor::systemTealColor())
+            }
+        },
     }
 }
 
@@ -68,6 +87,7 @@ pub(super) struct StepView {
     pub(super) root: Retained<NSScrollView>,
     content: Retained<NSStackView>,
     hero: Retained<NSImageView>,
+    caption: Retained<NSTextField>,
     title: Retained<NSTextField>,
     body: Retained<NSTextField>,
     pub(super) demo: DemoView,
@@ -87,6 +107,7 @@ impl StepView {
         content.setAlignment(NSLayoutAttribute::CenterX);
         content.setWantsLayer(true);
         let hero = hero_view(main_thread);
+        let caption = centered_label(small_secondary_label(main_thread));
         let title = centered_label(wrapping_label(main_thread));
         title.setFont(Some(&NSFont::boldSystemFontOfSize(LARGE_TITLE_SIZE)));
         let body = centered_label(secondary_wrapping_label(main_thread));
@@ -99,17 +120,20 @@ impl StepView {
         );
         let footnote = centered_label(small_secondary_label(main_thread));
         content.addArrangedSubview(&hero);
-        let parts: [&NSView; 5] = [&title, &body, &demo.root, &sections_stack, &footnote];
+        hero.setWantsLayer(true);
+        let parts: [&NSView; 6] = [&caption, &title, &body, &demo.root, &sections_stack, &footnote];
         for part in parts {
             content.addArrangedSubview(part);
             fill_width(part, &content);
+            part.setWantsLayer(true);
         }
-        content.setCustomSpacing_afterView(HERO_SPACING, &hero);
+        content.setCustomSpacing_afterView(CAPTION_SPACING, &caption);
         content.setCustomSpacing_afterView(TITLE_SPACING, &title);
         Self {
             root: scroll_view(&content, main_thread),
             content,
             hero,
+            caption,
             title,
             body,
             demo,
@@ -124,10 +148,46 @@ impl StepView {
         &self.content
     }
 
+    /// The parts of the step that show, in reading order. The first one is the picture.
+    pub(super) fn parts(&self) -> Vec<&NSView> {
+        self.all_parts()
+            .into_iter()
+            .filter(|part| !part.isHidden())
+            .collect()
+    }
+
+    /// Each view that an entrance animation can move: the content and each part.
+    pub(super) fn animated_views(&self) -> Vec<Retained<NSView>> {
+        let content: &NSView = &self.content;
+        iter::once(content)
+            .chain(self.all_parts())
+            .map(Message::retain)
+            .collect()
+    }
+
+    fn all_parts(&self) -> [&NSView; 7] {
+        [
+            &self.hero,
+            &self.caption,
+            &self.title,
+            &self.body,
+            &self.demo.root,
+            &self.sections_stack,
+            &self.footnote,
+        ]
+    }
+
     /// Shows `view`. The sections keep their views while their rows keep their kinds and
     /// controls, so that the focus and the typed text stay.
     pub(super) fn render(&mut self, view: &SetupView, binder: &mut Binder<'_>) {
-        show_hero(&self.hero, view.step, &view.title);
+        show_hero(&self.hero, hero(view.step, view.ready), &view.title);
+        set_text(&self.caption, view.chapter.as_deref().unwrap_or_default());
+        let hero_spacing = if view.chapter.is_some() {
+            HERO_CAPTION_SPACING
+        } else {
+            HERO_SPACING
+        };
+        self.content.setCustomSpacing_afterView(hero_spacing, &self.hero);
         set_text(&self.title, &view.title);
         set_text(&self.body, view.body.as_deref().unwrap_or_default());
         self.body.setHidden(view.body.is_none());
@@ -168,20 +228,20 @@ impl StepView {
 /// names the step.
 fn hero_view(main_thread: MainThreadMarker) -> Retained<NSImageView> {
     let view = NSImageView::new(main_thread);
-    view.setAccessibilityElement(false);
+    hide_from_accessibility(&view);
     view
 }
 
-fn show_hero(view: &NSImageView, step: SetupStep, description: &str) {
-    match hero(step) {
+fn show_hero(view: &NSImageView, hero: Hero, description: &str) {
+    match hero {
         Hero::AppIcon => {
             view.setSymbolConfiguration(None);
             view.setImage(app_icon(description).as_deref());
         }
-        Hero::Symbol(name, color) => {
+        Hero::Symbol(name, size, color) => {
             view.setImage(symbol(name, description).as_deref());
             let size = NSImageSymbolConfiguration::configurationWithPointSize_weight(
-                HERO_SYMBOL_SIZE,
+                size,
                 // SAFETY: the weight is a constant of AppKit.
                 unsafe { NSFontWeightRegular },
             );
@@ -218,9 +278,27 @@ mod tests {
 
     #[test]
     fn welcome_shows_the_app_icon() {
-        let hero = hero(SetupStep::Welcome);
+        let hero = hero(SetupStep::Welcome, None);
 
         assert!(matches!(hero, Hero::AppIcon));
+    }
+
+    #[test]
+    fn ready_step_shows_the_model_until_the_model_is_ready() {
+        let symbols = [
+            ReadyState::Downloading,
+            ReadyState::ModelMissing,
+            ReadyState::Ready,
+        ]
+        .map(|ready| match hero(SetupStep::Ready, Some(ready)) {
+            Hero::Symbol(name, ..) => Some(name),
+            Hero::AppIcon => None,
+        });
+
+        assert_eq!(
+            symbols,
+            [Some(MODEL_SYMBOL), Some(MODEL_SYMBOL), Some("checkmark.circle")]
+        );
     }
 
     #[test]

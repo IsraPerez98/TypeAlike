@@ -1,22 +1,29 @@
-//! The footer of the setup window: the progress dots at the leading edge, then the back button and
-//! the default button that goes on, at the trailing edge, below a separator. An accent pill marks
-//! the step that shows, and slides to the next step while the dots make room for it. A setup with
-//! only one step shows no dots.
+//! The footer of the setup window: the progress dots at the leading edge, the status of the model
+//! download in the middle, then the back button and the default button that goes on, at the
+//! trailing edge, below a separator. An accent pill marks the step that shows, and slides to the
+//! next step while the dots make room for it. A step without progress shows no dots.
+
+use std::time::Duration;
 
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
     NSAccessibility as _, NSAccessibilityStaticTextRole, NSAnimationContext, NSBox, NSBoxType, NSButton,
-    NSColor, NSControlSize, NSLayoutConstraint, NSStackView, NSStackViewGravity, NSTitlePosition,
+    NSColor, NSControlSize, NSFont, NSImageView, NSLayoutConstraint, NSLayoutConstraintOrientation,
+    NSLayoutPriorityDefaultHigh, NSStackView, NSStackViewGravity, NSTextField, NSTitlePosition,
     NSUserInterfaceLayoutOrientation, NSView,
 };
 use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSArray, NSEdgeInsets, NSSize, NSString, NSTimeInterval};
-use typealike_core::setup::{SetupView, StepProgress};
+use typealike_core::setup::{DownloadLine, DownloadState, SetupView, StepProgress};
 
-use crate::settings::controls::{push_button, show_push_button};
+use crate::settings::controls::{
+    hide_from_accessibility, push_button, set_text, show_push_button, show_status, small_symbol_view,
+    warning_color,
+};
 use crate::settings::layout::{NO_INSETS, fill_width, separator, stack};
-use crate::settings::setup::motion::Motion;
+use crate::settings::rows::{GRANTED_SYMBOL, WARNING_SYMBOL};
+use crate::settings::setup::motion::{LINE_FADE_SECONDS, Motion, fade_in};
 use crate::settings::{ActionTarget, Binder};
 
 const BAR_INSETS: NSEdgeInsets = NSEdgeInsets {
@@ -31,6 +38,11 @@ const DOT_SIZE: CGFloat = 7.0;
 const DOT_SPACING: CGFloat = 10.0;
 const PILL_WIDTH: CGFloat = 19.0;
 const PILL_SLIDE_SECONDS: NSTimeInterval = 0.3;
+const LINE_SPACING: CGFloat = 6.0;
+/// The widest download line, so that a long translation wraps to a second line.
+const LINE_MAX_WIDTH: CGFloat = 260.0;
+const LINE_MAX_LINES: isize = 2;
+const DOWNLOAD_SYMBOL: &str = "arrow.down.circle";
 /// The key equivalent of the default button: the Return key.
 const RETURN_KEY: &str = "\r";
 
@@ -39,6 +51,7 @@ const RETURN_KEY: &str = "\r";
 pub(super) struct Footer {
     pub(super) root: Retained<NSStackView>,
     dots: ProgressDots,
+    line: DownloadLineView,
     back: Retained<NSButton>,
     next: Retained<NSButton>,
 }
@@ -47,6 +60,7 @@ impl Footer {
     /// Makes the footer, whose buttons send the press action of `target`.
     pub(super) fn new(target: &ActionTarget, main_thread: MainThreadMarker) -> Self {
         let dots = ProgressDots::new(main_thread);
+        let line = DownloadLineView::new(main_thread);
         let back = footer_button(target, main_thread);
         let next = footer_button(target, main_thread);
         next.setKeyEquivalent(&NSString::from_str(RETURN_KEY));
@@ -57,6 +71,7 @@ impl Footer {
             main_thread,
         );
         bar.addView_inGravity(&dots.root, NSStackViewGravity::Leading);
+        bar.addView_inGravity(&line.root, NSStackViewGravity::Center);
         bar.addView_inGravity(&back, NSStackViewGravity::Trailing);
         bar.addView_inGravity(&next, NSStackViewGravity::Trailing);
         // The stack keeps its insets only at its hugging priority, so shorter dots make the bar height ambiguous.
@@ -75,16 +90,18 @@ impl Footer {
         root.addArrangedSubview(&bar);
         fill_width(&divider, &root);
         fill_width(&bar, &root);
+        root.setWantsLayer(true);
         Self {
             root,
             dots,
+            line,
             back,
             next,
         }
     }
 
-    /// Shows the progress and the buttons of `view`, with the `motion` of the system. The back
-    /// button hides on the first step.
+    /// Shows the progress, the download line and the buttons of `view`, with the `motion` of the
+    /// system. The back button hides on the first step.
     pub(super) fn render(&mut self, view: &SetupView, motion: Motion, binder: &mut Binder<'_>) {
         match &view.back {
             Some(back) => show_push_button(&self.back, back, None, binder),
@@ -93,6 +110,77 @@ impl Footer {
         show_push_button(&self.next, &view.next, None, binder);
         self.dots
             .render(view.progress.as_ref(), motion, binder.main_thread);
+        self.line.render(view.download.as_ref());
+    }
+}
+
+/// The status of the model download: a symbol and at most two lines of text. Assistive technology
+/// skips the symbol, because the text tells the state. When the state changes, the line fades in
+/// again, also with Reduce Motion.
+#[derive(Debug)]
+struct DownloadLineView {
+    root: Retained<NSStackView>,
+    symbol: Retained<NSImageView>,
+    text: Retained<NSTextField>,
+    /// The symbol of the state that the line shows.
+    shown_symbol: Option<&'static str>,
+}
+
+impl DownloadLineView {
+    fn new(main_thread: MainThreadMarker) -> Self {
+        let symbol = small_symbol_view(main_thread);
+        hide_from_accessibility(&symbol);
+        let text = NSTextField::wrappingLabelWithString(&NSString::new(), main_thread);
+        text.setFont(Some(&NSFont::systemFontOfSize(NSFont::smallSystemFontSize())));
+        text.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        text.setSelectable(false);
+        text.setMaximumNumberOfLines(LINE_MAX_LINES);
+        text.setPreferredMaxLayoutWidth(LINE_MAX_WIDTH);
+        // A wrapping label gives way to the centering of its gravity area, which cuts its text.
+        text.setContentCompressionResistancePriority_forOrientation(
+            NSLayoutPriorityDefaultHigh,
+            NSLayoutConstraintOrientation::Horizontal,
+        );
+        let root = stack(
+            NSUserInterfaceLayoutOrientation::Horizontal,
+            LINE_SPACING,
+            NO_INSETS,
+            main_thread,
+        );
+        root.addArrangedSubview(&symbol);
+        root.addArrangedSubview(&text);
+        root.setWantsLayer(true);
+        root.setHidden(true);
+        Self {
+            root,
+            symbol,
+            text,
+            shown_symbol: None,
+        }
+    }
+
+    fn render(&mut self, line: Option<&DownloadLine>) {
+        self.root.setHidden(line.is_none());
+        let Some(line) = line else {
+            self.shown_symbol = None;
+            return;
+        };
+        let (name, color) = line_symbol(line.state);
+        show_status(&self.symbol, name, &line.text, &color);
+        set_text(&self.text, &line.text);
+        if self.shown_symbol.is_some_and(|shown| shown != name) {
+            fade_in(&self.root, Duration::ZERO, LINE_FADE_SECONDS);
+        }
+        self.shown_symbol = Some(name);
+    }
+}
+
+/// The symbol of the download line in `state`, and its color.
+fn line_symbol(state: DownloadState) -> (&'static str, Retained<NSColor>) {
+    match state {
+        DownloadState::Running(_) => (DOWNLOAD_SYMBOL, NSColor::secondaryLabelColor()),
+        DownloadState::Finished => (GRANTED_SYMBOL, NSColor::systemGreenColor()),
+        DownloadState::Failed => (WARNING_SYMBOL, warning_color()),
     }
 }
 

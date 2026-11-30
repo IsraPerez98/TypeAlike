@@ -242,9 +242,11 @@ fn tracked_status(
     match tracked.state {
         FileState::Downloading { received } => {
             let progress = permille(received, tracked.size);
-            let percent = MessageArgument::Number(u32::from(progress.0 / 10));
             (
-                translations.text_with("models-download-progress", &[("percent", percent)]),
+                translations.text_with(
+                    "models-download-progress",
+                    &[("percent", percent_argument(progress))],
+                ),
                 Accessory::Downloading {
                     progress,
                     cancel: buttons.add("models-cancel-download", ModelsAction::Cancel(sized.file.clone())),
@@ -332,6 +334,11 @@ pub(in crate::settings_window) fn permille(received: ByteSize, total: ByteSize) 
             .unwrap_or(Permille::FULL.0)
             .min(Permille::FULL.0),
     )
+}
+
+/// The `percent` argument of a message: `progress` as a whole number from 0 to 100.
+pub(crate) fn percent_argument(progress: Permille) -> MessageArgument<'static> {
+    MessageArgument::Number(u32::from(progress.0 / 10))
 }
 
 fn error_message(error: HubError) -> &'static str {

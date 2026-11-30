@@ -17,7 +17,7 @@ use objc2_foundation::{NSArray, NSEdgeInsets, NSMutableAttributedString, NSStrin
 use typealike_core::setup::Demo;
 
 use crate::overlay::attributed;
-use crate::settings::controls::{label, wrapping_label};
+use crate::settings::controls::{hide_from_accessibility, label, wrapping_label};
 use crate::settings::layout::{NO_INSETS, stack};
 use crate::settings::setup::framed_box;
 use crate::settings::setup::motion::Motion;
@@ -160,6 +160,13 @@ fn letters_in(typing: Duration) -> usize {
     usize::try_from(typing.as_millis() / LETTER_INTERVAL.as_millis()).unwrap_or(usize::MAX)
 }
 
+/// The start of a demo that plays from `now`, so that its first letter shows after `typing_delay`
+/// at the earliest. The frames before the start show the empty box.
+fn playback_start(now: Instant, typing_delay: Duration) -> Instant {
+    now.checked_add(typing_delay.saturating_sub(START_DELAY))
+        .unwrap_or(now)
+}
+
 /// A curve that starts fast and ends slow, from 0 to 1 for `progress` from 0 to 1.
 fn ease_out(progress: f64) -> CGFloat {
     let remaining = 1.0 - progress.clamp(0.0, 1.0);
@@ -209,7 +216,7 @@ impl DemoView {
         let text = demo_label(main_thread);
         let suggestion = demo_label(main_thread);
         let key_label = label(&key_font(), main_thread);
-        key_label.setAccessibilityElement(false);
+        hide_from_accessibility(&key_label);
         let key_cap = framed_box(&key_label, KEY_CAP_INSETS, main_thread);
         key_cap.setCornerRadius(KEY_CAP_CORNER_RADIUS);
         key_cap.setBorderWidth(BORDER_WIDTH);
@@ -272,11 +279,14 @@ impl DemoView {
     }
 
     /// Plays `demo` from its start, with the timer that `schedule` starts, which must call
-    /// [`Self::advance`] at each frame. With reduced motion, it shows the last frame at once.
+    /// [`Self::advance`] at each frame. The first letter shows after `typing_delay`, but never
+    /// sooner than after the usual wait of an empty box. With reduced motion, it shows the last
+    /// frame at once.
     pub(super) fn play(
         &mut self,
         demo: Option<&Demo>,
         motion: Motion,
+        typing_delay: Duration,
         schedule: impl FnOnce() -> Retained<NSTimer>,
     ) {
         self.stop();
@@ -293,7 +303,7 @@ impl DemoView {
         self.parts.show(demo, first);
         self.playback = Some(Playback {
             demo: demo.clone(),
-            start: Instant::now(),
+            start: playback_start(Instant::now(), typing_delay),
             shown: first,
             timer: schedule(),
         });
@@ -375,7 +385,7 @@ fn demo_label(main_thread: MainThreadMarker) -> Retained<NSTextField> {
     let label = wrapping_label(main_thread);
     label.setSelectable(false);
     label.setFont(Some(&text_font()));
-    label.setAccessibilityElement(false);
+    hide_from_accessibility(&label);
     label
 }
 
@@ -422,6 +432,25 @@ mod tests {
 
     fn key_down() -> Duration {
         typing_end() + SUGGESTION_DELAY + SUGGESTION_FADE + KEY_DELAY
+    }
+
+    #[test]
+    fn delayed_demo_types_its_first_letter_after_the_delay() {
+        let now = Instant::now();
+        let typing_delay = Duration::from_millis(1050);
+
+        let start = playback_start(now, typing_delay);
+
+        assert_eq!(start + START_DELAY, now + typing_delay);
+    }
+
+    #[test]
+    fn demo_without_a_delay_starts_at_once() {
+        let now = Instant::now();
+
+        let start = playback_start(now, Duration::ZERO);
+
+        assert_eq!(start, now);
     }
 
     #[test]

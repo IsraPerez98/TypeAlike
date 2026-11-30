@@ -1,37 +1,51 @@
 //! The setup window, which shows the steps of the core setup view: a scrolled step with the
-//! picture, the title and the body of the step, its demo, its rows as in the settings window and
-//! its numbered instructions, above a fixed footer with the progress and the buttons.
+//! picture, the chapter name, the title and the body of the step, its demo, its rows as in the
+//! settings window and its footnote, above a fixed footer with the progress, the status of the
+//! model download and the buttons.
 //!
 //! The window has a transparent title bar without a title and only a close button, like the
-//! assistants of macOS. A new step fades and slides in, and the demo plays each time the first
-//! step shows.
+//! assistants of macOS. The first opening of the setup while TypeAlike runs plays an intro. A new
+//! step slides in and its parts come in one after the other. A key press or a click in the window
+//! ends these animations at once. The demo plays each time the first step shows.
 
 mod demo;
 mod footer;
 mod motion;
 mod step;
 
+use std::mem;
+use std::ptr::NonNull;
+use std::time::{Duration, Instant};
+
+use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2::runtime::{AnyObject, NSObject, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, Message as _};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSControl, NSControlStateValueOn,
-    NSLayoutConstraint, NSPopUpButton, NSSwitch, NSTitlePosition, NSView, NSWindow, NSWindowButton,
-    NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility, NSWindowWillCloseNotification,
+    NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSControl, NSControlStateValueOn, NSEvent,
+    NSEventMask, NSLayoutConstraint, NSPopUpButton, NSSwitch, NSTitlePosition, NSView, NSWindow,
+    NSWindowButton, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
+    NSWindowWillCloseNotification,
 };
 use objc2_foundation::{
     NSArray, NSEdgeInsets, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString, NSTimer,
 };
 use typealike_core::settings_window::view::{ControlId, SettingsInput};
-use typealike_core::setup::{SetupStep, SetupView};
+use typealike_core::setup::{Opening, ReadyState, SetupStep, SetupView};
 
 use crate::labels::menu_label;
 use crate::settings::setup::footer::Footer;
-use crate::settings::setup::motion::{Motion, animate, step_transition};
+use crate::settings::setup::motion::{
+    HeroEntrance, INTRO_FOOTER_DELAY, INTRO_FOOTER_SECONDS, INTRO_TYPING_DELAY, Motion, RevealTiming,
+    animate, end_entrance, fade_in, reveal, step_transition,
+};
 use crate::settings::setup::step::StepView;
 use crate::settings::{ActionTarget, Binder, observe_text_changes};
 
 const WINDOW_SIZE: NSSize = NSSize::new(620.0, 580.0);
+/// The time of a change of the step, in which a press of a button does not count, so that a double
+/// click goes one step.
+const TURN_TIME: Duration = Duration::from_millis(350);
 
 /// The actions of the setup window that no control sends.
 #[derive(Debug, Clone, Copy)]
@@ -54,6 +68,15 @@ pub(crate) struct SetupWindow {
     demo_frame_action: Sel,
     /// The step that the window shows, or `None` until the first render after the window opens.
     shown_step: Option<SetupStep>,
+    /// Whether the model was ready on the step that the window showed.
+    shown_ready: Option<ReadyState>,
+    /// When the step changed last.
+    turned_at: Option<Instant>,
+    /// Whether [`Self::show`] starts the intro.
+    is_intro_pending: bool,
+    /// The monitor of the key presses and the clicks that end the entrance animations. The
+    /// window and its monitor live as long as the app.
+    _skip_monitor: Option<Retained<AnyObject>>,
     main_thread: MainThreadMarker,
 }
 
@@ -66,6 +89,9 @@ impl SetupWindow {
         let step = StepView::new(main_thread);
         let footer = Footer::new(&target, main_thread);
         let window = setup_window(&step.root, &footer.root, main_thread);
+        let mut animated = step.animated_views();
+        animated.push(Retained::into_super(footer.root.clone()));
+        let skip_monitor = skip_monitor(&window, animated);
         observe_text_changes(&target);
         // SAFETY: AppKit defines the notification name before any code runs. The target implements
         // the close action, taking the notification, and the app keeps the target alive while it
@@ -86,25 +112,38 @@ impl SetupWindow {
             target,
             demo_frame_action: actions.demo_frame,
             shown_step: None,
+            shown_ready: None,
+            turned_at: None,
+            is_intro_pending: false,
+            _skip_monitor: skip_monitor,
             main_thread,
         }
     }
 
-    /// Brings the window and the app to the front.
-    pub(crate) fn show(&self) {
+    /// Brings the window and the app to the front, and starts the intro after the first render
+    /// that asks for it.
+    pub(crate) fn show(&mut self) {
         NSApplication::sharedApplication(self.main_thread).activate();
         self.window.makeKeyAndOrderFront(None);
+        if mem::take(&mut self.is_intro_pending) {
+            self.reveal_parts(RevealTiming::Intro, HeroEntrance::Land);
+            fade_in(&self.footer.root, INTRO_FOOTER_DELAY, INTRO_FOOTER_SECONDS);
+        }
     }
 
-    /// Shows `view`. When the step changes, the new step fades and slides in, from the top of its
-    /// content. The demo plays when the step or the text of the demo changes.
+    /// Shows `view`. When the step changes, the new step slides in, from the top of its content,
+    /// and its parts come in one after the other. The check of the last step lands when the model
+    /// is ready, also when the model becomes ready while the step shows. The demo plays when the
+    /// step or the text of the demo changes. The first render after the window opens asks for the
+    /// intro when the view plays it and the system allows full motion.
     pub(crate) fn render(&mut self, view: &SetupView) {
         let motion = Motion::of_system();
         let is_new_step = self.shown_step != Some(view.step);
         let is_new_demo = is_new_step || !self.step.demo.has_played(view.demo.as_ref());
-        if let Some(transition) = step_transition(self.shown_step, view.step, motion) {
-            animate(self.step.animated_view(), transition);
+        if self.shown_step.is_none() {
+            self.is_intro_pending = view.opening == Opening::Intro && motion == Motion::Full;
         }
+        let transition = step_transition(self.shown_step, view.step, motion);
         let title = menu_label(&view.window_title, view.language);
         self.window.setTitle(&NSString::from_str(&title));
         self.control_ids.clear();
@@ -116,17 +155,57 @@ impl SetupWindow {
         };
         self.step.render(view, &mut binder);
         self.footer.render(view, motion, &mut binder);
+        if let Some(transition) = transition {
+            animate(self.step.animated_view(), transition);
+            self.turned_at = Some(Instant::now());
+        }
+        let is_ready = view.ready == Some(ReadyState::Ready);
+        if transition.is_some() && motion == Motion::Full {
+            let hero = if is_ready {
+                HeroEntrance::Land
+            } else {
+                HeroEntrance::Rise
+            };
+            self.reveal_parts(RevealTiming::Step, hero);
+        }
+        let becomes_ready = is_ready && !is_new_step && self.shown_ready != view.ready;
+        if becomes_ready && motion == Motion::Full {
+            self.land_hero();
+        }
         if is_new_step {
             self.step.scroll_to_top();
         }
         if is_new_demo {
             let target = &self.target.target;
             let action = self.demo_frame_action;
-            self.step
-                .demo
-                .play(view.demo.as_ref(), motion, || demo_timer(target, action));
+            let typing_delay = if self.is_intro_pending {
+                INTRO_TYPING_DELAY
+            } else {
+                Duration::ZERO
+            };
+            self.step.demo.play(view.demo.as_ref(), motion, typing_delay, || {
+                demo_timer(target, action)
+            });
         }
         self.shown_step = Some(view.step);
+        self.shown_ready = view.ready;
+    }
+
+    /// Reveals the parts of the step at their places after the layout of this render.
+    fn reveal_parts(&self, timing: RevealTiming, hero: HeroEntrance) {
+        self.window.layoutIfNeeded();
+        reveal(&self.step.parts(), timing, hero);
+    }
+
+    /// Lands the picture of the step at its place after the layout of this render.
+    fn land_hero(&self) {
+        self.window.layoutIfNeeded();
+        let parts = self.step.parts();
+        reveal(
+            parts.get(..1).unwrap_or_default(),
+            RevealTiming::Step,
+            HeroEntrance::Land,
+        );
     }
 
     /// Closes the window, without the close action.
@@ -163,8 +242,12 @@ impl SetupWindow {
         })
     }
 
-    /// Reads the input of `button`, a button of the window.
+    /// Reads the input of `button`, a button of the window. A press in the time of a change of the
+    /// step does not count.
     pub(crate) fn pressed(&self, button: &NSButton) -> Option<SettingsInput> {
+        if is_turning(self.turned_at, Instant::now()) {
+            return None;
+        }
         self.control_id(button).map(SettingsInput::Pressed)
     }
 
@@ -187,6 +270,32 @@ impl SetupWindow {
     fn control_id(&self, control: &NSControl) -> Option<ControlId> {
         let index = usize::try_from(control.tag()).ok()?;
         self.control_ids.get(index).cloned()
+    }
+}
+
+/// Whether `now` is in the time of the change of the step at `turned_at`.
+fn is_turning(turned_at: Option<Instant>, now: Instant) -> bool {
+    turned_at.is_some_and(|turned_at| now.saturating_duration_since(turned_at) < TURN_TIME)
+}
+
+/// A monitor of the key presses and the clicks in `window` that ends each entrance animation of
+/// `views` at once. The event then does its normal action.
+fn skip_monitor(window: &NSWindow, views: Vec<Retained<NSView>>) -> Option<Retained<AnyObject>> {
+    let window = window.retain();
+    let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
+        // SAFETY: AppKit gives the handler a valid event for the length of the call.
+        let event_window = unsafe { event.as_ref() }.window(window.mtm());
+        if event_window.is_some_and(|event_window| event_window == window) {
+            end_entrance(&views);
+        }
+        event.as_ptr()
+    });
+    // SAFETY: the handler returns the event that it gets, so AppKit dispatches it as before.
+    unsafe {
+        NSEvent::addLocalMonitorForEventsMatchingMask_handler(
+            NSEventMask::KeyDown | NSEventMask::LeftMouseDown,
+            &handler,
+        )
     }
 }
 
@@ -293,4 +402,34 @@ fn framed_box(content: &NSView, insets: NSEdgeInsets, main_thread: MainThreadMar
             .constraintEqualToAnchor_constant(&frame.bottomAnchor(), -insets.bottom),
     ]));
     frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn press_in_the_time_of_a_step_change_does_not_count() {
+        let turned_at = Instant::now();
+
+        let is_turning = is_turning(Some(turned_at), turned_at + Duration::from_millis(100));
+
+        assert!(is_turning);
+    }
+
+    #[test]
+    fn press_after_the_time_of_a_step_change_counts() {
+        let turned_at = Instant::now();
+
+        let is_turning = is_turning(Some(turned_at), turned_at + TURN_TIME);
+
+        assert!(!is_turning);
+    }
+
+    #[test]
+    fn press_before_the_first_step_change_counts() {
+        let is_turning = is_turning(None, Instant::now());
+
+        assert!(!is_turning);
+    }
 }

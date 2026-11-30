@@ -164,14 +164,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_picture_is_a_bitmap_for_four_times_its_size() {
+    fn each_picture_is_a_bitmap_for_at_least_four_times_its_size() {
         let steps = [
             SetupStep::Welcome,
-            SetupStep::Languages,
-            SetupStep::About,
             SetupStep::Sources,
             SetupStep::Permission,
             SetupStep::Model,
+            SetupStep::Languages,
+            SetupStep::About,
             SetupStep::Suggestions,
             SetupStep::Ready,
         ];

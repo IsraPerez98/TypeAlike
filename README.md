@@ -115,8 +115,10 @@ the minus button, then open TypeAlike again.
 
 ## First start and models
 
-The setup opens the first time you start TypeAlike. It asks for the language, your name and notes, what suggestions
-can use, the permissions on macOS, and the model. It also turns on **Open at login**, and you can turn it off there.
+The setup opens the first time you start TypeAlike. It shows what TypeAlike does and lets you pick the display
+language. Then it asks what suggestions can use, for the permissions on macOS, and for the model. The model downloads
+while you do the next steps: your writing languages on Windows, your name and notes, and how suggestions work. The
+setup also turns on **Open at login**, and you can turn it off there.
 
 The setup recommends a model for your computer, and you can download it with one click. On the processor, this is
 Qwen3.5 0.8B. On a graphics card or a Mac, it is the largest of Gemma 4 E4B, Gemma 4 E2B and Qwen3.5 2B that fits

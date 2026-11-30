@@ -141,7 +141,7 @@ The length of the suggestions, the typo rule and fix, the languages and their di
 ### Languages and dictionaries
 
 - The platform tells core who picks the languages (`Startup::language_choice`, `LanguageChoice`).
-  - Windows (`LanguageChoice::User`): the user picks the languages that they write in the Writing languages pane and in the second step of the setup (`LanguagesPane`, `SpellingSettings::languages`). Until the user changes the list, it follows the languages of the user in the settings of the OS that the OS has a dictionary for.
+  - Windows (`LanguageChoice::User`): the user picks the languages that they write in the Writing languages pane and in the languages step of the setup (`LanguagesPane`, `SpellingSettings::languages`). Until the user changes the list, it follows the languages of the user in the settings of the OS that the OS has a dictionary for.
   - macOS (`LanguageChoice::Os`): the languages always follow the languages of the user in Language & Region that macOS has a dictionary for. The settings window has no list of languages, and the setup has no step for them. A list in the settings file of an older version stays in the file, but TypeAlike ignores it.
 - Each language is a tag of `WRITING_LANGUAGES`, with its name in that language.
 - The controller opens the dictionary of each language on its own, and the engine keeps them together (`Dictionary`): a word is known when any of them knows it. Thus a change of language between two messages, or in one sentence, needs no other step.

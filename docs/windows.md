@@ -216,17 +216,21 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
 
 - The setup window (`settings/setup_page.rs`) is a second WinUI window on the same thread, 720 x 720 DIPs (lower when the work area is too small), in the center of the work area of the main monitor.
 - It has no resize frame and no maximize button (`settings/fixed_window.rs`), so that each step of the longest language fits without a scroll bar.
-- It has Mica, the picture of each step, the cards of the settings window, a footnote and a footer with a gray dot for each step, Back and the accent Next button.
-- The welcome step shows the app logo (`assets/logo.png`). It keeps its colors in high contrast, as the app icons of Windows do.
-- Each other step shows a Fluent color picture (`assets/fluent/setup`), and the symbol of the step in high contrast (`settings/icons.rs`).
+- It has Mica, the picture of each step, the chapter name, the cards of the settings window, a footnote and a footer with a gray dot for each step, the download line, Back and the accent Next button.
+- The welcome step shows the app logo (`assets/logo.png`) at 56 DIPs. It keeps its colors in high contrast, as the app icons of Windows do.
+- Each other step shows a Fluent color picture (`assets/fluent/setup`), and the symbol of the step in high contrast (`settings/icons.rs`). The ready step shows it at 56 DIPs (glyph 48). While the model downloads or is missing (`ReadyState`), the ready step shows the picture of the model step in place of the check (`picture_step`). A step of a chapter shows it at 40 DIPs (glyph 34), with the chapter name in secondary text below it (12 DIPs above it, 4 DIPs to the title).
+- The download line is in the middle column of the footer: a `FontIcon` without a name for screen readers (E896 running, E73E finished, E7BA failed, in both icon fonts) and the secondary text. A failure shows the icon and the text in `ThemeBrush::SystemCritical` at full opacity. The line is keyed by its state, so the old line fades out in 167 ms (`exit_fade`) and the new one shows at once.
 
 ### Step dots and motion
 
-- An accent pill covers the dot of the step that shows, and the dots after it move away by the width that the pill adds, so the gaps between the dots stay the same.
+- An accent pill covers the dot of the step that shows, and the dots after it move away by the width that the pill adds, so the gaps between the dots stay the same. Welcome and the ready step show no dots.
 - When the step changes, the pill and the dots slide to their new places (translation transitions).
-- A new step slides in by 40 DIPs and the step before fades out.
+- The content of each step has the key of its step (`step_key`), so a new step gets a new scroll viewer. It slides in by 40 DIPs, and the step before fades out.
+- The parts of the step (picture, chapter name, title, body, demo, sections, footnote) are each in a `Border` with opacity and translation transitions of 250 ms. The page keeps how many parts show (`Reveal`). WinUI animates only a change of a shown element, so the first render shows each part hidden, 8 DIPs low. Then a chain of `set_timeout` ticks shows one more part 40 ms after the step shows, then each 40 ms. The check of the ready step grows from 0.8 (`scale_transition`, 333 ms) in place of the rise, only when the model is ready. When the model becomes ready while the ready step shows, the check is small and hidden for one render (`CheckLanding::Waiting`), then lands 40 ms later (`SetupMessage::CheckLands`).
+- The intro plays on the first render of a `SetupPage` when `SetupView::opening` is `Opening::Intro`. It starts 150 ms after the window opens: the logo fades in and grows from 0.8, the title shows 250 ms later, the next parts each 80 ms later with a rise of 16 DIPs, and the footer last. The demo starts to type 1050 ms after the window opens.
+- A key press (`on_preview_key_down`) or a click (`on_pointer_pressed`) on the root of the window shows all the parts at once (`SetupMessage::SkipIntro`), and does not mark the event as handled. The parts then finish their last transition.
 - The demo types its text, shows the suggestion in gray, and presses Tab, which types only the next part of the suggestion (`split_next_part`, as Tab does) while the rest stays gray.
-- With the animation effects of Windows off (`SPI_GETCLIENTAREAANIMATION`), the step shows in its place and the demo shows its gray suggestion at once.
+- With the animation effects of Windows off (`SPI_GETCLIENTAREAANIMATION`), the step and all its parts show in their place, there is no intro, and the demo shows its gray suggestion at once.
 - A press of a button in the 350 ms of a change of the step does not count, so a double click goes one step.
 
 ## Other services
