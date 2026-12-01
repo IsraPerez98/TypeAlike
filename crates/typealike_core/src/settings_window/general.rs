@@ -340,7 +340,9 @@ impl GeneralPane {
                 WRITER_NOTES => Some(GeneralAction::EditWriterNotes(WriterNotes(text.clone()))),
                 _ => None,
             },
-            SettingsInput::Pressed(_) | SettingsInput::Submitted { .. } => None,
+            SettingsInput::Pressed(_)
+            | SettingsInput::Submitted { .. }
+            | SettingsInput::KeyPressed { .. } => None,
         }
     }
 

@@ -312,7 +312,7 @@ notes-example-study-text = Estudio. Escribo ensayos, apuntes y correos a mis pro
 notes-example-software = Desarrollo de software
 notes-example-software-text = Trabajo en desarrollo de software. Escribo revisiones de código, informes de errores y documentos técnicos. Uso los nombres exactos del código y de las herramientas.
 
-## The setup, which shows when TypeAlike starts for the first time and after a reset of the settings. After the welcome, the steps are in four chapters, and then the last step shows. “Privacy” has what suggestions can use and the permission on macOS. “Model” has the model download. “About you” has the writing languages on Windows, and the name and the notes. “Suggestions” has how suggestions work. Each step of a chapter shows the chapter name in small text above its title. After the setup, it shows only the permission step when TypeAlike lacks a permission. $number is the number of the step, and $count is the number of steps between the welcome and the last step. $percent is a whole number from 0 to 100. The demo shows the typed text, then the suggestion after it in gray, then the key that types its next word.
+## The setup, which shows when TypeAlike starts for the first time and after a reset of the settings. After the welcome, the steps are in four chapters, and then the last step shows. “Privacy” has what suggestions can use and the permission on macOS. “Model” has the model download. “About you” has the writing languages on Windows, and the name and the notes. “Suggestions” has how suggestions work. Each step of a chapter shows the chapter name in small text above its title. After the setup, it shows only the permission step when TypeAlike lacks a permission. $number is the number of the step, and $count is the number of steps between the welcome and the last step. $percent is a whole number from 0 to 100. The welcome step has a practice field: the start text, then the suggestion after it in gray, and a key cap. The user presses Tab to type the suggestion one word at a time, and a hint below the field tells what to do next.
 
 setup-window-title = Configuración de TypeAlike
 setup-progress = Paso { $number } de { $count }
@@ -327,10 +327,24 @@ setup-finish = Terminar
 # The default button of the setup that shows only the permission step. It closes the window after the user gave the permission.
 setup-done = Listo
 setup-welcome-title = Te damos la bienvenida a TypeAlike
-setup-welcome-body = Presiona Tab en cualquier app para escribir la palabra sugerida.
-setup-demo-typed = Gracias por la respuesta. Te envío el
-setup-demo-suggestion = informe el viernes.
-setup-demo-key = Tab
+setup-welcome-body = Mientras escribes en cualquier app, TypeAlike sugiere las palabras siguientes.
+setup-practice-start = Gracias por la respuesta. Te envío el
+# The suggestion after the start text. It has no final period, and it has exactly three words, so that three presses of Tab type it.
+setup-practice-suggestion = informe el viernes
+setup-practice-key = Tab
+# The name of the practice field for screen readers.
+setup-practice-label = Campo de práctica
+setup-practice-hint-start = Pruébalo: presiona Tab para escribir la palabra siguiente.
+# While the user typed a part of the suggestion, and the rest of it shows.
+setup-practice-hint-partway = Presiona Tab otra vez para cada palabra.
+# After a letter that is not in the suggestion, which hides the suggestion. It names no key, because the key that deletes a letter has another name on each OS.
+setup-practice-hint-off = Las demás teclas funcionan como siempre. Borra las letras de más para ver la sugerencia otra vez.
+# After the user typed the whole suggestion.
+setup-practice-hint-done = Así funciona en todas las apps. Solo conservas las palabras que quieres.
+# The button that starts the practice again, after the user typed the whole suggestion.
+setup-practice-again = Probar otra vez
+# What a screen reader says when the suggestion shows. $suggestion is the part of the suggestion that shows, in the language of the UI.
+setup-practice-spoken = Sugerencia: { $suggestion }
 setup-model-title = Descarga el modelo
 setup-model-select-title = Elige el modelo
 # Below the recommended model on the model step. The user can press “Continue” while the model downloads.

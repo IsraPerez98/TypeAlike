@@ -5,7 +5,7 @@
 use crate::settings_window::view::{
     Access, Accessory, Button, ChoiceText, Page, Picker, Row, Section, SettingsView,
 };
-use crate::setup::SetupView;
+use crate::setup::{Practice, SetupView};
 
 /// The longest sentence that a description can have, in words.
 const MAX_SENTENCE_WORDS: usize = 25;
@@ -128,13 +128,15 @@ impl SettingsView {
 }
 
 impl SetupView {
-    /// The texts of the step, without the text of the user, of a model and of the demo.
+    /// The texts of the step, without the text of the user, of a model and of the field of the
+    /// practice.
     pub(crate) fn texts(&self) -> Vec<UiText> {
         let mut texts = vec![UiText::name(&self.window_title), UiText::name(&self.title)];
         texts.extend(self.chapter.iter().map(UiText::name));
         texts.extend(self.progress.iter().map(|progress| UiText::name(&progress.text)));
         texts.extend(self.download.iter().map(|line| UiText::prose(&line.text)));
         texts.extend(self.body.iter().map(UiText::prose));
+        texts.extend(self.practice.iter().flat_map(practice_texts));
         texts.extend(self.sections.iter().flat_map(section_texts));
         texts.extend(self.language_menu.iter().flat_map(picker_texts));
         texts.extend(self.footnote.iter().map(UiText::prose));
@@ -151,6 +153,16 @@ impl Page {
         texts.extend(self.sections.iter().flat_map(section_texts));
         texts
     }
+}
+
+fn practice_texts(practice: &Practice) -> Vec<UiText> {
+    let mut texts = vec![
+        UiText::name(&practice.label),
+        UiText::prose(&practice.hint),
+        UiText::prose(&practice.announcement),
+    ];
+    texts.extend(practice.try_again.iter().map(button_text));
+    texts
 }
 
 fn section_texts(section: &Section) -> Vec<UiText> {

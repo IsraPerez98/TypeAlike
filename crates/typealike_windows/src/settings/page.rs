@@ -131,8 +131,9 @@ where
         }
     }
 
-    /// A quiet button that looks like a link, with no card, at the leading edge.
-    fn link(&self, button: &view::Button) -> View {
+    /// A quiet button that looks like a link, with no card, at the leading edge, which sends the
+    /// press of `button`.
+    pub(super) fn link(&self, button: &view::Button) -> View {
         HyperlinkButton::new()
             .content(button.label.as_str())
             .is_enabled(button.is_enabled)
@@ -414,6 +415,11 @@ where
 
     /// A push button with the label of `button` in `style`, which sends its press.
     pub(super) fn button(&self, button: &view::Button, style: ButtonStyle) -> View {
+        self.button_control(button, style).into()
+    }
+
+    /// The push button of [`Self::button`], for a caller that adds to it, such as a reference.
+    pub(super) fn button_control(&self, button: &view::Button, style: ButtonStyle) -> Button {
         let control = Button::new()
             .content(button.label.as_str())
             .is_enabled(button.is_enabled)
@@ -426,7 +432,6 @@ where
             ButtonStyle::Default => control,
             style => control.style(style),
         }
-        .into()
     }
 
     /// Wraps `field` so that the return key in it submits the text of the field `id`.

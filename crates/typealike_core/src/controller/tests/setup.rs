@@ -8,6 +8,7 @@ use crate::controller::{Delivery, FIRST_UPDATE_CHECK_DELAY, Timer};
 use crate::desktop::{Permission, PermissionState};
 use crate::hub::{HubRequest, ModelFile};
 use crate::inference::{Backend, InferenceError, InferenceEvent, InferenceRequest};
+use crate::key::{Key, Press};
 use crate::localization::UiLanguage;
 use crate::settings::{HistoryAccess, Settings, Setup, WriterNotes};
 use crate::settings_window::general::UI_LANGUAGE;
@@ -17,6 +18,7 @@ use crate::setup::{DownloadLine, DownloadState, Opening, ReadyState, SetupStep};
 
 const NEXT: &str = "setup-next";
 const RESET: &str = "reset-settings";
+const PRACTICE: &str = "setup-practice";
 
 fn needed() -> Settings {
     Settings {
@@ -235,6 +237,30 @@ fn picked_language_shows_the_setup_in_it() {
         setup.map(|view| (view.step, view.language)),
         Some((SetupStep::Welcome, UiLanguage::Spanish))
     );
+}
+
+#[test]
+fn language_change_starts_the_practice_again() {
+    let mut harness = Harness::new(needed());
+    harness.controller.on_launch(&mut harness.shell);
+    let start = harness.last_setup().and_then(|view| view.practice);
+    let tab = SettingsInput::KeyPressed {
+        id: ControlId::new(PRACTICE),
+        key: Key::Tab,
+        press: Press::First,
+    };
+    harness.controller.on_settings_input(&tab, &mut harness.shell);
+    let english = harness
+        .last_setup()
+        .and_then(|view| view.language_menu)
+        .and_then(|menu| menu.choices.iter().position(|choice| choice == "English"))
+        .expect("the language menu offers English");
+
+    harness.pick(UI_LANGUAGE, english + 1);
+    harness.pick(UI_LANGUAGE, english);
+
+    let practice = harness.last_setup().and_then(|view| view.practice);
+    assert_eq!(practice, start);
 }
 
 #[test]

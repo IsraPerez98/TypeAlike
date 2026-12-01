@@ -1248,13 +1248,16 @@ impl Controller {
     }
 
     /// Takes the texts of the language of the General pane, and shows the tray in it, when the
-    /// language changed.
+    /// language changed. The practice of an open setup starts again, because its text changes.
     fn use_language(&mut self, shell: &mut dyn Shell) {
         let language = self.general.language();
         if language == self.translations.language() {
             return;
         }
         self.translations = Translations::new(language);
+        if let Some(setup) = &mut self.setup {
+            setup.restart_practice();
+        }
         shell.render_tray(&self.app.tray_view(&self.translations));
     }
 

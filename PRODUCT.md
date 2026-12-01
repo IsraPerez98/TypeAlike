@@ -65,7 +65,7 @@ The user meets TypeAlike in the middle of a task in another app. Each part must 
 - Each language of the UI has a Fluent file for its texts (`crates/typealike_core/locales/<tag>/typealike.ftl`): English, with the source texts, Spanish, Brazilian Portuguese, French, German and Italian. The settings window, the menus and the badge take all their texts from these files, in the user's first preferred language that has a file, or else in English. The language menu in the General pane and in the footer of the first setup step overrides this choice. `.claude/rules/ui-text.md` gives the rules for the texts and their translations.
 - On macOS, the platform crate changes the labels of menus, buttons and window titles to title case in English. The other languages keep sentence case. Core labels stay in sentence case.
 - Before the first model download, the General pane recommends one model for the computer: Qwen3.5 0.8B on the processor, and on a graphics card the largest of Gemma 4 E4B, Gemma 4 E2B and Qwen3.5 2B that fits in its free memory. A button downloads the recommended model. When TypeAlike cannot read the graphics card, it recommends Gemma 4 E2B with a warning. The first model that the user downloads becomes the suggestion model.
-- The setup shows when TypeAlike starts for the first time and after "Reset all settings", until the user finishes it. It is short, and the model download starts early, so it runs while the user goes on: a welcome screen with the app icon and a demo of what TypeAlike does, what suggestions can use (earlier writing, copied text, screen text), the Accessibility permission on macOS, the model download, the languages that the user writes (only on Windows, because macOS follows the languages of the OS), the name and the notes with their examples, how suggestions work (the settings of the Suggestions pane), and "Open at login". Any other setting keeps its default and appears where the user needs it.
+- The setup shows when TypeAlike starts for the first time and after "Reset all settings", until the user finishes it. It is short, and the model download starts early, so it runs while the user goes on: a welcome screen with the app icon and a practice of Tab, what suggestions can use (earlier writing, copied text, screen text), the Accessibility permission on macOS, the model download, the languages that the user writes (only on Windows, because macOS follows the languages of the OS), the name and the notes with their examples, how suggestions work (the settings of the Suggestions pane), and "Open at login". Any other setting keeps its default and appears where the user needs it.
 - A test checks the UI text against the writing rules: `crates/typealike_core/src/test_support/writing_rules.rs`. The tests of the settings window, the Models pane and the badge menu use it.
 - The strings of the prompt (`crates/typealike_core/src/prompt.rs`) are text for the model, not UI text. A change to them needs a `prompt_eval` run (see `.claude/skills/prompt-eval/SKILL.md`).
 
@@ -108,7 +108,7 @@ These words belong to the code and the docs. The UI uses the text of the second 
 - Name: TypeAlike.
 - Voice: ASD-STE100 Simplified Technical English, for all the text that the user sees (`.claude/rules/ste100.md`). Short sentences, active voice, no contractions, no em dashes, no semicolons, no marketing words.
 - Sentence case for all UI text in core.
-- Personality: calm and quiet. TypeAlike is a guest, and its UI never competes with the content of the host app.
+- Personality: calm and quiet. TypeAlike is a guest, and its UI never competes with the content of the host app. The setup welcome has one short success moment.
 - Logo: a robot with a visor and two happy eyes, next to a text cursor (`assets/logo.svg`). The app icons, the tray icon and the menu bar extra come from it (`docs/icons.md`). The setup window shows the app icon on its welcome step. The settings window, the overlay and the badge do not show the logo.
 
 ## Evidence on Hand
@@ -121,7 +121,7 @@ These words belong to the code and the docs. The UI uses the text of the second 
 
 1. **A guest in other apps.** TypeAlike never takes the focus and never covers the text of the user. Its UI stays small and quiet.
 2. **The text stays on the computer.** Models run on the computer. Only model search, model downloads, the downloads of dictionaries on Windows and the updates of TypeAlike use the network. The user can turn off the automatic updates. No cloud AI provider, no telemetry.
-3. **Native on each OS.** Each part looks and acts as a part of Windows or macOS. TypeAlike uses no brand colors, custom fonts or custom controls.
+3. **Native on each OS.** Each part looks and acts as a part of Windows or macOS. TypeAlike uses no brand colors, custom fonts or custom controls. The practice field of the setup welcome is the one custom control.
 4. **Plain words.** Each text tells what happens and what the user can do, in Simplified Technical English, with one term for one thing. It names what the user gets, and does not explain how TypeAlike works inside.
 5. **Few settings, good defaults.** Add a setting only when users need different values. Never copy a setting of the OS.
 

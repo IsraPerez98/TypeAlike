@@ -213,6 +213,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
     "CGColorSpace",
     "CGDataProvider",
     "CGImage",
+    "CGPath",
     "CGRemoteOperation",
     "CGWindow",
 ] }
@@ -245,11 +246,13 @@ block2 = { version = "0.6.2", default-features = false, features = ["std"] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
     "std",
     "objc2-core-foundation",
+    "objc2-core-graphics",
     "CAAnimation",
     "CABase",
     "CALayer",
     "CAMediaTiming",
     "CAMediaTimingFunction",
+    "CAShapeLayer",
 ] }
 objc2-application-services = { version = "0.3.2", default-features = false, features = [
     "std",

@@ -31,6 +31,7 @@ Source: developer.apple.com/design/human-interface-guidelines (design-principles
 ## Typography
 - System font only: SF Pro via `NSFont.systemFont` or text styles. Dynamic optical size picks Text/Display. SF Mono for code. Never bundle SF or request it by family name. Icons: SF Symbols.
 - macOS text styles (size/line, pt): Large Title 26/32, Title 1 22/26, Title 2 17/22, Title 3 15/20, Headline 13/16 bold, Body 13/16, Callout 12/15, Subheadline 11/14, Footnote and Caption 10/13.
+- Exception: the welcome step of the setup is a centered hero screen with a 34 pt bold title and a practice field of 18 pt text (`DESIGN.md`, "Setup window").
 - Default 13 pt, min 10 pt. Weights Regular, Medium, Semibold, Bold. No Ultralight, Thin, Light.
 - To match system controls, use role fonts: `menuFont`, `controlContentFont`, `labelFont`, `toolTipsFont`.
 - macOS has no Dynamic Type. Layout still grows with longer (localized) strings. No fixed-width text boxes.

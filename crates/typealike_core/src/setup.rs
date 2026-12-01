@@ -1,6 +1,6 @@
 //! The setup: a window that shows when TypeAlike starts for the first time and after a reset of
-//! the settings, until the user finishes it. It tells what TypeAlike does, lets the user pick what
-//! suggestions use, asks for the permissions of the OS, starts the model download, lets the user
+//! the settings, until the user finishes it. It lets the user try Tab in a practice field, lets the
+//! user pick what suggestions use, asks for the permissions of the OS, starts the model download, lets the user
 //! pick the languages that they write (only where the user picks the languages), asks for the name
 //! and the notes of the user, and lets the user pick how suggestions work. The download runs while
 //! the user goes on, and the footer shows its state. Its rows are the rows of the settings window,
@@ -9,9 +9,11 @@
 //! After the setup, the same window shows only the permission step when TypeAlike lacks a
 //! permission.
 
+mod practice;
+
 use crate::desktop::{Permission, PermissionState};
-use crate::engine::split_next_part;
 use crate::hub::ModelFile;
+use crate::key::{Key, Press};
 use crate::localization::{MessageArgument, Translations, UiLanguage};
 use crate::settings::{
     ClipboardAccess, HistoryAccess, PersonalizationSettings, ScreenTextAccess, ScreenTextSettings,
@@ -26,6 +28,8 @@ use crate::settings_window::suggestion_model::SuggestionModelState;
 use crate::settings_window::view::{
     Button, ControlId, Permille, Picker, Row, RowIcon, Section, SettingsInput, Switch,
 };
+use crate::setup::practice::{PRACTICE, PRACTICE_AGAIN, TabPractice};
+pub use crate::setup::practice::{Practice, PracticePhase};
 
 const BACK: &str = "setup-back";
 const NEXT: &str = "setup-next";
@@ -47,8 +51,8 @@ pub struct SetupView {
     /// One to three sentences below the title, on a step whose rows do not tell what the step is
     /// for or what to do.
     pub body: Option<String>,
-    /// The demo of a suggestion below the body.
-    pub demo: Option<Demo>,
+    /// The practice of Tab below the body, only on the welcome step.
+    pub practice: Option<Practice>,
     /// The sections, top to bottom, as in the settings window.
     pub sections: Vec<Section>,
     /// The language menu, which each platform shows in the footer, outside the content of the
@@ -90,7 +94,8 @@ pub enum ReadyState {
 /// Whether the welcome step plays the intro when the setup window opens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opening {
-    /// The parts of the step show one after the other, then the demo types.
+    /// The parts of the step show one after the other, the last word of the start text of the
+    /// practice types, and its suggestion arrives.
     Intro,
     /// The step shows at once.
     Plain,
@@ -155,22 +160,6 @@ pub struct StepProgress {
     pub text: String,
 }
 
-/// A suggestion as it shows while the user types: the typed text, the suggestion after it in
-/// gray, and the key that types the next part of the suggestion. The suggestion is the next part
-/// and then the rest.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Demo {
-    /// The text that the user types.
-    pub typed: String,
-    /// The part of the suggestion that one press of the key types: its next word, with the space
-    /// before it.
-    pub next_part: String,
-    /// The rest of the suggestion, which stays gray after the key types the next part.
-    pub rest: String,
-    /// The name of the key that types the next part, on a key cap.
-    pub key: String,
-}
-
 /// Where the platform shows the icon of TypeAlike.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayPlace {
@@ -187,6 +176,8 @@ pub(crate) enum SetupAction {
     Next,
     SwitchAutostart(bool),
     ShowOtherModels,
+    Practice(Key, Press),
+    RestartPractice,
 }
 
 /// What the controller must do after a setup action.
@@ -235,8 +226,8 @@ enum SetupScope {
 }
 
 /// The state of an open setup window: its steps, the step that it shows, the models that the step
-/// of the model shows, and the choice of the autostart switch, which applies when the user
-/// finishes the setup. The switch is on by default.
+/// of the model shows, the practice of Tab, and the choice of the autostart switch, which applies
+/// when the user finishes the setup. The switch is on by default.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SetupFlow {
     scope: SetupScope,
@@ -245,6 +236,7 @@ pub(crate) struct SetupFlow {
     is_autostart_on: bool,
     opening: Opening,
     has_downloaded_first_model: bool,
+    practice: TabPractice,
 }
 
 impl SetupFlow {
@@ -257,6 +249,7 @@ impl SetupFlow {
             is_autostart_on: true,
             opening,
             has_downloaded_first_model: false,
+            practice: TabPractice::default(),
         }
     }
 
@@ -284,6 +277,10 @@ impl SetupFlow {
                 Some(SetupAction::SwitchAutostart(*is_on))
             }
             SettingsInput::Pressed(id) if id.as_str() == OTHER_MODELS => Some(SetupAction::ShowOtherModels),
+            SettingsInput::KeyPressed { id, key, press } if id.as_str() == PRACTICE => {
+                Some(SetupAction::Practice(*key, *press))
+            }
+            SettingsInput::Pressed(id) if id.as_str() == PRACTICE_AGAIN => Some(SetupAction::RestartPractice),
             _ => None,
         }
     }
@@ -302,8 +299,16 @@ impl SetupFlow {
             },
             SetupAction::SwitchAutostart(is_on) => self.is_autostart_on = is_on,
             SetupAction::ShowOtherModels => self.model_choice = ModelChoice::Other,
+            SetupAction::Practice(key, press) => self.practice.on_key(key, press, context.translations),
+            SetupAction::RestartPractice => self.practice.restart(),
         }
         SetupOutcome::Shown
+    }
+
+    /// Starts the practice of Tab again, such as after a change of the language of the UI, whose
+    /// practice has another text.
+    pub(crate) fn restart_practice(&mut self) {
+        self.practice.restart();
     }
 
     fn go_to(&mut self, step: SetupStep) {
@@ -355,7 +360,7 @@ impl SetupFlow {
         let steps = self.steps(context);
         let index = step_index(&steps, self.step);
         let step_content = match self.step {
-            SetupStep::Welcome => welcome(context),
+            SetupStep::Welcome => self.welcome(context),
             SetupStep::Languages => languages(context),
             SetupStep::About => about(context),
             SetupStep::Sources => sources(context),
@@ -384,7 +389,7 @@ impl SetupFlow {
             progress: self.progress(&steps, translations),
             title: translations.text(step_content.title),
             body: step_content.body.map(|body| translations.text(body)),
-            demo: step_content.demo,
+            practice: step_content.practice,
             sections: step_content.sections,
             language_menu: step_content.language_menu,
             footnote: step_content.footnote,
@@ -457,6 +462,17 @@ impl SetupFlow {
             _ => return None,
         };
         Some(DownloadLine { state, text })
+    }
+
+    /// The step of the welcome: the practice of Tab, and the language menu outside its content.
+    fn welcome(&self, context: &SetupContext<'_>) -> StepContent {
+        let translations = context.translations;
+        StepContent {
+            practice: Some(self.practice.view(translations)),
+            body: Some("setup-welcome-body"),
+            language_menu: Some(context.general.language_picker(translations)),
+            ..StepContent::new("setup-welcome-title")
+        }
     }
 
     /// The step of the model, from top to bottom: the menu of the backend, the models, the menu
@@ -538,7 +554,7 @@ impl SetupFlow {
 struct StepContent {
     title: &'static str,
     body: Option<&'static str>,
-    demo: Option<Demo>,
+    practice: Option<Practice>,
     sections: Vec<Section>,
     language_menu: Option<Picker>,
     footnote: Option<String>,
@@ -549,7 +565,7 @@ impl StepContent {
         Self {
             title,
             body: None,
-            demo: None,
+            practice: None,
             sections: Vec::new(),
             language_menu: None,
             footnote: None,
@@ -606,25 +622,6 @@ fn can_continue(step: SetupStep, context: &SetupContext<'_>) -> bool {
         | SetupStep::About
         | SetupStep::Sources
         | SetupStep::Suggestions => true,
-    }
-}
-
-/// The step of the welcome: a demo whose key types the part of the suggestion that Tab types, and
-/// the language menu outside its content.
-fn welcome(context: &SetupContext<'_>) -> StepContent {
-    let translations = context.translations;
-    let suggestion = format!(" {}", translations.text("setup-demo-suggestion"));
-    let (next_part, rest) = split_next_part(&suggestion);
-    StepContent {
-        demo: Some(Demo {
-            typed: translations.text("setup-demo-typed"),
-            next_part: next_part.to_owned(),
-            rest: rest.to_owned(),
-            key: translations.text("setup-demo-key"),
-        }),
-        body: Some("setup-welcome-body"),
-        language_menu: Some(context.general.language_picker(translations)),
-        ..StepContent::new("setup-welcome-title")
     }
 }
 

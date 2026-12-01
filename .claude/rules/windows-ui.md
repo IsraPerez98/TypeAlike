@@ -60,6 +60,7 @@ Sources (checked 2026-10): learn.microsoft.com/windows/apps/design: `style/mica`
 - Type ramp (size/line, epx): caption 12/16, body 14/20, body strong 14/20 semibold, subtitle 20/28 semibold, title 28/36 semibold. Page titles use title, section headings use body strong.
 - Regular for text, Semibold for titles and emphasis. No Bold, no italic.
 - Sentence case everywhere, titles and menu items included. Left aligned. Wrap long text, never cut it.
+- Exception: the welcome step of the setup is a centered hero screen with a 40 DIP title (`DESIGN.md`, "Setup window").
 - Text next to an icon or a button goes in a `Grid` with an `Auto` and a `STAR` column. A horizontal `StackPanel` never wraps its text.
 
 ## Title bar
@@ -108,6 +109,7 @@ Sources (checked 2026-10): learn.microsoft.com/windows/apps/design: `style/mica`
 
 ## Accessibility
 - WinUI controls bring their UIA role, keyboard focus, focus visuals and Tab order. Never replace a control with drawing only.
+- Exception: the practice field of the setup welcome is a focusable `Border` with drawn text, because no WinUI control shows two text colors and refuses edits. It has an automation name.
 - Give each control without a visible label of its own an `automation_name` (switches, menus, fields).
 - Tab order = visual order, so build the view in reading order.
 - Contrast: text 4.5:1, UI parts 3:1, both themes, on Mica and on its solid fallback. Never color as sole signal.

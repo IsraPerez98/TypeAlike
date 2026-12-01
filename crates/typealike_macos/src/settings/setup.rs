@@ -1,20 +1,20 @@
 //! The setup window, which shows the steps of the core setup view: a scrolled step with the
-//! picture, the chapter name, the title and the body of the step, its demo, its rows as in the
-//! settings window and its footnote, above a fixed footer with the progress, the status of the
-//! model download and the buttons.
+//! picture, the chapter name, the title and the body of the step, the practice of Tab, its rows as
+//! in the settings window and its footnote, above a fixed footer with the progress, the status of
+//! the model download and the buttons.
 //!
 //! The window has a transparent title bar without a title and only a close button, like the
 //! assistants of macOS. The first opening of the setup while TypeAlike runs plays an intro. A new
 //! step slides in and its parts come in one after the other. A key press or a click in the window
-//! ends these animations at once, and the demo shows its last frame. The demo plays each time the
-//! first step shows.
+//! ends these entrance animations at once, and then does its normal action, so a key in the
+//! practice field also counts. The practice field takes the keyboard focus each time the welcome
+//! step shows.
 
-mod demo;
 mod footer;
 mod motion;
+mod practice;
 mod step;
 
-use std::cell::Cell;
 use std::mem;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -22,25 +22,25 @@ use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, Sel};
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, Message as _};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSBox, NSBoxType, NSButton, NSControl, NSControlStateValueOn, NSEvent,
-    NSEventMask, NSLayoutConstraint, NSPopUpButton, NSSwitch, NSTitlePosition, NSView, NSWindow,
-    NSWindowButton, NSWindowStyleMask, NSWindowTabbingMode, NSWindowTitleVisibility,
-    NSWindowWillCloseNotification,
+    NSApplication, NSBackingStoreType, NSButton, NSControl, NSControlStateValueOn, NSEvent, NSEventMask,
+    NSLayoutConstraint, NSPopUpButton, NSSwitch, NSView, NSWindow, NSWindowButton, NSWindowStyleMask,
+    NSWindowTabbingMode, NSWindowTitleVisibility, NSWindowWillCloseNotification,
 };
-use objc2_foundation::{
-    NSArray, NSEdgeInsets, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString, NSTimer,
-};
+use objc2_foundation::{NSArray, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
 use typealike_core::settings_window::view::{ControlId, SettingsInput};
 use typealike_core::setup::{Opening, ReadyState, SetupStep, SetupView};
 
 use crate::labels::menu_label;
 use crate::settings::setup::footer::Footer;
 use crate::settings::setup::motion::{
-    HeroEntrance, INTRO_FOOTER_DELAY, INTRO_FOOTER_SECONDS, INTRO_TYPING_DELAY, Motion, RevealTiming,
-    animate, end_entrance, fade_in, reveal, step_transition,
+    BUTTON_NOD, HeroEntrance, ICON_NOD, Motion, animate, end_entrance, nod, play_intro, reveal,
+    step_transition,
+};
+use crate::settings::setup::practice::{
+    Arrival, PracticeActions, PracticeChange, PracticeContext, PracticeInput,
 };
 use crate::settings::setup::step::StepView;
 use crate::settings::{ActionTarget, Binder, observe_text_changes};
@@ -56,8 +56,15 @@ pub(crate) struct SetupActions {
     /// Sent with the notification when the user closes the window, see
     /// [`SetupWindow::on_closed`].
     pub(crate) close: Sel,
-    /// Sent with its timer at each frame of the demo, see [`SetupWindow::advance_demo`].
-    pub(crate) demo_frame: Sel,
+    /// Sent by the practice field for each key that goes to core, see
+    /// [`SetupWindow::key_pressed`].
+    pub(crate) practice_key: Sel,
+    /// Sent with its timer at each frame of the effects of the practice, see
+    /// [`SetupWindow::advance_practice`].
+    pub(crate) practice_frame: Sel,
+    /// Sent with its timer when the idle hint of the practice can play, see
+    /// [`SetupWindow::on_practice_idle`].
+    pub(crate) practice_idle: Sel,
 }
 
 /// The setup window, kept alive and reused after it closes.
@@ -68,7 +75,8 @@ pub(crate) struct SetupWindow {
     footer: Footer,
     control_ids: Vec<ControlId>,
     target: ActionTarget,
-    demo_frame_action: Sel,
+    /// The id of the practice field from the last render.
+    practice_id: Option<ControlId>,
     /// The step that the window shows, or `None` until the first render after the window opens.
     shown_step: Option<SetupStep>,
     /// Whether the model was ready on the step that the window showed.
@@ -89,12 +97,17 @@ impl SetupWindow {
     /// Its controls send the actions of `target` as the controls of the settings window do. When
     /// the user closes the window, the window sends `actions.close`.
     pub(crate) fn new(target: ActionTarget, actions: SetupActions, main_thread: MainThreadMarker) -> Self {
-        let step = StepView::new(main_thread);
+        let practice_actions = PracticeActions {
+            key: actions.practice_key,
+            frame: actions.practice_frame,
+            idle: actions.practice_idle,
+        };
+        let step = StepView::new(&target, practice_actions, main_thread);
         let footer = Footer::new(&target, main_thread);
         let window = setup_window(&step.root, &footer.root, main_thread);
         let mut animated = step.animated_views();
         animated.push(Retained::into_super(footer.root.clone()));
-        let skip_monitor = skip_monitor(&window, animated, step.demo.skip_flag());
+        let skip_monitor = skip_monitor(&window, animated, step.practice.input());
         observe_text_changes(&target);
         // SAFETY: AppKit defines the notification name before any code runs. The target implements
         // the close action, taking the notification, and the app keeps the target alive while it
@@ -113,7 +126,7 @@ impl SetupWindow {
             footer,
             control_ids: Vec::new(),
             target,
-            demo_frame_action: actions.demo_frame,
+            practice_id: None,
             shown_step: None,
             shown_ready: None,
             turned_at: None,
@@ -129,20 +142,20 @@ impl SetupWindow {
         NSApplication::sharedApplication(self.main_thread).activate();
         self.window.makeKeyAndOrderFront(None);
         if mem::take(&mut self.is_intro_pending) {
-            self.reveal_parts(RevealTiming::Intro, HeroEntrance::Land);
-            fade_in(&self.footer.root, INTRO_FOOTER_DELAY, INTRO_FOOTER_SECONDS);
+            self.window.layoutIfNeeded();
+            play_intro(&self.step.intro_parts(&self.footer.root));
         }
     }
 
     /// Shows `view`. When the step changes, the new step slides in, from the top of its content,
     /// and its parts come in one after the other. The check of the last step lands when the model
-    /// is ready, also when the model becomes ready while the step shows. The demo plays when the
-    /// step or the text of the demo changes. The first render after the window opens asks for the
-    /// intro when the view plays it and the system allows full motion.
+    /// is ready, also when the model becomes ready while the step shows. The practice plays the
+    /// effects of its change, and the app icon and the default button nod when the user finishes
+    /// it. The first render after the window opens asks for the intro when the view plays it and
+    /// the system allows full motion.
     pub(crate) fn render(&mut self, view: &SetupView) {
         let motion = Motion::of_system();
         let is_new_step = self.shown_step != Some(view.step);
-        let is_new_demo = is_new_step || !self.step.demo.has_played(view.demo.as_ref());
         if self.shown_step.is_none() {
             self.is_intro_pending = view.opening == Opening::Intro && motion == Motion::Full;
         }
@@ -169,7 +182,7 @@ impl SetupWindow {
             } else {
                 HeroEntrance::Rise
             };
-            self.reveal_parts(RevealTiming::Step, hero);
+            self.reveal_parts(hero);
         }
         let becomes_ready = is_ready && !is_new_step && self.shown_ready != view.ready;
         if becomes_ready && motion == Motion::Full {
@@ -178,37 +191,54 @@ impl SetupWindow {
         if is_new_step {
             self.step.scroll_to_top();
         }
-        if is_new_demo {
-            let target = &self.target.target;
-            let action = self.demo_frame_action;
-            let typing_delay = if self.is_intro_pending {
-                INTRO_TYPING_DELAY
-            } else {
-                Duration::ZERO
-            };
-            self.step.demo.play(view.demo.as_ref(), motion, typing_delay, || {
-                demo_timer(target, action)
-            });
-        }
+        self.render_practice(view, motion);
         self.shown_step = Some(view.step);
         self.shown_ready = view.ready;
     }
 
-    /// Reveals the parts of the step at their places after the layout of this render.
-    fn reveal_parts(&self, timing: RevealTiming, hero: HeroEntrance) {
+    /// Shows the practice of `view` after the layout of this render, nods when the user finished
+    /// it, and gives its field the focus when the welcome step shows anew.
+    fn render_practice(&mut self, view: &SetupView, motion: Motion) {
+        let is_new_step = self.shown_step != Some(view.step);
         self.window.layoutIfNeeded();
-        reveal(&self.step.parts(), timing, hero);
+        let mut binder = Binder {
+            target: &self.target,
+            ids: &mut self.control_ids,
+            language: view.language,
+            main_thread: self.main_thread,
+        };
+        let mut context = PracticeContext {
+            motion,
+            language: view.language,
+            arrival: if self.is_intro_pending {
+                Arrival::Intro
+            } else {
+                Arrival::Plain
+            },
+            binder: &mut binder,
+        };
+        let change = self.step.practice.render(view.practice.as_ref(), &mut context);
+        self.practice_id = view.practice.as_ref().map(|practice| practice.id.clone());
+        if change == PracticeChange::Finished && motion == Motion::Full {
+            nod(self.step.hero(), ICON_NOD);
+            nod(self.footer.default_button(), BUTTON_NOD);
+        }
+        if is_new_step && view.practice.is_some() {
+            self.step.practice.on_step_shown();
+        }
+    }
+
+    /// Reveals the parts of the step at their places after the layout of this render.
+    fn reveal_parts(&self, hero: HeroEntrance) {
+        self.window.layoutIfNeeded();
+        reveal(&self.step.parts(), hero);
     }
 
     /// Lands the picture of the step at its place after the layout of this render.
     fn land_hero(&self) {
         self.window.layoutIfNeeded();
         let parts = self.step.parts();
-        reveal(
-            parts.get(..1).unwrap_or_default(),
-            RevealTiming::Step,
-            HeroEntrance::Land,
-        );
+        reveal(parts.get(..1).unwrap_or_default(), HeroEntrance::Land);
     }
 
     /// Closes the window, without the close action.
@@ -217,16 +247,31 @@ impl SetupWindow {
         self.on_closed();
     }
 
-    /// Forgets the step that the window showed, after the window closed, so that the next render
-    /// shows its step without a transition and plays its demo again.
+    /// Forgets the step and the practice that the window showed, after the window closed, so that
+    /// the next render shows its step without a transition and a new practice.
     pub(crate) fn on_closed(&mut self) {
-        self.step.demo.stop();
+        self.step.practice.stop();
         self.shown_step = None;
     }
 
-    /// Shows the next frame of the demo.
-    pub(crate) fn advance_demo(&mut self) {
-        self.step.demo.advance();
+    /// Shows the next frame of the effects of the practice.
+    pub(crate) fn advance_practice(&mut self) {
+        self.step.practice.advance();
+    }
+
+    /// Plays the idle hint of the practice when the user waited long enough.
+    pub(crate) fn on_practice_idle(&mut self) {
+        self.step.practice.on_idle();
+    }
+
+    /// Reads the key that the practice field sent with its action.
+    pub(crate) fn key_pressed(&self) -> Option<SettingsInput> {
+        let (key, press) = self.step.practice.take_key()?;
+        Some(SettingsInput::KeyPressed {
+            id: self.practice_id.clone()?,
+            key,
+            press,
+        })
     }
 
     /// Reads the input of `switch`, a switch of the window.
@@ -282,11 +327,12 @@ fn is_turning(turned_at: Option<Instant>, now: Instant) -> bool {
 }
 
 /// A monitor of the key presses and the clicks in `window` that ends each entrance animation of
-/// `views` at once, and sets `skip_demo`. The event then does its normal action.
+/// `views` at once, and tells the practice through `practice_input`. The event then does its normal
+/// action.
 fn skip_monitor(
     window: &NSWindow,
     views: Vec<Retained<NSView>>,
-    skip_demo: Rc<Cell<bool>>,
+    practice_input: Rc<PracticeInput>,
 ) -> Option<Retained<AnyObject>> {
     let window = window.retain();
     let handler = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
@@ -294,7 +340,7 @@ fn skip_monitor(
         let event_window = unsafe { event.as_ref() }.window(window.mtm());
         if event_window.is_some_and(|event_window| event_window == window) {
             end_entrance(&views);
-            skip_demo.set(true);
+            practice_input.on_input();
         }
         event.as_ptr()
     });
@@ -303,21 +349,6 @@ fn skip_monitor(
         NSEvent::addLocalMonitorForEventsMatchingMask_handler(
             NSEventMask::KeyDown | NSEventMask::LeftMouseDown,
             &handler,
-        )
-    }
-}
-
-/// A repeating timer that sends `action` to `target` at each frame of the demo.
-fn demo_timer(target: &NSObject, action: Sel) -> Retained<NSTimer> {
-    // SAFETY: the target implements the action, taking the timer, and the app keeps the target
-    // alive while it runs.
-    unsafe {
-        NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(
-            demo::FRAME_INTERVAL.as_secs_f64(),
-            target,
-            action,
-            None,
-            true,
         )
     }
 }
@@ -383,33 +414,6 @@ fn root_view(content: &NSView, footer: &NSView, main_thread: MainThreadMarker) -
             .constraintEqualToAnchor(&root.bottomAnchor()),
     ]));
     root
-}
-
-/// A box without a title and a border, with `content` inside it at `insets` from its edges. The
-/// caller gives it its look.
-fn framed_box(content: &NSView, insets: NSEdgeInsets, main_thread: MainThreadMarker) -> Retained<NSBox> {
-    let frame = NSBox::new(main_thread);
-    frame.setBoxType(NSBoxType::Custom);
-    frame.setTitlePosition(NSTitlePosition::NoTitle);
-    frame.setBorderWidth(0.0);
-    frame.setContentViewMargins(NSSize::ZERO);
-    frame.setContentView(Some(content));
-    content.setTranslatesAutoresizingMaskIntoConstraints(false);
-    NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
-        content
-            .leadingAnchor()
-            .constraintEqualToAnchor_constant(&frame.leadingAnchor(), insets.left),
-        content
-            .trailingAnchor()
-            .constraintEqualToAnchor_constant(&frame.trailingAnchor(), -insets.right),
-        content
-            .topAnchor()
-            .constraintEqualToAnchor_constant(&frame.topAnchor(), insets.top),
-        content
-            .bottomAnchor()
-            .constraintEqualToAnchor_constant(&frame.bottomAnchor(), -insets.bottom),
-    ]));
-    frame
 }
 
 #[cfg(test)]

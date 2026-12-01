@@ -332,15 +332,34 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - The intro plays only the first time that a full setup opens while TypeAlike runs (`Controller` field `setup_opening`, `SetupView::opening`). A close and a reopen, Back to Welcome and a second reset in the same run show Welcome without it. The permission-only setup never plays it.
 - Each platform renders `SetupView` with the row renderers of the settings window.
 - Only Welcome, the permission and the ready step have a body below the title (`SetupView::body`), because the rows of the other steps tell what they are for.
-- Welcome is a hero screen: the app icon, the title, one sentence and the demo, with no rows. Its language menu is outside the content (`SetupView::language_menu`), and each platform shows it at the leading edge of the footer, where the other steps show the dots. The other steps have no language menu.
+- Welcome is a hero screen: the app icon, the title, one sentence and the practice of Tab (`SetupView::practice`), with no rows. Its language menu is outside the content (`SetupView::language_menu`), and each platform shows it at the leading edge of the footer, where the other steps show the dots. The other steps have no language menu.
 - Each step fits in the window without a scroll bar in each language of the UI, with one or two languages in the step of the languages.
 - Where the languages follow the OS (macOS), the setup has no step of the languages, and the permission step takes its place in the count.
+
+### Practice of Tab
+
+- The welcome step shows a practice field (`Practice`, the state `TabPractice` in `SetupFlow`). It runs without a model: core knows the start text and the one suggestion of each language (`setup-practice-start`, `setup-practice-suggestion`).
+- The field shows the start text, the caret, and the suggestion after it in gray. The user presses Tab and types the suggestion one word at a time. The suggestion has no final period, so three presses of Tab type it in each language.
+- The state is the text that the user added after the start text. The phase (`PracticePhase`) comes from it:
+  - `Start`: nothing added. The hint is "Try it: press Tab to type the next word."
+  - `Partway`: a part of the suggestion typed, and the rest shows. The hint is "Press Tab again for each word."
+  - `Off`: a letter that is not in the suggestion, so no suggestion shows. The hint is "Any other key works as usual. Delete the extra letters to see the suggestion again."
+  - `Done`: the whole suggestion typed. The hint is "That is how it works in every app. You keep only the words you want.", and the button "Try again" shows.
+- The platform reports each key of the field (`SettingsInput::KeyPressed`). Its `Debug` hides the typed character.
+  - Tab types the next word of the suggestion (`split_next_part`). A held Tab (`Press::Repeat`) types nothing.
+  - A letter types itself, up to 30 added characters. A letter of the suggestion keeps the rest of it. Any other letter hides it. Letters match by plain character equality, and a control character or a dead key types nothing.
+  - Backspace deletes the last added character, never the start text.
+  - After `Done`, keys change nothing until "Try again".
+- Tab goes to the field only while a suggestion shows (`Practice::takes_tab`). Else Tab moves the focus. Shift+Tab and Escape leave the field, and Return presses "Start setup". The platforms route these keys.
+- The practice is never a gate: "Start setup" and Return work in each phase.
+- The practice keeps its state across Back and Next. It starts again on a close of the window, on "Try again", and on each change of the UI language (`SetupFlow::restart_practice`).
+- What a screen reader says (`Practice::announcement`): "Suggestion: …" with the shown part of the suggestion while it shows, else the hint.
 
 ### Steps
 
 In the order of `SetupStep`:
 
-1. Welcome: one sentence about Tab, a demo of a suggestion, and the language menu in the footer.
+1. Welcome: one sentence about what TypeAlike does, the practice of Tab, and the language menu in the footer.
 2. What suggestions can use ("Privacy"): the switches of the earlier writing, the copied text and the screen text (with the description of the Copied and screen text pane), and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike. It comes first because it builds trust, and before the permission step, which asks for the screen capture only while the screen text switch is on.
 3. The permissions ("Privacy"), only on an OS that asks for Accessibility: Accessibility, and Screen & System Audio Recording while the screen text switch is on. It comes before the model step, because the screen capture asks to quit TypeAlike, which stops a download.
 4. The model ("Model"), from top to bottom:

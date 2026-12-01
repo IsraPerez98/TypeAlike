@@ -5,6 +5,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
+use crate::key::{Key, Press};
 use crate::localization::UiLanguage;
 
 /// Names a control of the settings window. A control keeps its id from one render to the next,
@@ -565,6 +566,15 @@ pub enum SettingsInput {
     },
     /// Clicked a button.
     Pressed(ControlId),
+    /// Pressed a key in a field that takes each key, such as the practice of Tab.
+    KeyPressed {
+        /// The field.
+        id: ControlId,
+        /// The key.
+        key: Key,
+        /// Whether the user pressed the key or holds it.
+        press: Press,
+    },
 }
 
 impl fmt::Debug for SettingsInput {
@@ -591,7 +601,21 @@ impl fmt::Debug for SettingsInput {
                 .field("chars", &text.chars().count())
                 .finish(),
             Self::Pressed(id) => formatter.debug_tuple("Pressed").field(id).finish(),
+            Self::KeyPressed { id, key, press } => formatter
+                .debug_struct("KeyPressed")
+                .field("id", id)
+                .field("key", &key_name(*key))
+                .field("press", press)
+                .finish(),
         }
+    }
+}
+
+/// The name of `key`, which hides the character that the key types.
+fn key_name(key: Key) -> String {
+    match key {
+        Key::Char(_) => "Char".to_owned(),
+        other => format!("{other:?}"),
     }
 }
 
@@ -609,5 +633,21 @@ mod tests {
         let debug = format!("{input:?}");
 
         assert_eq!(debug, r#"Edited { id: ControlId("system-prompt"), chars: 6 }"#);
+    }
+
+    #[test]
+    fn debug_of_a_pressed_key_hides_its_character() {
+        let input = SettingsInput::KeyPressed {
+            id: ControlId::new("setup-practice"),
+            key: Key::Char('x'),
+            press: Press::First,
+        };
+
+        let debug = format!("{input:?}");
+
+        assert_eq!(
+            debug,
+            r#"KeyPressed { id: ControlId("setup-practice"), key: "Char", press: First }"#
+        );
     }
 }

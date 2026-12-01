@@ -470,9 +470,15 @@ impl Runtime {
         self.controller.on_setup_closed();
     }
 
-    fn advance_setup_demo(&mut self) {
+    fn advance_setup_practice(&mut self) {
         if let Some(setup) = &mut self.shell.setup {
-            setup.advance_demo();
+            setup.advance_practice();
+        }
+    }
+
+    fn on_setup_practice_idle(&mut self) {
+        if let Some(setup) = &mut self.shell.setup {
+            setup.on_practice_idle();
         }
     }
 }
@@ -761,7 +767,9 @@ impl Shell for AppKitShell {
             };
             let actions = SetupActions {
                 close: sel!(setupWindowWillClose:),
-                demo_frame: sel!(advanceSetupDemo:),
+                practice_key: sel!(pressSetupPracticeKey:),
+                practice_frame: sel!(advanceSetupPractice:),
+                practice_idle: sel!(setupPracticeIdle:),
             };
             SetupWindow::new(action_target, actions, target.mtm())
         });

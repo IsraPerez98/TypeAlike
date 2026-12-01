@@ -13,6 +13,7 @@ use objc2_foundation::{NSNotification, NSTimer};
 
 use crate::injection;
 use crate::runtime::{Runtime, with_runtime};
+use crate::settings::SetupWindow;
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and this class does not implement Drop.
@@ -116,10 +117,23 @@ define_class!(
             with_runtime(Runtime::on_setup_closed);
         }
 
+        // SAFETY: matches the action signature, called with the practice field of the setup
+        // window.
+        #[unsafe(method(pressSetupPracticeKey:))]
+        fn press_setup_practice_key(&self, _sender: &NSObject) {
+            with_runtime(|runtime| runtime.on_setup_control(SetupWindow::key_pressed));
+        }
+
         // SAFETY: matches the timer action signature.
-        #[unsafe(method(advanceSetupDemo:))]
-        fn advance_setup_demo(&self, _timer: &NSTimer) {
-            with_runtime(Runtime::advance_setup_demo);
+        #[unsafe(method(advanceSetupPractice:))]
+        fn advance_setup_practice(&self, _timer: &NSTimer) {
+            with_runtime(Runtime::advance_setup_practice);
+        }
+
+        // SAFETY: matches the timer action signature.
+        #[unsafe(method(setupPracticeIdle:))]
+        fn setup_practice_idle(&self, _timer: &NSTimer) {
+            with_runtime(Runtime::on_setup_practice_idle);
         }
 
         // SAFETY: matches the timer action signature.

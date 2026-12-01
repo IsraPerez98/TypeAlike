@@ -112,6 +112,11 @@ impl Footer {
         }
     }
 
+    /// The default button, which goes on.
+    pub(super) fn default_button(&self) -> &NSButton {
+        &self.next
+    }
+
     /// Shows the language menu, the progress, the download line and the buttons of `view`, with the
     /// `motion` of the system. The back button hides on the first step. The tooltip of the language
     /// menu is its description.

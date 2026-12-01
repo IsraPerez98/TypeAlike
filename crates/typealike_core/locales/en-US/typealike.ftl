@@ -308,7 +308,7 @@ notes-example-study-text = I am a student. I write essays, notes and emails to m
 notes-example-software = Software development
 notes-example-software-text = I am a software developer. I write code reviews, bug reports and technical documents. I use the exact names of code and tools.
 
-## The setup, which shows when TypeAlike starts for the first time and after a reset of the settings. After the welcome, the steps are in four chapters, and then the last step shows. “Privacy” has what suggestions can use and the permission on macOS. “Model” has the model download. “About you” has the writing languages on Windows, and the name and the notes. “Suggestions” has how suggestions work. Each step of a chapter shows the chapter name in small text above its title. After the setup, it shows only the permission step when TypeAlike lacks a permission. $number is the number of the step, and $count is the number of steps between the welcome and the last step. $percent is a whole number from 0 to 100. The demo shows the typed text, then the suggestion after it in gray, then the key that types its next word.
+## The setup, which shows when TypeAlike starts for the first time and after a reset of the settings. After the welcome, the steps are in four chapters, and then the last step shows. “Privacy” has what suggestions can use and the permission on macOS. “Model” has the model download. “About you” has the writing languages on Windows, and the name and the notes. “Suggestions” has how suggestions work. Each step of a chapter shows the chapter name in small text above its title. After the setup, it shows only the permission step when TypeAlike lacks a permission. $number is the number of the step, and $count is the number of steps between the welcome and the last step. $percent is a whole number from 0 to 100. The welcome step has a practice field: the start text, then the suggestion after it in gray, and a key cap. The user presses Tab to type the suggestion one word at a time, and a hint below the field tells what to do next.
 
 setup-window-title = TypeAlike setup
 setup-progress = Step { $number } of { $count }
@@ -323,10 +323,24 @@ setup-finish = Finish setup
 # The default button of the setup that shows only the permission step. It closes the window after the user gave the permission.
 setup-done = Done
 setup-welcome-title = Welcome to TypeAlike
-setup-welcome-body = Press Tab in any app to type the suggested word.
-setup-demo-typed = Thanks for the quick reply. I will send you the
-setup-demo-suggestion = report by Friday.
-setup-demo-key = Tab
+setup-welcome-body = As you type in any app, TypeAlike suggests the next words.
+setup-practice-start = Thanks for the quick reply. I will send you the
+# The suggestion after the start text. It has no final period, and it has exactly three words, so that three presses of Tab type it.
+setup-practice-suggestion = report by Friday
+setup-practice-key = Tab
+# The name of the practice field for screen readers.
+setup-practice-label = Practice field
+setup-practice-hint-start = Try it: press Tab to type the next word.
+# While the user typed a part of the suggestion, and the rest of it shows.
+setup-practice-hint-partway = Press Tab again for each word.
+# After a letter that is not in the suggestion, which hides the suggestion. It names no key, because the key that deletes a letter has another name on each OS.
+setup-practice-hint-off = Any other key works as usual. Delete the extra letters to see the suggestion again.
+# After the user typed the whole suggestion.
+setup-practice-hint-done = That is how it works in every app. You keep only the words you want.
+# The button that starts the practice again, after the user typed the whole suggestion.
+setup-practice-again = Try again
+# What a screen reader says when the suggestion shows. $suggestion is the part of the suggestion that shows, in the language of the UI.
+setup-practice-spoken = Suggestion: { $suggestion }
 setup-model-title = Download the model
 setup-model-select-title = Select the model
 # Below the recommended model on the model step. The user can press “Continue” while the model downloads.

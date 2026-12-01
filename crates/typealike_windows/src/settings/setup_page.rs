@@ -1,26 +1,30 @@
 //! The content of the setup window: the picture, the chapter name, the title and the body of the
-//! step, the demo of a suggestion, the sections of the step as on a settings page, a footnote, and
-//! a footer with the language menu or the progress, the status of the model download and the
-//! buttons. The welcome step is a hero screen: a large logo, a large title and the demo, in the
-//! middle of the window. The first opening of the setup while TypeAlike runs plays an intro of
-//! about 2 s. A new step slides in, its parts come in one after the other, and the demo types its
-//! text, unless the animation effects of Windows are off. A key press or a click shows all the
-//! parts at once, and the demo on its last frame. The window has a fixed size in the center of the
-//! main monitor, so the content of each step fits in it.
+//! step, the practice of Tab, the sections of the step as on a settings page, a footnote, and a
+//! footer with the language menu or the progress, the status of the model download and the
+//! buttons. The welcome step is a hero screen: the logo, a large title and the practice field, in
+//! the middle of the window. The first opening of the setup while TypeAlike runs plays an intro of
+//! 1.4 s. A new step slides in and its parts come in one after the other, unless the animation
+//! effects of Windows are off. A key press or a click shows all the parts at once, and the key
+//! then does its normal action. The window has a fixed size in the center of the main monitor, so
+//! the content of each step fits in it.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use typealike_core::settings_window::view::SettingsInput;
+use typealike_core::key::{Key, Press};
+use typealike_core::localization::UiLanguage;
+use typealike_core::settings_window::view::{ControlId, SettingsInput};
 use typealike_core::setup::{
-    Demo, DownloadLine, DownloadState, Opening, ReadyState, SetupStep, SetupView, StepProgress,
+    DownloadLine, DownloadState, Opening, Practice, PracticePhase, ReadyState, SetupStep, SetupView,
+    StepProgress,
 };
 use windows_reactor::{
-    AutomationHeadingLevel, Border, ButtonStyle, Component, ComponentContext, ComponentTimer, EncodedImage,
-    FontIcon, FontWeight, Grid, GridLength, HorizontalAlignment, Image, KeyEventInfo, KeyedView,
-    PointerEventInfo, RoutedCallback, ScrollBarVisibility, ScrollViewer, StackPanel, TextAlignment,
-    TextBlock, TextWrapping, ThemeBrush, Thickness, TooltipExt, VerticalAlignment, View, ViewContext,
-    WindowBackdrop, WindowVisuals, keyed,
+    AutomationHeadingLevel, Border, Button, ButtonStyle, CharacterEventInfo, Component, ComponentContext,
+    ComponentTimer, ElementRef, EncodedImage, FocusEventInfo, FontIcon, FontWeight, Grid, GridLength,
+    HorizontalAlignment, Image, InputModifiers, KeyEventInfo, KeyedView, PointerEventInfo, RoutedCallback,
+    ScrollBarVisibility, ScrollViewer, StackPanel, TextAlignment, TextBlock, TextWrapping, ThemeBrush,
+    Thickness, TooltipExt, VerticalAlignment, View, ViewContext, VirtualKey, WindowBackdrop, WindowVisuals,
+    keyed,
 };
 
 use super::fixed_window::{Size, WindowPlace, fix_size};
@@ -43,13 +47,13 @@ const CHAPTER_PICTURE_SIZE: f64 = 40.0;
 const CHAPTER_GLYPH_SIZE: f64 = GLYPH_SIZE * CHAPTER_PICTURE_SIZE / PICTURE_SIZE;
 const TITLE_SIZE: f64 = 28.0;
 const BODY_SIZE: f64 = 14.0;
-const WELCOME_PICTURE_SIZE: f64 = 128.0;
+const WELCOME_PICTURE_SIZE: f64 = 96.0;
 /// The title large size of the type ramp of Fluent.
 const WELCOME_TITLE_SIZE: f64 = 40.0;
 /// The body large size of the type ramp of Fluent.
 const WELCOME_BODY_SIZE: f64 = 18.0;
 const WELCOME_TITLE_MARGIN: Thickness = Thickness::new(0.0, 24.0, 0.0, 8.0);
-const WELCOME_DEMO_MARGIN: Thickness = Thickness::new(0.0, 28.0, 0.0, 0.0);
+const WELCOME_PRACTICE_MARGIN: Thickness = Thickness::new(0.0, 24.0, 0.0, 0.0);
 const BODY_OPACITY: f64 = 0.8;
 const CONTENT_MAX_WIDTH: f64 = 560.0;
 const CONTENT_MARGIN: Thickness = Thickness::new(40.0, 32.0, 40.0, 32.0);
@@ -59,17 +63,54 @@ const TITLE_AFTER_CAPTION_MARGIN: Thickness = Thickness::new(0.0, 4.0, 0.0, 8.0)
 const BLOCK_MARGIN: Thickness = Thickness::new(0.0, 16.0, 0.0, 0.0);
 const SECTION_MARGIN: Thickness = Thickness::new(0.0, 12.0, 0.0, 0.0);
 const CARD_GAP: f64 = 4.0;
-const DEMO_PADDING: Thickness = Thickness::xy(24.0, 20.0);
-const DEMO_RADIUS: f64 = 8.0;
-const DEMO_TEXT_SIZE: f64 = 20.0;
+const PRACTICE_WIDTH: f64 = 520.0;
+/// Three lines of the text of the field and the padding of the card.
+const PRACTICE_HEIGHT: f64 = 124.0;
+const PRACTICE_PADDING: Thickness = Thickness::xy(24.0, 20.0);
+const PRACTICE_RADIUS: f64 = 8.0;
+const PRACTICE_TEXT_SIZE: f64 = 20.0;
+const PRACTICE_COLUMN_GAP: f64 = 12.0;
+const FOCUS_STROKE: f64 = 2.0;
 const GHOST_OPACITY: f64 = 0.5;
-const KEY_PADDING: Thickness = Thickness::xy(10.0, 3.0);
+const KEY_PADDING: Thickness = Thickness::xy(12.0, 4.0);
 const KEY_RADIUS: f64 = 4.0;
 const KEY_STROKE: f64 = 1.0;
 const PRESSED_KEY_STROKE: f64 = 2.0;
 const KEY_TEXT_SIZE: f64 = 14.0;
+const KEY_PRESSED_SCALE: f64 = 0.92;
+const KEY_ARRIVAL_SCALE: f64 = 0.85;
+const KEY_IDLE_SCALE: f64 = 1.06;
+const KEY_DOWN_TIME: Duration = Duration::from_millis(83);
+const KEY_UP_TIME: Duration = Duration::from_millis(167);
+const KEY_EXIT_TIME: Duration = Duration::from_millis(83);
+/// The key cap stays down at least this long, so that a quick press shows.
+const MIN_KEY_PRESS: Duration = Duration::from_millis(90);
+/// The key cap goes up after this long without a key up, such as when the focus moved.
+const KEY_PRESS_TIMEOUT: Duration = Duration::from_millis(400);
+/// The check of the practice, in Segoe Fluent Icons and in Segoe MDL2 Assets.
+const CHECK_GLYPH: &str = "\u{E930}";
+const CHECK_SIZE: f64 = 28.0;
+const CHECK_START_SCALE: f64 = 0.5;
+const CHECK_SCALE_TIME: Duration = Duration::from_millis(250);
+const CHECK_FADE_TIME: Duration = Duration::from_millis(167);
+const SUGGESTION_FADE: Duration = Duration::from_millis(250);
+const HINT_SIZE: f64 = 14.0;
+const HINT_MARGIN: Thickness = Thickness::new(0.0, 12.0, 0.0, 0.0);
+/// Two lines of the hint and the button below it, so that the field stays in place.
+const HINT_BLOCK_HEIGHT: f64 = 76.0;
+const HINT_EXIT_TIME: Duration = Duration::from_millis(167);
+const LOGO_NOD_SCALE: f64 = 1.05;
+const NOD_TIME: Duration = Duration::from_millis(167);
+/// The idle hint plays after this long without a key, and once more after the second wait.
+const IDLE_HINT_WAITS: [Duration; 2] = [Duration::from_secs(4), Duration::from_secs(14)];
+const IDLE_GLOW_TIME: Duration = Duration::from_millis(600);
+const IDLE_GLOWS: usize = 2;
+/// When the last word of the start text starts to type itself in the intro, after the window
+/// opens.
+const INTRO_TYPING_WAIT: Duration = Duration::from_millis(560);
+const TYPING_LETTER_WAIT: Duration = Duration::from_millis(60);
+const SUGGESTION_WAIT: Duration = Duration::from_millis(200);
 const STROKE: f64 = 1.0;
-const DEMO_COLUMN_GAP: f64 = 12.0;
 const FOOTER_PADDING: Thickness = Thickness::xy(24.0, 16.0);
 const FOOTER_GAP: f64 = 8.0;
 const LINE_GAP: f64 = 8.0;
@@ -93,25 +134,17 @@ const PART_TIME: Duration = Duration::from_millis(250);
 const PART_RISE: f64 = 8.0;
 /// The wait for the open animation of the window before the intro starts.
 const INTRO_START: Duration = Duration::from_millis(150);
-const INTRO_TITLE_WAIT: Duration = Duration::from_millis(400);
-const INTRO_PART_GAP: Duration = Duration::from_millis(120);
-/// The footer fades in last, while the demo types, and its fade ends the intro 2 s after the
-/// window opens.
-const INTRO_FOOTER_WAIT: Duration = Duration::from_millis(760);
-const INTRO_PART_TIME: Duration = Duration::from_millis(450);
-const INTRO_RISE: f64 = 16.0;
-/// The demo of the intro types after its box shows, as its last beat.
-const INTRO_DEMO_WAIT: Duration = Duration::from_millis(1300);
-const INTRO_LANDING_SCALE: f64 = 0.6;
-const INTRO_LANDING_RISE: f64 = 24.0;
-const INTRO_LANDING_TIME: Duration = Duration::from_millis(750);
+const INTRO_TITLE_WAIT: Duration = Duration::from_millis(110);
+const INTRO_PART_GAP: Duration = Duration::from_millis(70);
+/// The footer fades in last, and its fade ends the intro 1.4 s after the window opens.
+const INTRO_FOOTER_WAIT: Duration = Duration::from_millis(700);
+const INTRO_PART_TIME: Duration = Duration::from_millis(300);
+const INTRO_RISE: f64 = 12.0;
+const INTRO_LANDING_SCALE: f64 = 0.7;
+const INTRO_LANDING_RISE: f64 = 16.0;
+const INTRO_LANDING_TIME: Duration = Duration::from_millis(550);
 const LANDING_SCALE: f64 = 0.8;
 const LANDING_TIME: Duration = Duration::from_millis(333);
-const DEMO_START_WAIT: Duration = Duration::from_millis(600);
-const LETTER_WAIT: Duration = Duration::from_millis(35);
-const TYPED_WAIT: Duration = Duration::from_millis(400);
-const SUGGESTED_WAIT: Duration = Duration::from_millis(1000);
-const PRESSED_WAIT: Duration = Duration::from_millis(200);
 /// The time after a change of the step in which a press of a button does not count, so that a
 /// double click on the next button goes one step and does not skip a step.
 const TURN_TIME: Duration = Duration::from_millis(350);
@@ -137,8 +170,32 @@ pub(super) enum SetupMessage {
     SkipIntro,
     /// The check of the last step lands, after the model became ready while the step showed.
     CheckLands,
-    /// The demo shows its next frame.
-    DemoTick,
+    /// The arrival of the practice shows its next frame.
+    PracticeTick,
+    /// The practice field got the keyboard focus.
+    FieldFocused,
+    /// The practice field lost the keyboard focus.
+    FieldUnfocused,
+    /// Tab went down in the practice field while the field takes it.
+    KeyCapDown,
+    /// Tab went up in the practice field.
+    KeyCapUp,
+    /// The key cap goes up, after its shortest press or after its timeout.
+    KeyCapRelease,
+    /// The check of the finished practice lands.
+    PracticeCheckLands,
+    /// The logo nods after the practice: it grows, then shrinks back.
+    LogoNod(LogoNod),
+    /// The practice field takes the keyboard focus.
+    FocusPractice,
+    /// The default button takes the keyboard focus, after Escape in the practice field.
+    FocusNext,
+    /// The user waited, so the key cap glows twice to remind of Tab.
+    IdleHint,
+    /// A glow of the idle hint starts.
+    IdleGlowStart,
+    /// A glow of the idle hint ends.
+    IdleGlowEnd,
     /// The time of a change of the step is over, and the buttons count again.
     Turned,
     /// The window got its fixed size, or the change of its frame failed.
@@ -306,6 +363,198 @@ impl Reveal {
     }
 }
 
+/// The nod of the logo when the user finishes the practice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum LogoNod {
+    /// The logo is at its size.
+    Rest,
+    /// The logo grows.
+    Up,
+    /// The logo shrinks back.
+    Down,
+}
+
+/// What changed from the practice that the page showed to the new one, in the order of the checks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum PracticeChange {
+    /// A new practice: the first one of the page, one in a new language, or one after "Try
+    /// again".
+    Arrived,
+    /// The user typed the whole suggestion.
+    Finished,
+    /// The suggestion hid after a letter that is not in it.
+    Hidden,
+    /// The suggestion came back after Backspace.
+    Restored,
+    /// The text got longer.
+    Grew,
+    /// The text got shorter.
+    Shrank,
+    /// Nothing that shows changed.
+    Unchanged,
+}
+
+/// Whether the language of the UI changed since the practice before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LanguageChange {
+    Kept,
+    Changed,
+}
+
+/// The change from `old`, the practice that the page showed, to `new`. A new language of the UI
+/// gives a new practice.
+fn practice_change(old: Option<&Practice>, new: &Practice, language: LanguageChange) -> PracticeChange {
+    let Some(old) = old else {
+        return PracticeChange::Arrived;
+    };
+    let is_again = old.phase == PracticePhase::Done && new.phase == PracticePhase::Start;
+    if language == LanguageChange::Changed || is_again {
+        return PracticeChange::Arrived;
+    }
+    if old.phase != PracticePhase::Done && new.phase == PracticePhase::Done {
+        return PracticeChange::Finished;
+    }
+    match (&old.suggestion, &new.suggestion) {
+        (Some(_), None) => return PracticeChange::Hidden,
+        (None, Some(_)) => return PracticeChange::Restored,
+        _ => {}
+    }
+    let (old_letters, new_letters) = (old.text.chars().count(), new.text.chars().count());
+    if new_letters > old_letters && new.text.starts_with(&old.text) {
+        PracticeChange::Grew
+    } else if new_letters < old_letters {
+        PracticeChange::Shrank
+    } else {
+        PracticeChange::Unchanged
+    }
+}
+
+/// Where a key down in the practice field goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PracticeRoute {
+    /// To core, as this key. The field handles it, so the focus stays.
+    Send(Key),
+    /// The default button takes the press.
+    PressNext,
+    /// The default button takes the focus.
+    FocusNext,
+    /// WinUI handles the key: Tab and Shift+Tab move the focus, and a character comes as a
+    /// character event.
+    Pass,
+}
+
+/// Where Tab without modifiers goes from the practice field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TabTarget {
+    /// To core, which types the next word of the suggestion.
+    Practice,
+    /// WinUI moves the focus to the next control.
+    NextControl,
+}
+
+impl TabTarget {
+    /// Where Tab goes for `practice`: to the practice exactly while a suggestion shows.
+    fn of(practice: &Practice) -> Self {
+        if practice.takes_tab {
+            Self::Practice
+        } else {
+            Self::NextControl
+        }
+    }
+}
+
+/// Where a key down of `key`, with `modifiers`, goes in the practice field while Tab goes to
+/// `tab`.
+fn practice_route(key: VirtualKey, modifiers: InputModifiers, tab: TabTarget) -> PracticeRoute {
+    let is_plain = modifiers == InputModifiers::NONE;
+    let is_shortcut = modifiers.contains(InputModifiers::CONTROL) || modifiers.contains(InputModifiers::ALT);
+    match key {
+        VirtualKey::TAB if is_plain && tab == TabTarget::Practice => PracticeRoute::Send(Key::Tab),
+        VirtualKey::ENTER if !is_shortcut => PracticeRoute::PressNext,
+        VirtualKey::ESCAPE => PracticeRoute::FocusNext,
+        VirtualKey::BACK if !is_shortcut => PracticeRoute::Send(Key::Backspace),
+        _ => PracticeRoute::Pass,
+    }
+}
+
+/// The key of a character that the practice field received, or `None` for a part of a character
+/// that takes two UTF-16 units. Core drops the control characters, such as Tab and Backspace.
+fn typed_key(unit: u16) -> Option<Key> {
+    char::from_u32(u32::from(unit)).map(Key::Char)
+}
+
+/// How the practice arrives: the last word of its start text types itself, then the suggestion and
+/// the key cap show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PracticeArrival {
+    /// This many letters of the last word of the start text show, and the suggestion and the key
+    /// cap wait. The intro starts with none.
+    Typing(usize),
+    /// The text shows, and the suggestion and the key cap fade in at the next frame.
+    Revealing,
+    /// The whole practice shows.
+    Shown,
+}
+
+impl PracticeArrival {
+    /// The first frame of an arrival: the intro types the last word, a later arrival only fades
+    /// in the suggestion, and a still window shows all at once.
+    fn first(opening: Opening, motion: Motion) -> Self {
+        match (opening, motion) {
+            (_, Motion::Still) => Self::Shown,
+            (Opening::Intro, Motion::Animated) => Self::Typing(0),
+            (Opening::Plain, Motion::Animated) => Self::Revealing,
+        }
+    }
+
+    /// How long this frame shows before the next frame, for a last word of `letters` letters, or
+    /// `None` for the last frame.
+    fn wait(self, letters: usize) -> Option<Duration> {
+        match self {
+            Self::Typing(0) => Some(INTRO_TYPING_WAIT),
+            Self::Typing(shown) if shown < letters => Some(TYPING_LETTER_WAIT),
+            Self::Typing(_) => Some(SUGGESTION_WAIT),
+            Self::Revealing => Some(ENTER_DELAY),
+            Self::Shown => None,
+        }
+    }
+
+    /// The frame after this one, for a last word of `letters` letters.
+    fn next(self, letters: usize) -> Self {
+        match self {
+            Self::Typing(shown) if shown < letters => Self::Typing(shown + 1),
+            Self::Typing(_) | Self::Revealing | Self::Shown => Self::Shown,
+        }
+    }
+
+    /// How many letters at the end of the start text still wait to type themselves, for a last
+    /// word of `letters` letters.
+    fn hidden_letters(self, letters: usize) -> usize {
+        match self {
+            Self::Typing(shown) => letters.saturating_sub(shown),
+            Self::Revealing | Self::Shown => 0,
+        }
+    }
+}
+
+/// The number of letters of the last word of `text`.
+fn last_word_letters(text: &str) -> usize {
+    text.rsplit(char::is_whitespace)
+        .next()
+        .map_or(0, |word| word.chars().count())
+}
+
+/// How long the key cap stays down after the key up, when the key went down `pressed_for` ago.
+fn key_release_delay(pressed_for: Duration) -> Duration {
+    MIN_KEY_PRESS.saturating_sub(pressed_for)
+}
+
+/// The time without a key after which the idle hint plays when it `played` before, or `None` when
+/// it played twice.
+fn idle_hint_wait(played: usize) -> Option<Duration> {
+    IDLE_HINT_WAITS.get(played).copied()
+}
+
 /// The key of the content of `step`, so that each step gets a new scroll viewer that starts at
 /// its top.
 fn step_key(step: SetupStep) -> String {
@@ -313,82 +562,20 @@ fn step_key(step: SetupStep) -> String {
 }
 
 /// The number of parts of `view` that show one after the other: the picture, the chapter name,
-/// the title, the body, the demo, the sections and the footnote, when the step has them.
+/// the title, the body, the practice, the sections and the footnote, when the step has them.
 fn part_count(view: &SetupView) -> usize {
     [
         true,
         view.chapter.is_some(),
         true,
         view.body.is_some(),
-        view.demo.is_some(),
+        view.practice.is_some(),
         !view.sections.is_empty(),
         view.footnote.is_some(),
     ]
     .into_iter()
     .filter(|&has_part| has_part)
     .count()
-}
-
-/// A frame of the demo of a suggestion.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum DemoFrame {
-    /// Before the first letter.
-    Waiting,
-    /// This many letters of the typed text show.
-    Typing(usize),
-    /// The suggestion shows in gray after the typed text.
-    Suggested,
-    /// The key that types the next part of the suggestion shows as pressed.
-    Pressed,
-    /// The next part of the suggestion shows as typed text, and the rest stays gray. The demo
-    /// stops here.
-    Accepted,
-}
-
-impl DemoFrame {
-    fn first(motion: Motion) -> Self {
-        match motion {
-            Motion::Animated => Self::Waiting,
-            Motion::Still => Self::Accepted,
-        }
-    }
-
-    /// How long the frame shows before the next frame of a typed text of `letters` letters, or
-    /// `None` for the last frame.
-    fn wait(self, letters: usize) -> Option<Duration> {
-        match self {
-            Self::Waiting => Some(DEMO_START_WAIT),
-            Self::Typing(count) if count < letters => Some(LETTER_WAIT),
-            Self::Typing(_) => Some(TYPED_WAIT),
-            Self::Suggested => Some(SUGGESTED_WAIT),
-            Self::Pressed => Some(PRESSED_WAIT),
-            Self::Accepted => None,
-        }
-    }
-
-    /// The frame after this one, for a typed text of `letters` letters.
-    fn next(self, letters: usize) -> Self {
-        match self {
-            Self::Waiting => Self::Typing(letters.min(1)),
-            Self::Typing(count) if count < letters => Self::Typing(count + 1),
-            Self::Typing(_) => Self::Suggested,
-            Self::Suggested => Self::Pressed,
-            Self::Pressed | Self::Accepted => Self::Accepted,
-        }
-    }
-
-    /// How many letters of a typed text of `letters` letters show.
-    fn typed_letters(self, letters: usize) -> usize {
-        match self {
-            Self::Waiting => 0,
-            Self::Typing(count) => count,
-            Self::Suggested | Self::Pressed | Self::Accepted => letters,
-        }
-    }
-
-    fn shows_gray_suggestion(self) -> bool {
-        matches!(self, Self::Suggested | Self::Pressed | Self::Accepted)
-    }
 }
 
 /// The content of the setup window.
@@ -404,13 +591,60 @@ pub(super) struct SetupPage {
     entrance: Entrance,
     reveal: Reveal,
     check: CheckLanding,
-    demo: DemoFrame,
     entrance_timer: Option<ComponentTimer>,
     reveal_timer: Option<ComponentTimer>,
     check_timer: Option<ComponentTimer>,
-    demo_timer: Option<ComponentTimer>,
     /// Runs while the step changes. Until it ends, the presses of buttons do not count.
     turn_timer: Option<ComponentTimer>,
+    practice: PracticeState,
+}
+
+/// The state of the practice that the page keeps between renders: the frame of its arrival, the
+/// key cap, the check, the idle hint and the focus.
+struct PracticeState {
+    arrival: PracticeArrival,
+    arrival_timer: Option<ComponentTimer>,
+    field: ElementRef<Border>,
+    next: ElementRef<Button>,
+    is_focused: bool,
+    key_down_at: Option<Instant>,
+    key_timer: Option<ComponentTimer>,
+    check: CheckLanding,
+    check_timer: Option<ComponentTimer>,
+    nod: LogoNod,
+    nod_timer: Option<ComponentTimer>,
+    focus_timer: Option<ComponentTimer>,
+    idle_played: usize,
+    glows_left: usize,
+    is_glowing: bool,
+    idle_timer: Option<ComponentTimer>,
+    /// The practice that the page showed last, in the language of its texts. It stays while
+    /// another step shows, so a step back shows the same practice without a new arrival.
+    shown: Option<(Practice, UiLanguage)>,
+}
+
+impl PracticeState {
+    fn new() -> Self {
+        Self {
+            arrival: PracticeArrival::Shown,
+            arrival_timer: None,
+            field: ElementRef::new(),
+            next: ElementRef::new(),
+            is_focused: false,
+            key_down_at: None,
+            key_timer: None,
+            check: CheckLanding::Landed,
+            check_timer: None,
+            nod: LogoNod::Rest,
+            nod_timer: None,
+            focus_timer: None,
+            idle_played: 0,
+            glows_left: 0,
+            is_glowing: false,
+            idle_timer: None,
+            shown: None,
+        }
+    }
 }
 
 impl SetupPage {
@@ -432,9 +666,9 @@ impl SetupPage {
             self.check = CheckLanding::Waiting;
             self.check_timer = Some(context.set_timeout(ENTER_DELAY, SetupMessage::CheckLands));
         }
-        let has_demo = view.demo.is_some();
-        let is_new_demo = self.view.as_ref().is_none_or(|old| old.demo != view.demo);
         let opening = view.opening;
+        let language = view.language;
+        let practice = view.practice.clone();
         self.typed.on_view(&view.sections);
         self.view = Some(view);
         if is_new_step {
@@ -445,25 +679,171 @@ impl SetupPage {
             };
             self.schedule_reveal(context);
         }
-        if is_new_step || is_new_demo {
-            self.demo = DemoFrame::first(self.motion);
-            self.demo_timer = None;
-            if has_demo {
-                self.schedule_demo(context);
+        let Some(practice) = practice else {
+            self.practice.idle_timer = None;
+            return;
+        };
+        let old = self.practice.shown.take();
+        let language_change = match &old {
+            Some((_, old_language)) if *old_language != language => LanguageChange::Changed,
+            _ => LanguageChange::Kept,
+        };
+        let old = old.map(|(old, _)| old);
+        let change = practice_change(old.as_ref(), &practice, language_change);
+        let arrival = if is_first_view { opening } else { Opening::Plain };
+        self.on_practice_change(&change, old.as_ref(), arrival, context);
+        if is_new_step {
+            self.practice.focus_timer = Some(context.set_timeout(ENTER_DELAY, SetupMessage::FocusPractice));
+            self.restart_idle(context);
+        }
+        self.practice.shown = Some((practice, language));
+    }
+
+    /// Starts the effects of `change`, from the practice `old` to the practice of the view. A new
+    /// practice comes in as `arrival` says.
+    fn on_practice_change(
+        &mut self,
+        change: &PracticeChange,
+        old: Option<&Practice>,
+        arrival: Opening,
+        context: &ComponentContext<Self>,
+    ) {
+        match change {
+            PracticeChange::Unchanged => return,
+            PracticeChange::Arrived => {
+                self.practice.check = CheckLanding::Landed;
+                self.practice.idle_played = 0;
+                self.practice.arrival = PracticeArrival::first(arrival, self.motion);
+                self.schedule_practice_arrival(self.practice_letters(), context);
+                if old.is_some_and(|old| old.phase == PracticePhase::Done) {
+                    self.practice.focus_timer =
+                        Some(context.set_timeout(ENTER_DELAY, SetupMessage::FocusPractice));
+                }
             }
+            PracticeChange::Finished if self.motion == Motion::Animated => {
+                self.practice.key_down_at = None;
+                self.practice.check = CheckLanding::Waiting;
+                self.practice.check_timer =
+                    Some(context.set_timeout(ENTER_DELAY, SetupMessage::PracticeCheckLands));
+                self.practice.nod = LogoNod::Up;
+                self.practice.nod_timer =
+                    Some(context.set_timeout(NOD_TIME, SetupMessage::LogoNod(LogoNod::Down)));
+            }
+            PracticeChange::Finished | PracticeChange::Hidden => self.practice.key_down_at = None,
+            PracticeChange::Restored | PracticeChange::Grew | PracticeChange::Shrank => {}
+        }
+        self.restart_idle(context);
+    }
+
+    fn schedule_practice_arrival(&mut self, letters: usize, context: &ComponentContext<Self>) {
+        self.practice.arrival_timer = self
+            .practice
+            .arrival
+            .wait(letters)
+            .map(|wait| context.set_timeout(wait, SetupMessage::PracticeTick));
+    }
+
+    /// Starts the wait of the idle hint again, while a suggestion shows.
+    fn restart_idle(&mut self, context: &ComponentContext<Self>) {
+        self.practice.is_glowing = false;
+        self.practice.idle_timer = self
+            .takes_tab()
+            .then(|| idle_hint_wait(self.practice.idle_played))
+            .flatten()
+            .map(|wait| context.set_timeout(wait, SetupMessage::IdleHint));
+    }
+
+    fn practice_letters(&self) -> usize {
+        self.view
+            .as_ref()
+            .and_then(|view| view.practice.as_ref())
+            .map_or(0, |practice| last_word_letters(&practice.text))
+    }
+
+    fn takes_tab(&self) -> bool {
+        self.view
+            .as_ref()
+            .and_then(|view| view.practice.as_ref())
+            .is_some_and(|practice| practice.takes_tab)
+    }
+
+    /// Handles a message of the practice field, its key cap or its idle hint.
+    fn on_practice_message(&mut self, message: &SetupMessage, context: &ComponentContext<Self>) {
+        match message {
+            SetupMessage::PracticeTick => {
+                let letters = self.practice_letters();
+                self.practice.arrival = self.practice.arrival.next(letters);
+                self.schedule_practice_arrival(letters, context);
+            }
+            SetupMessage::FieldFocused => self.practice.is_focused = true,
+            SetupMessage::FieldUnfocused => {
+                self.practice.is_focused = false;
+                self.release_key_cap();
+            }
+            SetupMessage::KeyCapDown => {
+                self.practice.key_down_at.get_or_insert_with(Instant::now);
+                self.practice.key_timer =
+                    Some(context.set_timeout(KEY_PRESS_TIMEOUT, SetupMessage::KeyCapRelease));
+            }
+            SetupMessage::KeyCapUp => {
+                let Some(pressed_at) = self.practice.key_down_at else {
+                    return;
+                };
+                let delay = key_release_delay(pressed_at.elapsed());
+                if delay.is_zero() {
+                    self.release_key_cap();
+                } else {
+                    self.practice.key_timer = Some(context.set_timeout(delay, SetupMessage::KeyCapRelease));
+                }
+            }
+            SetupMessage::KeyCapRelease => self.release_key_cap(),
+            SetupMessage::PracticeCheckLands => {
+                self.practice.check = CheckLanding::Landed;
+                self.practice.check_timer = None;
+            }
+            &SetupMessage::LogoNod(nod) => {
+                self.practice.nod = nod;
+                self.practice.nod_timer = (nod == LogoNod::Down)
+                    .then(|| context.set_timeout(NOD_TIME, SetupMessage::LogoNod(LogoNod::Rest)));
+            }
+            SetupMessage::FocusPractice => {
+                self.practice.focus_timer = None;
+                if !self.practice.field.request_focus() {
+                    tracing::warn!("the practice field could not take the focus");
+                }
+            }
+            SetupMessage::FocusNext => {
+                if !self.practice.next.request_focus() {
+                    tracing::warn!("the default button could not take the focus");
+                }
+            }
+            SetupMessage::IdleHint => {
+                self.practice.idle_played += 1;
+                self.practice.glows_left = IDLE_GLOWS;
+                self.on_practice_message(&SetupMessage::IdleGlowStart, context);
+            }
+            SetupMessage::IdleGlowStart => {
+                self.practice.is_glowing = true;
+                self.practice.idle_timer =
+                    Some(context.set_timeout(IDLE_GLOW_TIME, SetupMessage::IdleGlowEnd));
+            }
+            SetupMessage::IdleGlowEnd => {
+                self.practice.is_glowing = false;
+                self.practice.glows_left = self.practice.glows_left.saturating_sub(1);
+                self.practice.idle_timer = if self.practice.glows_left > 0 {
+                    Some(context.set_timeout(IDLE_GLOW_TIME, SetupMessage::IdleGlowStart))
+                } else {
+                    idle_hint_wait(self.practice.idle_played)
+                        .map(|wait| context.set_timeout(wait, SetupMessage::IdleHint))
+                };
+            }
+            _ => {}
         }
     }
 
-    fn demo_letters(&self) -> usize {
-        self.view
-            .as_ref()
-            .and_then(|view| view.demo.as_ref())
-            .map_or(0, |demo| demo.typed.chars().count())
-    }
-
-    fn schedule_demo(&mut self, context: &ComponentContext<Self>) {
-        let wait = demo_wait(self.demo, self.demo_letters(), self.reveal, self.reveal_count());
-        self.demo_timer = wait.map(|wait| context.set_timeout(wait, SetupMessage::DemoTick));
+    fn release_key_cap(&mut self) {
+        self.practice.key_down_at = None;
+        self.practice.key_timer = None;
     }
 
     /// The number of parts that the entrance shows one after the other. The intro shows the
@@ -526,12 +906,12 @@ impl SetupPage {
             (None, true) => WELCOME_TITLE_MARGIN,
             (None, false) => TITLE_MARGIN,
         };
-        let (title_size, body_size, text_alignment, demo_margin) = if is_welcome {
+        let (title_size, body_size, text_alignment, practice_margin) = if is_welcome {
             (
                 WELCOME_TITLE_SIZE,
                 WELCOME_BODY_SIZE,
                 TextAlignment::Center,
-                WELCOME_DEMO_MARGIN,
+                WELCOME_PRACTICE_MARGIN,
             )
         } else {
             (TITLE_SIZE, BODY_SIZE, TextAlignment::Left, BLOCK_MARGIN)
@@ -557,9 +937,13 @@ impl SetupPage {
                 .text_wrapping(TextWrapping::Wrap);
             ("body", body.into())
         });
-        let demo = view.demo.as_ref().map(|demo| {
-            let demo = Border::new().margin(demo_margin).content(self.demo_view(demo));
-            ("demo", demo.into())
+        let practice = view.practice.as_ref().map(|practice| {
+            let practice = Border::new().margin(practice_margin).content(self.practice_view(
+                renderer,
+                practice,
+                &view.next.id,
+            ));
+            ("practice", practice.into())
         });
         let sections = (!view.sections.is_empty()).then(|| {
             let sections = StackPanel::new().spacing(CARD_GAP).keyed_children(
@@ -580,7 +964,7 @@ impl SetupPage {
             Some(("title", title.into())),
         ]
         .into_iter()
-        .chain([body, demo, sections, footnote])
+        .chain([body, practice, sections, footnote])
         .flatten()
         .collect();
         let column = StackPanel::new()
@@ -618,8 +1002,28 @@ impl SetupPage {
 
     /// The picture of the step for the contrast of the window. The picture of a step of a chapter
     /// is smaller, so the chapter name fits above the title. The logo of the welcome step is the
-    /// largest.
+    /// largest, and it nods when the user finishes the practice.
     fn picture(&self, view: &SetupView) -> View {
+        let picture = self.plain_picture(view);
+        if view.step != SetupStep::Welcome {
+            return picture;
+        }
+        let scale = if self.practice.nod == LogoNod::Up {
+            LOGO_NOD_SCALE
+        } else {
+            1.0
+        };
+        let nodding = Border::new()
+            .horizontal_alignment(HorizontalAlignment::Center)
+            .scale(scale)
+            .content(picture);
+        match self.motion {
+            Motion::Animated => nodding.scale_transition(NOD_TIME).into(),
+            Motion::Still => nodding.into(),
+        }
+    }
+
+    fn plain_picture(&self, view: &SetupView) -> View {
         let (picture_size, glyph_size) = match (&view.chapter, view.step) {
             (Some(_), _) => (CHAPTER_PICTURE_SIZE, CHAPTER_GLYPH_SIZE),
             (None, SetupStep::Welcome) => (WELCOME_PICTURE_SIZE, GLYPH_SIZE),
@@ -641,76 +1045,190 @@ impl SetupPage {
         }
     }
 
-    /// The demo: a field with the typed text, the suggestion after it in gray, and the key that
-    /// types the next part of the suggestion. The gray suggestion is the whole text at half
-    /// opacity under the typed text, so the typed text covers its own part.
-    fn demo_view(&self, demo: &Demo) -> View {
-        let letters = demo.typed.chars().count();
-        let whole = format!("{}{}{}", demo.typed, demo.next_part, demo.rest);
-        let shown = if self.demo == DemoFrame::Accepted {
-            format!("{}{}", demo.typed, demo.next_part)
-        } else {
-            demo.typed
-                .chars()
-                .take(self.demo.typed_letters(letters))
-                .collect()
-        };
-        let gray_opacity = if self.demo.shows_gray_suggestion() {
-            GHOST_OPACITY
-        } else {
-            0.0
-        };
-        let gray = Border::new().opacity(gray_opacity).content(demo_text(&whole));
-        let gray = match self.motion {
-            Motion::Animated => gray.opacity_transition(FADE_TIME),
-            Motion::Still => gray,
-        };
-        let text = Grid::new()
-            .grid_column(0)
-            .vertical_alignment(VerticalAlignment::Center)
-            .children((gray, demo_text(&shown)));
-        let is_pressed = self.demo == DemoFrame::Pressed;
-        let key = Border::new()
-            .grid_column(1)
-            .vertical_alignment(VerticalAlignment::Center)
+    /// The practice of Tab: a field with the start text, the suggestion after it in gray and the
+    /// key cap, then the hint and the button that starts the practice again. The gray suggestion is
+    /// the whole text at half opacity under the typed text, so the typed text covers its own part.
+    /// The field takes each key: Tab while a suggestion shows, Backspace and the typed characters
+    /// go to core, Return presses the button `next`, and Escape moves the focus to it.
+    fn practice_view(
+        &self,
+        renderer: &Renderer<'_, '_, Self>,
+        practice: &Practice,
+        next: &ControlId,
+    ) -> View {
+        let card = Border::new()
+            .width(PRACTICE_WIDTH)
+            .height(PRACTICE_HEIGHT)
+            .horizontal_alignment(HorizontalAlignment::Center)
             .background(ThemeBrush::CardBackground)
-            .border_brush(if is_pressed {
+            .border_brush(if self.practice.is_focused {
                 ThemeBrush::Accent
             } else {
                 ThemeBrush::CardStroke
             })
-            .border_thickness(if is_pressed {
-                PRESSED_KEY_STROKE
+            .border_thickness(if self.practice.is_focused {
+                FOCUS_STROKE
             } else {
-                KEY_STROKE
+                STROKE
             })
+            .corner_radius(PRACTICE_RADIUS)
+            .padding(PRACTICE_PADDING)
+            .is_tab_stop(true)
+            .element_ref(&self.practice.field)
+            .automation_name(&practice.label)
+            .on_got_focus(
+                renderer
+                    .context
+                    .callback(|_: FocusEventInfo| SetupMessage::FieldFocused),
+            )
+            .on_lost_focus(
+                renderer
+                    .context
+                    .callback(|_: FocusEventInfo| SetupMessage::FieldUnfocused),
+            )
+            .on_preview_key_down(practice_keys(renderer, practice, next))
+            .on_key_up(key_cap_release(renderer))
+            .on_character_received(practice_characters(renderer, &practice.id))
+            .content(
+                Grid::new()
+                    .columns([GridLength::STAR, GridLength::Auto])
+                    .column_spacing(PRACTICE_COLUMN_GAP)
+                    .keyed_children(
+                        [keyed("text", self.practice_text(practice))]
+                            .into_iter()
+                            .chain(self.key_column(practice)),
+                    ),
+            );
+        let hint = TextBlock::new()
+            .text(&practice.hint)
+            .font_size(HINT_SIZE)
+            .opacity(BODY_OPACITY)
+            .text_alignment(TextAlignment::Center)
+            .text_wrapping(TextWrapping::Wrap)
+            .exit_fade(HINT_EXIT_TIME);
+        let again = practice.try_again.as_ref().map(|button| {
+            keyed(
+                "again",
+                Border::new()
+                    .horizontal_alignment(HorizontalAlignment::Center)
+                    .content(renderer.link(button)),
+            )
+        });
+        let hint_block = StackPanel::new()
+            .margin(HINT_MARGIN)
+            .height(HINT_BLOCK_HEIGHT)
+            .keyed_children(
+                [keyed(
+                    "hint",
+                    Grid::new().keyed_children([keyed(practice.hint.clone(), hint)]),
+                )]
+                .into_iter()
+                .chain(again),
+            );
+        StackPanel::new()
+            .keyed_children([keyed("card", card), keyed("hint block", hint_block)])
+            .into()
+    }
+
+    /// The text of the field: the typed text over the gray suggestion. The last word of the start
+    /// text types itself in the intro.
+    fn practice_text(&self, practice: &Practice) -> Grid {
+        let hidden = self
+            .practice
+            .arrival
+            .hidden_letters(last_word_letters(&practice.text));
+        let typed: String = practice
+            .text
+            .chars()
+            .take(practice.text.chars().count().saturating_sub(hidden))
+            .collect();
+        let shows_suggestion =
+            practice.suggestion.is_some() && self.practice.arrival == PracticeArrival::Shown;
+        let whole = format!(
+            "{}{}",
+            practice.text,
+            practice.suggestion.as_deref().unwrap_or_default()
+        );
+        let gray = Border::new()
+            .opacity(if shows_suggestion { GHOST_OPACITY } else { 0.0 })
+            .content(practice_text_block(&whole));
+        let gray = match self.motion {
+            Motion::Animated => gray.opacity_transition(SUGGESTION_FADE),
+            Motion::Still => gray,
+        };
+        Grid::new()
+            .grid_column(0)
+            .vertical_alignment(VerticalAlignment::Top)
+            .children((gray, practice_text_block(&typed)))
+    }
+
+    /// The key cap while a suggestion shows, or the check after the user finished the practice.
+    /// The key cap goes down with the real key, and lights up for the idle hint.
+    fn key_column(&self, practice: &Practice) -> Option<KeyedView> {
+        if practice.phase == PracticePhase::Done {
+            let is_landed = self.practice.check == CheckLanding::Landed;
+            let check = Border::new()
+                .grid_column(1)
+                .vertical_alignment(VerticalAlignment::Center)
+                .opacity(if is_landed { 1.0 } else { 0.0 })
+                .scale(if is_landed { 1.0 } else { CHECK_START_SCALE })
+                .content(
+                    FontIcon::new()
+                        .glyph(CHECK_GLYPH)
+                        .font_size(CHECK_SIZE)
+                        .foreground(ThemeBrush::Accent),
+                );
+            let check = match self.motion {
+                Motion::Animated => check
+                    .scale_transition(CHECK_SCALE_TIME)
+                    .opacity_transition(CHECK_FADE_TIME),
+                Motion::Still => check,
+            };
+            return Some(keyed("check", check));
+        }
+        practice.suggestion.as_ref()?;
+        let is_down = self.practice.key_down_at.is_some();
+        let is_lit = is_down || self.practice.is_glowing;
+        let is_shown = self.practice.arrival == PracticeArrival::Shown;
+        let scale = match (is_shown, is_down, self.practice.is_glowing) {
+            (false, ..) => KEY_ARRIVAL_SCALE,
+            (true, true, _) => KEY_PRESSED_SCALE,
+            (true, false, true) => KEY_IDLE_SCALE,
+            (true, false, false) => 1.0,
+        };
+        let key = Border::new()
+            .grid_column(1)
+            .vertical_alignment(VerticalAlignment::Center)
+            .background(ThemeBrush::CardBackground)
+            .border_brush(if is_lit {
+                ThemeBrush::Accent
+            } else {
+                ThemeBrush::CardStroke
+            })
+            .border_thickness(if is_lit { PRESSED_KEY_STROKE } else { KEY_STROKE })
             .corner_radius(KEY_RADIUS)
             .padding(KEY_PADDING)
+            .opacity(if is_shown { 1.0 } else { 0.0 })
+            .scale(scale)
             .content(
                 TextBlock::new()
-                    .text(&demo.key)
+                    .text(&practice.key)
                     .font_size(KEY_TEXT_SIZE)
                     .font_weight(FontWeight::SEMI_BOLD)
-                    .foreground(if is_pressed {
+                    .foreground(if is_down {
                         ThemeBrush::AccentText
                     } else {
                         ThemeBrush::PrimaryText
                     }),
             );
-        Border::new()
-            .background(ThemeBrush::CardBackground)
-            .border_brush(ThemeBrush::CardStroke)
-            .border_thickness(STROKE)
-            .corner_radius(DEMO_RADIUS)
-            .padding(DEMO_PADDING)
-            .automation_name(format!("{whole} {}", demo.key))
-            .content(
-                Grid::new()
-                    .columns([GridLength::STAR, GridLength::Auto])
-                    .column_spacing(DEMO_COLUMN_GAP)
-                    .children((text, key)),
-            )
-            .into()
+        let key = match self.motion {
+            Motion::Animated => key
+                .scale_transition(if is_down { KEY_DOWN_TIME } else { KEY_UP_TIME })
+                .opacity_transition(SUGGESTION_FADE)
+                .exit_fade(KEY_EXIT_TIME),
+            Motion::Still => key,
+        };
+        Some(keyed("key", key))
     }
 
     /// The bar at the bottom: the language menu or the progress, the status of the model download,
@@ -728,9 +1246,11 @@ impl SetupPage {
         });
         let next = keyed(
             "next",
-            Border::new()
-                .grid_column(3)
-                .content(renderer.button(&view.next, ButtonStyle::Accent)),
+            Border::new().grid_column(3).content(
+                renderer
+                    .button_control(&view.next, ButtonStyle::Accent)
+                    .element_ref(&self.practice.next),
+            ),
         );
         let progress = view
             .progress
@@ -791,17 +1311,6 @@ fn picture_alignment(step: SetupStep) -> HorizontalAlignment {
     match step {
         SetupStep::Welcome => HorizontalAlignment::Center,
         _ => HorizontalAlignment::Left,
-    }
-}
-
-/// How long `frame` of a demo of `letters` letters shows, while the entrance is at `reveal` of
-/// `count` parts. Only while the intro runs, the demo waits for its box before its first letter.
-fn demo_wait(frame: DemoFrame, letters: usize, reveal: Reveal, count: usize) -> Option<Duration> {
-    match frame {
-        DemoFrame::Waiting if reveal.timing == RevealTiming::Intro && reveal.wait(count).is_some() => {
-            Some(INTRO_DEMO_WAIT)
-        }
-        frame => frame.wait(letters),
     }
 }
 
@@ -931,11 +1440,85 @@ fn spaced_section(
         .collect()
 }
 
-fn demo_text(text: &str) -> TextBlock {
+fn practice_text_block(text: &str) -> TextBlock {
     TextBlock::new()
         .text(text)
-        .font_size(DEMO_TEXT_SIZE)
+        .font_size(PRACTICE_TEXT_SIZE)
         .text_wrapping(TextWrapping::Wrap)
+}
+
+/// The handler of the keys that go down in the practice field. A handled key keeps the focus in
+/// the field.
+fn practice_keys(
+    renderer: &Renderer<'_, '_, SetupPage>,
+    practice: &Practice,
+    next: &ControlId,
+) -> RoutedCallback<KeyEventInfo> {
+    let sender = renderer.context.sender();
+    let tab = TabTarget::of(practice);
+    let id = practice.id.clone();
+    let next = next.clone();
+    RoutedCallback::new(move |event: KeyEventInfo| {
+        let press = if event.status.was_down {
+            Press::Repeat
+        } else {
+            Press::First
+        };
+        let message = match practice_route(event.key, event.modifiers, tab) {
+            PracticeRoute::Send(key) => {
+                if key == Key::Tab {
+                    // A closed page has no key cap, so a failed send needs nothing.
+                    let _ = sender.send(SetupMessage::KeyCapDown);
+                }
+                SetupMessage::Row(RowMessage::Input(SettingsInput::KeyPressed {
+                    id: id.clone(),
+                    key,
+                    press,
+                }))
+            }
+            PracticeRoute::PressNext => {
+                SetupMessage::Row(RowMessage::Input(SettingsInput::Pressed(next.clone())))
+            }
+            PracticeRoute::FocusNext => SetupMessage::FocusNext,
+            PracticeRoute::Pass => return false,
+        };
+        sender.send(message)
+    })
+}
+
+/// The handler of the characters that the practice field receives. The keys that are no character,
+/// such as Tab, come through [`practice_keys`].
+fn practice_characters(
+    renderer: &Renderer<'_, '_, SetupPage>,
+    id: &ControlId,
+) -> RoutedCallback<CharacterEventInfo> {
+    let sender = renderer.context.sender();
+    let id = id.clone();
+    RoutedCallback::new(move |event: CharacterEventInfo| {
+        let Some(key) = typed_key(event.character)
+            .filter(|key| !matches!(key, Key::Char(character) if character.is_control()))
+        else {
+            return false;
+        };
+        let press = if event.status.was_down {
+            Press::Repeat
+        } else {
+            Press::First
+        };
+        sender.send(SetupMessage::Row(RowMessage::Input(SettingsInput::KeyPressed {
+            id: id.clone(),
+            key,
+            press,
+        })))
+    })
+}
+
+/// The handler that puts the key cap up when Tab goes up.
+fn key_cap_release(renderer: &Renderer<'_, '_, SetupPage>) -> RoutedCallback<KeyEventInfo> {
+    let sender = renderer.context.sender();
+    RoutedCallback::new(move |event: KeyEventInfo| {
+        event.key == VirtualKey::TAB && sender.send(SetupMessage::KeyCapUp)
+    })
 }
 
 impl Component for SetupPage {
@@ -954,12 +1537,11 @@ impl Component for SetupPage {
             entrance: Entrance::Entered,
             reveal: Reveal::all(RevealTiming::Step),
             check: CheckLanding::Landed,
-            demo: DemoFrame::first(motion),
             entrance_timer: None,
             reveal_timer: None,
             check_timer: None,
-            demo_timer: None,
             turn_timer: None,
+            practice: PracticeState::new(),
         };
         if let Some(view) = setup_opened(context.sender()) {
             page.show(view, context);
@@ -1008,17 +1590,15 @@ impl Component for SetupPage {
             SetupMessage::SkipIntro => {
                 self.reveal_timer = None;
                 self.reveal = Reveal::all(self.reveal.timing);
-                self.demo_timer = None;
-                self.demo = DemoFrame::Accepted;
+                self.practice.arrival_timer = None;
+                self.practice.arrival = PracticeArrival::Shown;
+                self.restart_idle(context);
             }
             SetupMessage::CheckLands => {
                 self.check = CheckLanding::Landed;
                 self.check_timer = None;
             }
-            SetupMessage::DemoTick => {
-                self.demo = self.demo.next(self.demo_letters());
-                self.schedule_demo(context);
-            }
+            message => self.on_practice_message(&message, context),
         }
     }
 
@@ -1069,7 +1649,6 @@ impl Drop for SetupPage {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use typealike_core::settings_window::view::ControlId;
 
     fn view_at(step: SetupStep, number: usize) -> SetupView {
         SetupView {
@@ -1082,7 +1661,7 @@ mod tests {
             }),
             title: String::new(),
             body: None,
-            demo: None,
+            practice: None,
             sections: Vec::new(),
             language_menu: None,
             footnote: None,
@@ -1133,26 +1712,203 @@ mod tests {
         assert_eq!(entrances, [Some(Entrance::Entered), Some(Entrance::Entered)]);
     }
 
-    #[test]
-    fn demo_types_each_letter_then_shows_and_takes_the_suggestion() {
-        let mut frame = DemoFrame::first(Motion::Animated);
+    fn practice(text: &str, suggestion: Option<&str>, phase: PracticePhase) -> Practice {
+        Practice {
+            id: ControlId::new("setup-practice"),
+            label: String::new(),
+            text: text.to_owned(),
+            suggestion: suggestion.map(str::to_owned),
+            takes_tab: suggestion.is_some(),
+            key: "Tab".to_owned(),
+            phase,
+            hint: String::new(),
+            announcement: String::new(),
+            try_again: None,
+        }
+    }
 
-        let frames = [(); 7].map(|()| {
-            frame = frame.next(2);
-            frame
+    fn start() -> Practice {
+        practice(
+            "I will send you the",
+            Some(" report by Friday"),
+            PracticePhase::Start,
+        )
+    }
+
+    #[test]
+    fn identical_practice_starts_no_animation() {
+        assert_eq!(
+            practice_change(Some(&start()), &start(), LanguageChange::Kept),
+            PracticeChange::Unchanged
+        );
+    }
+
+    #[test]
+    fn practice_change_arrives_in_a_new_page_a_new_language_and_after_try_again() {
+        let done = practice("I will send you the report by Friday", None, PracticePhase::Done);
+
+        let changes = [
+            practice_change(None, &start(), LanguageChange::Kept),
+            practice_change(Some(&start()), &start(), LanguageChange::Changed),
+            practice_change(Some(&done), &start(), LanguageChange::Kept),
+        ];
+
+        assert_eq!(
+            changes,
+            [
+                PracticeChange::Arrived,
+                PracticeChange::Arrived,
+                PracticeChange::Arrived
+            ]
+        );
+    }
+
+    #[test]
+    fn practice_change_finishes_on_the_last_word() {
+        let partway = practice(
+            "I will send you the report by",
+            Some(" Friday"),
+            PracticePhase::Partway,
+        );
+        let done = practice("I will send you the report by Friday", None, PracticePhase::Done);
+
+        assert_eq!(
+            practice_change(Some(&partway), &done, LanguageChange::Kept),
+            PracticeChange::Finished
+        );
+    }
+
+    #[test]
+    fn practice_change_hides_and_restores_the_suggestion() {
+        let off = practice("I will send you thex", None, PracticePhase::Off);
+
+        let changes = [
+            practice_change(Some(&start()), &off, LanguageChange::Kept),
+            practice_change(Some(&off), &start(), LanguageChange::Kept),
+        ];
+
+        assert_eq!(changes, [PracticeChange::Hidden, PracticeChange::Restored]);
+    }
+
+    #[test]
+    fn practice_change_grows_and_shrinks_with_the_text() {
+        let partway = practice(
+            "I will send you the report",
+            Some(" by Friday"),
+            PracticePhase::Partway,
+        );
+
+        let changes = [
+            practice_change(Some(&start()), &partway, LanguageChange::Kept),
+            practice_change(Some(&partway), &start(), LanguageChange::Kept),
+        ];
+
+        assert_eq!(changes, [PracticeChange::Grew, PracticeChange::Shrank]);
+    }
+
+    #[test]
+    fn tab_goes_to_the_practice_while_it_takes_tab() {
+        let routes = [TabTarget::Practice, TabTarget::NextControl]
+            .map(|tab| practice_route(VirtualKey::TAB, InputModifiers::NONE, tab));
+
+        assert_eq!(routes, [PracticeRoute::Send(Key::Tab), PracticeRoute::Pass]);
+    }
+
+    #[test]
+    fn shift_tab_moves_the_focus_back() {
+        assert_eq!(
+            practice_route(VirtualKey::TAB, InputModifiers::SHIFT, TabTarget::Practice),
+            PracticeRoute::Pass
+        );
+    }
+
+    #[test]
+    fn return_presses_the_default_button() {
+        assert_eq!(
+            practice_route(VirtualKey::ENTER, InputModifiers::NONE, TabTarget::Practice),
+            PracticeRoute::PressNext
+        );
+    }
+
+    #[test]
+    fn escape_moves_the_focus_to_the_default_button() {
+        assert_eq!(
+            practice_route(VirtualKey::ESCAPE, InputModifiers::NONE, TabTarget::NextControl),
+            PracticeRoute::FocusNext
+        );
+    }
+
+    #[test]
+    fn backspace_goes_to_the_practice_and_letters_come_as_characters() {
+        let routes = [VirtualKey::BACK, VirtualKey::A]
+            .map(|key| practice_route(key, InputModifiers::NONE, TabTarget::Practice));
+
+        assert_eq!(routes, [PracticeRoute::Send(Key::Backspace), PracticeRoute::Pass]);
+    }
+
+    #[test]
+    fn half_of_a_character_of_two_units_types_nothing() {
+        let keys = [0x0078, 0xD83D].map(typed_key);
+
+        assert_eq!(keys, [Some(Key::Char('x')), None]);
+    }
+
+    #[test]
+    fn intro_types_the_last_word_then_shows_the_suggestion() {
+        let mut arrival = PracticeArrival::first(Opening::Intro, Motion::Animated);
+
+        let frames = [(); 4].map(|()| {
+            let wait = arrival.wait(2);
+            arrival = arrival.next(2);
+            (wait, arrival)
         });
 
         assert_eq!(
             frames,
             [
-                DemoFrame::Typing(1),
-                DemoFrame::Typing(2),
-                DemoFrame::Suggested,
-                DemoFrame::Pressed,
-                DemoFrame::Accepted,
-                DemoFrame::Accepted,
-                DemoFrame::Accepted,
+                (Some(INTRO_TYPING_WAIT), PracticeArrival::Typing(1)),
+                (Some(TYPING_LETTER_WAIT), PracticeArrival::Typing(2)),
+                (Some(SUGGESTION_WAIT), PracticeArrival::Shown),
+                (None, PracticeArrival::Shown),
             ]
+        );
+    }
+
+    #[test]
+    fn later_arrival_only_fades_in_the_suggestion_and_a_still_window_shows_it_at_once() {
+        let arrivals =
+            [Motion::Animated, Motion::Still].map(|motion| PracticeArrival::first(Opening::Plain, motion));
+
+        assert_eq!(arrivals, [PracticeArrival::Revealing, PracticeArrival::Shown]);
+    }
+
+    #[test]
+    fn intro_suggestion_shows_in_full_by_1_2_s() {
+        let mut arrival = PracticeArrival::first(Opening::Intro, Motion::Animated);
+
+        let waits = [(); 5].map(|()| {
+            let wait = arrival.wait(3);
+            arrival = arrival.next(3);
+            wait.unwrap_or_default()
+        });
+
+        assert!(waits.into_iter().sum::<Duration>() + SUGGESTION_FADE <= Duration::from_millis(1200));
+    }
+
+    #[test]
+    fn key_cap_stays_down_at_least_90_ms() {
+        let delays = [30, 90, 200].map(|pressed| key_release_delay(Duration::from_millis(pressed)));
+
+        assert_eq!(delays, [60, 0, 0].map(Duration::from_millis));
+    }
+
+    #[test]
+    fn idle_hint_plays_at_most_twice() {
+        let waits = [0, 1, 2].map(idle_hint_wait);
+
+        assert_eq!(
+            waits,
+            [Some(Duration::from_secs(4)), Some(Duration::from_secs(14)), None]
         );
     }
 
@@ -1185,11 +1941,6 @@ mod tests {
     }
 
     #[test]
-    fn demo_stops_when_the_key_typed_the_next_part() {
-        assert_eq!(DemoFrame::Accepted.wait(2), None);
-    }
-
-    #[test]
     fn revealed_parts_grow_one_at_each_tick() {
         let mut reveal = Reveal::first(RevealTiming::Step, Motion::Animated);
 
@@ -1213,33 +1964,21 @@ mod tests {
     }
 
     #[test]
-    fn intro_footer_fade_ends_2_s_after_the_window_opens() {
+    fn intro_parts_start_in_reading_order() {
+        let waits = [0, 1, 2, 3, 4].map(|index| RevealTiming::Intro.wait_before(index, 5));
+
+        let starts = [1, 2, 3, 4, 5].map(|count| waits[..count].iter().sum::<Duration>());
+
+        assert_eq!(starts, [150, 260, 330, 400, 1100].map(Duration::from_millis));
+    }
+
+    #[test]
+    fn intro_ends_at_1_4_s() {
         let waits = [0, 1, 2, 3, 4].map(|index| RevealTiming::Intro.wait_before(index, 5));
 
         let end = waits.into_iter().sum::<Duration>() + RevealTiming::Intro.part_time();
 
-        assert_eq!(end, Duration::from_secs(2));
-    }
-
-    #[test]
-    fn intro_demo_types_after_its_box_shows_and_before_the_footer_fades_in() {
-        let waits = [0, 1, 2, 3, 4].map(|index| RevealTiming::Intro.wait_before(index, 5));
-        let demo_shown = waits[..4].iter().sum::<Duration>() + INTRO_PART_TIME;
-        let footer_start = waits.into_iter().sum::<Duration>();
-
-        assert!(demo_shown < INTRO_DEMO_WAIT && INTRO_DEMO_WAIT < footer_start);
-    }
-
-    #[test]
-    fn demo_waits_for_its_box_only_while_the_intro_runs() {
-        let reveals = [
-            Reveal::first(RevealTiming::Intro, Motion::Animated),
-            Reveal::all(RevealTiming::Intro),
-        ];
-
-        let waits = reveals.map(|reveal| demo_wait(DemoFrame::Waiting, 5, reveal, 5));
-
-        assert_eq!(waits, [Some(INTRO_DEMO_WAIT), Some(DEMO_START_WAIT)]);
+        assert_eq!(end, Duration::from_millis(1400));
     }
 
     #[test]
@@ -1331,12 +2070,9 @@ mod tests {
     }
 
     #[test]
-    fn still_demo_shows_its_last_frame_at_once() {
-        let frame = DemoFrame::first(Motion::Still);
+    fn last_word_counts_its_letters() {
+        let letters = ["I will send you the", "Te envío el", "Vou enviar o"].map(last_word_letters);
 
-        assert_eq!(
-            (frame, frame.typed_letters(5), frame.shows_gray_suggestion()),
-            (DemoFrame::Accepted, 5, true)
-        );
+        assert_eq!(letters, [3, 2, 1]);
     }
 }

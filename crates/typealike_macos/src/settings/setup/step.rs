@@ -1,7 +1,7 @@
 //! The content of a setup step, which scrolls: the picture of the step, the chapter name, the title
-//! and the body, the demo, the sections with the rows of the settings window, and the footnote, top
-//! to bottom. The welcome step is a hero screen: a large app icon, a large title and the demo, in
-//! the middle of the window.
+//! and the body, the practice of Tab, the sections with the rows of the settings window, and the
+//! footnote, top to bottom. The welcome step is a hero screen: the app icon, a large title and the
+//! practice, in the middle of the window.
 
 use std::iter;
 
@@ -18,14 +18,15 @@ use objc2_foundation::{NSData, NSEdgeInsets, NSPoint, NSSize, NSString};
 use typealike_core::settings_window::view::{ControlId, SettingsInput};
 use typealike_core::setup::{ReadyState, SetupStep, SetupView};
 
-use crate::settings::Binder;
 use crate::settings::controls::{
     body_font, hide_from_accessibility, secondary_wrapping_label, set_text, small_secondary_label, symbol,
     wrapping_label,
 };
 use crate::settings::layout::{NO_INSETS, fill_width, scroll_view, stack};
 use crate::settings::page::SectionList;
-use crate::settings::setup::demo::DemoView;
+use crate::settings::setup::motion::IntroParts;
+use crate::settings::setup::practice::{PracticeActions, PracticeView};
+use crate::settings::{ActionTarget, Binder};
 
 const CONTENT_INSETS: NSEdgeInsets = NSEdgeInsets {
     top: 8.0,
@@ -43,11 +44,12 @@ const LARGE_SYMBOL_SIZE: CGFloat = 56.0;
 /// The picture of a step of a chapter, smaller, so the chapter name fits above the title.
 const CHAPTER_SYMBOL_SIZE: CGFloat = 44.0;
 const LARGE_TITLE_SIZE: CGFloat = 26.0;
-const APP_ICON_SIZE: CGFloat = 128.0;
-const WELCOME_HERO_SPACING: CGFloat = 20.0;
+const APP_ICON_SIZE: CGFloat = 96.0;
+const WELCOME_HERO_SPACING: CGFloat = 16.0;
 const WELCOME_TITLE_SIZE: CGFloat = 34.0;
+const WELCOME_TITLE_SPACING: CGFloat = 6.0;
 const WELCOME_BODY_SIZE: CGFloat = 15.0;
-const WELCOME_DEMO_SPACING: CGFloat = 32.0;
+const WELCOME_PRACTICE_SPACING: CGFloat = 24.0;
 const MODEL_SYMBOL: &str = "arrow.down.circle";
 
 /// The app icon of `TypeAlike.icns` at 2x. `assets/build_icons.py` makes the file.
@@ -93,18 +95,22 @@ pub(super) struct StepView {
     caption: Retained<NSTextField>,
     title: Retained<NSTextField>,
     body: Retained<NSTextField>,
-    pub(super) demo: DemoView,
+    pub(super) practice: PracticeView,
     sections_stack: Retained<NSStackView>,
     sections: SectionList,
     footnote: Retained<NSTextField>,
     /// Put the parts of the welcome step in the middle of the visible area: the content is as tall
-    /// as the visible area, and the room above the picture equals the room below the demo, inside
-    /// the insets. Only the welcome step turns them on.
+    /// as the visible area, and the room above the picture equals the room below the practice,
+    /// inside the insets. Only the welcome step turns them on.
     centering: [Retained<NSLayoutConstraint>; 2],
 }
 
 impl StepView {
-    pub(super) fn new(main_thread: MainThreadMarker) -> Self {
+    pub(super) fn new(
+        target: &ActionTarget,
+        actions: PracticeActions,
+        main_thread: MainThreadMarker,
+    ) -> Self {
         let content = stack(
             NSUserInterfaceLayoutOrientation::Vertical,
             PART_SPACING,
@@ -117,7 +123,7 @@ impl StepView {
         let caption = centered_label(small_secondary_label(main_thread));
         let title = centered_label(wrapping_label(main_thread));
         let body = centered_label(secondary_wrapping_label(main_thread));
-        let demo = DemoView::new(main_thread);
+        let practice = PracticeView::new(target, actions, main_thread);
         let sections_stack = stack(
             NSUserInterfaceLayoutOrientation::Vertical,
             SECTION_SPACING,
@@ -127,7 +133,14 @@ impl StepView {
         let footnote = centered_label(small_secondary_label(main_thread));
         content.addView_inGravity(&hero, NSStackViewGravity::Center);
         hero.setWantsLayer(true);
-        let parts: [&NSView; 6] = [&caption, &title, &body, &demo.root, &sections_stack, &footnote];
+        let parts: [&NSView; 6] = [
+            &caption,
+            &title,
+            &body,
+            &practice.root,
+            &sections_stack,
+            &footnote,
+        ];
         for part in parts {
             content.addView_inGravity(part, NSStackViewGravity::Center);
             fill_width(part, &content);
@@ -137,7 +150,7 @@ impl StepView {
         content.setCustomSpacing_afterView(TITLE_SPACING, &title);
         let root = scroll_view(&content, main_thread);
         let room_above = content.topAnchor().anchorWithOffsetToAnchor(&hero.topAnchor());
-        let room_below = demo
+        let room_below = practice
             .root
             .bottomAnchor()
             .anchorWithOffsetToAnchor(&content.bottomAnchor());
@@ -155,7 +168,7 @@ impl StepView {
             caption,
             title,
             body,
-            demo,
+            practice,
             sections: SectionList::new(sections_stack.clone()),
             sections_stack,
             footnote,
@@ -191,7 +204,7 @@ impl StepView {
             &self.caption,
             &self.title,
             &self.body,
-            &self.demo.root,
+            &self.practice.root,
             &self.sections_stack,
             &self.footnote,
         ]
@@ -217,7 +230,7 @@ impl StepView {
             (
                 WELCOME_TITLE_SIZE,
                 NSFont::systemFontOfSize(WELCOME_BODY_SIZE),
-                WELCOME_DEMO_SPACING,
+                WELCOME_PRACTICE_SPACING,
             )
         } else {
             (LARGE_TITLE_SIZE, body_font(), PART_SPACING)
@@ -229,18 +242,33 @@ impl StepView {
         set_text(&self.body, view.body.as_deref().unwrap_or_default());
         self.body.setHidden(view.body.is_none());
         self.content.setCustomSpacing_afterView(body_spacing, &self.body);
-        let title_spacing = if view.body.is_some() {
-            TITLE_SPACING
-        } else {
-            PART_SPACING
+        let title_spacing = match (view.body.is_some(), is_welcome) {
+            (true, true) => WELCOME_TITLE_SPACING,
+            (true, false) => TITLE_SPACING,
+            (false, _) => PART_SPACING,
         };
         self.content
             .setCustomSpacing_afterView(title_spacing, &self.title);
-        self.demo.render(view.demo.as_ref());
         self.sections_stack.setHidden(view.sections.is_empty());
         self.sections.render(&view.sections, binder);
         set_text(&self.footnote, view.footnote.as_deref().unwrap_or_default());
         self.footnote.setHidden(view.footnote.is_none());
+    }
+
+    /// The parts of the welcome step that the intro brings in, with the `footer` of the window.
+    pub(super) fn intro_parts<'parts>(&'parts self, footer: &'parts NSView) -> IntroParts<'parts> {
+        IntroParts {
+            icon: &self.hero,
+            title: &self.title,
+            body: &self.body,
+            card: &self.practice.root,
+            footer,
+        }
+    }
+
+    /// The picture of the step.
+    pub(super) fn hero(&self) -> &NSView {
+        &self.hero
     }
 
     /// Scrolls the content to its top.
@@ -345,7 +373,7 @@ mod tests {
 
         let size = icon.size();
 
-        assert_eq!(size, NSSize::new(128.0, 128.0));
+        assert_eq!(size, NSSize::new(96.0, 96.0));
     }
 
     #[test]

@@ -139,6 +139,40 @@ impl Fixture {
         flow.on_action(action, &self.context(&installed))
     }
 
+    fn practice(&self, flow: &SetupFlow) -> Practice {
+        self.view(flow)
+            .practice
+            .expect("the welcome step shows the practice")
+    }
+
+    fn press(&self, flow: &mut SetupFlow, key: Key) {
+        self.act(flow, SetupAction::Practice(key, Press::First));
+    }
+
+    /// Presses the key of each character of `text` in the field of the practice.
+    fn type_text(&self, flow: &mut SetupFlow, text: &str) {
+        for character in text.chars() {
+            self.press(flow, Key::Char(character));
+        }
+    }
+
+    /// A practice where the user pressed Tab `count` times.
+    fn after_tabs(&self, count: usize) -> SetupFlow {
+        let mut flow = SetupFlow::new(Opening::Plain);
+        for _ in 0..count {
+            self.press(&mut flow, Key::Tab);
+        }
+        flow
+    }
+
+    /// A practice in each phase: at its start, after one Tab, after a letter that is not in the
+    /// suggestion, and after three Tabs.
+    fn in_each_phase(&self) -> [SetupFlow; 4] {
+        let mut off = SetupFlow::new(Opening::Plain);
+        self.type_text(&mut off, "x");
+        [self.after_tabs(0), self.after_tabs(1), off, self.after_tabs(3)]
+    }
+
     fn context<'context>(&'context self, installed: &'context [ModelFile]) -> SetupContext<'context> {
         SetupContext {
             general: &self.general,
@@ -161,6 +195,8 @@ fn flow_at(step: SetupStep) -> SetupFlow {
         ..SetupFlow::new(Opening::Plain)
     }
 }
+
+const START_TEXT: &str = "Thanks for the quick reply. I will send you the";
 
 fn running_line() -> DownloadLine {
     DownloadLine {
@@ -203,7 +239,7 @@ fn item_titles(view: &SetupView) -> Vec<&str> {
 }
 
 #[test]
-fn welcome_shows_what_typealike_does_with_a_demo() {
+fn welcome_shows_what_typealike_does_with_a_practice() {
     let fixture = Fixture::new();
 
     let view = fixture.view(&SetupFlow::new(Opening::Plain));
@@ -215,13 +251,8 @@ fn welcome_shows_what_typealike_does_with_a_demo() {
             step: SetupStep::Welcome,
             progress: None,
             title: "Welcome to TypeAlike".to_owned(),
-            body: Some("Press Tab in any app to type the suggested word.".to_owned()),
-            demo: Some(Demo {
-                typed: "Thanks for the quick reply. I will send you the".to_owned(),
-                next_part: " report".to_owned(),
-                rest: " by Friday.".to_owned(),
-                key: "Tab".to_owned(),
-            }),
+            body: Some("As you type in any app, TypeAlike suggests the next words.".to_owned()),
+            practice: Some(fixture.practice(&SetupFlow::new(Opening::Plain))),
             sections: Vec::new(),
             language_menu: Some(fixture.general.language_picker(&english())),
             footnote: None,
@@ -260,29 +291,362 @@ fn only_the_welcome_step_shows_the_language_menu() {
 }
 
 #[test]
-fn demo_key_types_only_the_next_word_as_tab_does() {
+fn practice_starts_with_the_suggestion_after_the_start_text() {
+    let fixture = Fixture::new();
+
+    let practice = fixture.practice(&SetupFlow::new(Opening::Plain));
+
+    assert_eq!(
+        practice,
+        Practice {
+            id: ControlId::new(PRACTICE),
+            label: "Practice field".to_owned(),
+            text: START_TEXT.to_owned(),
+            suggestion: Some(" report by Friday".to_owned()),
+            takes_tab: true,
+            key: "Tab".to_owned(),
+            phase: PracticePhase::Start,
+            hint: "Try it: press Tab to type the next word.".to_owned(),
+            announcement: "Suggestion: report by Friday".to_owned(),
+            try_again: None,
+        }
+    );
+}
+
+#[test]
+fn tab_types_the_next_word_of_the_suggestion() {
+    let fixture = Fixture::new();
+
+    let practice = fixture.practice(&fixture.after_tabs(1));
+
+    assert_eq!(
+        (practice.text, practice.suggestion, practice.phase),
+        (
+            format!("{START_TEXT} report"),
+            Some(" by Friday".to_owned()),
+            PracticePhase::Partway
+        )
+    );
+}
+
+#[test]
+fn each_tab_types_one_more_word() {
+    let fixture = Fixture::new();
+
+    let steps = [1, 2, 3].map(|count| {
+        let practice = fixture.practice(&fixture.after_tabs(count));
+        (practice.text, practice.suggestion)
+    });
+
+    assert_eq!(
+        steps,
+        [
+            (format!("{START_TEXT} report"), Some(" by Friday".to_owned())),
+            (format!("{START_TEXT} report by"), Some(" Friday".to_owned())),
+            (format!("{START_TEXT} report by Friday"), None),
+        ]
+    );
+}
+
+#[test]
+fn last_tab_finishes_the_practice() {
+    let fixture = Fixture::new();
+
+    let practice = fixture.practice(&fixture.after_tabs(3));
+
+    assert_eq!(
+        (practice.text, practice.phase),
+        (format!("{START_TEXT} report by Friday"), PracticePhase::Done)
+    );
+}
+
+#[test]
+fn finished_practice_shows_no_suggestion_and_offers_try_again() {
+    let fixture = Fixture::new();
+
+    let practice = fixture.practice(&fixture.after_tabs(3));
+
+    let done = "That is how it works in every app. You keep only the words you want.";
+    assert_eq!(
+        (
+            practice.suggestion,
+            practice.takes_tab,
+            practice.hint.as_str(),
+            practice.announcement.as_str(),
+            practice.try_again
+        ),
+        (
+            None,
+            false,
+            done,
+            done,
+            Some(button(PRACTICE_AGAIN, "Try again", true))
+        )
+    );
+}
+
+#[test]
+fn held_tab_types_no_more_words() {
+    let fixture = Fixture::new();
+    let mut flow = fixture.after_tabs(1);
+
+    fixture.act(&mut flow, SetupAction::Practice(Key::Tab, Press::Repeat));
+    fixture.act(&mut flow, SetupAction::Practice(Key::Tab, Press::Repeat));
+
+    assert_eq!(fixture.practice(&flow).text, format!("{START_TEXT} report"));
+}
+
+#[test]
+fn letter_of_the_suggestion_keeps_the_rest_of_it() {
+    let fixture = Fixture::new();
+    let mut flow = SetupFlow::new(Opening::Plain);
+
+    fixture.type_text(&mut flow, " r");
+
+    let practice = fixture.practice(&flow);
+    assert_eq!(
+        (practice.text, practice.suggestion, practice.phase),
+        (
+            format!("{START_TEXT} r"),
+            Some("eport by Friday".to_owned()),
+            PracticePhase::Partway
+        )
+    );
+}
+
+#[test]
+fn other_letter_hides_the_suggestion() {
+    let fixture = Fixture::new();
+    let mut flow = SetupFlow::new(Opening::Plain);
+
+    fixture.type_text(&mut flow, "x");
+
+    let practice = fixture.practice(&flow);
+    let off = "Any other key works as usual. Delete the extra letters to see the suggestion again.";
+    assert_eq!(
+        (
+            practice.text,
+            practice.suggestion,
+            practice.phase,
+            practice.hint.as_str(),
+            practice.announcement.as_str()
+        ),
+        (format!("{START_TEXT}x"), None, PracticePhase::Off, off, off)
+    );
+}
+
+#[test]
+fn backspace_after_an_other_letter_shows_the_suggestion_again() {
+    let fixture = Fixture::new();
+    let mut flow = SetupFlow::new(Opening::Plain);
+    fixture.type_text(&mut flow, "x");
+
+    fixture.press(&mut flow, Key::Backspace);
+
+    assert_eq!(
+        fixture.practice(&flow),
+        fixture.practice(&SetupFlow::new(Opening::Plain))
+    );
+}
+
+#[test]
+fn backspace_keeps_the_start_text() {
+    let fixture = Fixture::new();
+    let mut flow = SetupFlow::new(Opening::Plain);
+
+    fixture.press(&mut flow, Key::Backspace);
+
+    assert_eq!(fixture.practice(&flow).text, START_TEXT);
+}
+
+#[test]
+fn tab_does_nothing_while_the_suggestion_is_hidden() {
+    let fixture = Fixture::new();
+    let mut flow = SetupFlow::new(Opening::Plain);
+    fixture.type_text(&mut flow, "x");
+
+    fixture.press(&mut flow, Key::Tab);
+
+    let practice = fixture.practice(&flow);
+    assert_eq!(
+        (practice.text, practice.phase),
+        (format!("{START_TEXT}x"), PracticePhase::Off)
+    );
+}
+
+#[test]
+fn keys_after_the_finish_change_nothing() {
+    let fixture = Fixture::new();
+    let mut flow = fixture.after_tabs(3);
+
+    fixture.type_text(&mut flow, "x");
+    fixture.press(&mut flow, Key::Backspace);
+    fixture.press(&mut flow, Key::Tab);
+
+    assert_eq!(fixture.practice(&flow), fixture.practice(&fixture.after_tabs(3)));
+}
+
+#[test]
+fn typed_letters_stop_at_the_limit() {
+    let fixture = Fixture::new();
+    let mut flow = SetupFlow::new(Opening::Plain);
+
+    fixture.type_text(&mut flow, &"x".repeat(31));
+
+    assert_eq!(
+        fixture.practice(&flow).text,
+        format!("{START_TEXT}{}", "x".repeat(30))
+    );
+}
+
+#[test]
+fn control_characters_and_dead_keys_type_nothing() {
+    let fixture = Fixture::new();
+    let keys = [
+        Key::Char('\u{7f}'),
+        Key::Char('\t'),
+        Key::Char('\r'),
+        Key::Dead,
+        Key::Other,
+        Key::Escape,
+        Key::Enter,
+    ];
+
+    let texts = keys.map(|key| {
+        let mut flow = SetupFlow::new(Opening::Plain);
+        fixture.press(&mut flow, key);
+        fixture.practice(&flow).text
+    });
+
+    assert_eq!(texts, keys.map(|_| START_TEXT.to_owned()));
+}
+
+#[test]
+fn try_again_starts_the_practice_again() {
+    let fixture = Fixture::new();
+    let mut flow = fixture.after_tabs(3);
+
+    fixture.act(&mut flow, SetupAction::RestartPractice);
+
+    assert_eq!(
+        fixture.practice(&flow),
+        fixture.practice(&SetupFlow::new(Opening::Plain))
+    );
+}
+
+#[test]
+fn practice_keeps_its_state_after_a_step_back() {
+    let fixture = Fixture::new();
+    let mut flow = fixture.after_tabs(1);
+
+    fixture.act(&mut flow, SetupAction::Next);
+    fixture.act(&mut flow, SetupAction::Back);
+
+    assert_eq!(fixture.practice(&flow).text, format!("{START_TEXT} report"));
+}
+
+#[test]
+fn practice_takes_tab_only_while_a_suggestion_shows() {
+    let fixture = Fixture::new();
+
+    let takes_tab = fixture
+        .in_each_phase()
+        .map(|flow| fixture.practice(&flow))
+        .map(|practice| (practice.phase, practice.takes_tab));
+
+    assert_eq!(
+        takes_tab,
+        [
+            (PracticePhase::Start, true),
+            (PracticePhase::Partway, true),
+            (PracticePhase::Off, false),
+            (PracticePhase::Done, false),
+        ]
+    );
+}
+
+#[test]
+fn hint_tells_what_to_do_in_each_phase() {
+    let fixture = Fixture::new();
+
+    let hints = fixture.in_each_phase().map(|flow| fixture.practice(&flow).hint);
+
+    assert_eq!(
+        hints,
+        [
+            "Try it: press Tab to type the next word.",
+            "Press Tab again for each word.",
+            "Any other key works as usual. Delete the extra letters to see the suggestion again.",
+            "That is how it works in every app. You keep only the words you want.",
+        ]
+        .map(str::to_owned)
+    );
+}
+
+#[test]
+fn practice_suggestion_takes_three_tabs_in_each_language() {
     let parts = UiLanguage::ALL.map(|language| {
         let fixture = Fixture {
             translations: Translations::new(language),
             ..Fixture::new()
         };
-        fixture
-            .view(&SetupFlow::new(Opening::Plain))
-            .demo
-            .map(|demo| (demo.next_part, demo.rest))
+        let mut flow = SetupFlow::new(Opening::Plain);
+        let parts = [(); 3].map(|()| {
+            let before = fixture.practice(&flow).text;
+            fixture.press(&mut flow, Key::Tab);
+            fixture.practice(&flow).text.replacen(&before, "", 1)
+        });
+        (parts, fixture.practice(&flow).phase)
     });
 
     assert_eq!(
         parts,
         [
-            Some((" Bericht".to_owned(), " bis Freitag.".to_owned())),
-            Some((" report".to_owned(), " by Friday.".to_owned())),
-            Some((" informe".to_owned(), " el viernes.".to_owned())),
-            Some((" rapport".to_owned(), " d’ici vendredi.".to_owned())),
-            Some((" resoconto".to_owned(), " entro venerdì.".to_owned())),
-            Some((" relatório".to_owned(), " até sexta.".to_owned())),
+            [" Bericht", " bis", " Freitag"],
+            [" report", " by", " Friday"],
+            [" informe", " el", " viernes"],
+            [" rapport", " d’ici", " vendredi"],
+            [" resoconto", " entro", " venerdì"],
+            [" relatório", " até", " sexta"],
         ]
+        .map(|parts| (parts.map(str::to_owned), PracticePhase::Done))
     );
+}
+
+#[test]
+fn start_setup_works_before_the_practice_ends() {
+    let fixture = Fixture::new();
+    let mut flow = fixture.after_tabs(1);
+
+    fixture.act(&mut flow, SetupAction::Next);
+
+    assert_eq!(fixture.view(&flow).step, SetupStep::Sources);
+}
+
+#[test]
+fn key_of_another_control_does_not_reach_the_practice() {
+    let input = SettingsInput::KeyPressed {
+        id: ControlId::new("ui-language"),
+        key: Key::Tab,
+        press: Press::First,
+    };
+
+    let action = SetupFlow::action_for(&input);
+
+    assert_eq!(action, None);
+}
+
+#[test]
+fn each_practice_phase_follows_the_writing_rules() {
+    let fixture = Fixture::new();
+
+    let texts: Vec<_> = fixture
+        .in_each_phase()
+        .iter()
+        .flat_map(|flow| fixture.view(flow).texts())
+        .collect();
+
+    assert_eq!(writing_rule_breaks(&texts), Vec::<String>::new());
 }
 
 #[test]
@@ -1153,6 +1517,12 @@ fn setup_controls_give_their_actions() {
         SettingsInput::Pressed(ControlId::new(NEXT)),
         toggled(AUTOSTART, false),
         SettingsInput::Pressed(ControlId::new(OTHER_MODELS)),
+        SettingsInput::KeyPressed {
+            id: ControlId::new(PRACTICE),
+            key: Key::Tab,
+            press: Press::First,
+        },
+        SettingsInput::Pressed(ControlId::new(PRACTICE_AGAIN)),
         toggled(HISTORY, false),
     ];
 
@@ -1165,6 +1535,8 @@ fn setup_controls_give_their_actions() {
             Some(SetupAction::Next),
             Some(SetupAction::SwitchAutostart(false)),
             Some(SetupAction::ShowOtherModels),
+            Some(SetupAction::Practice(Key::Tab, Press::First)),
+            Some(SetupAction::RestartPractice),
             None
         ]
     );
