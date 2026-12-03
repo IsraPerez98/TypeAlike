@@ -37,6 +37,9 @@ pub enum Timer {
     /// controller draws the ghost text again after the key, and not while the shell waits for the
     /// decision about the key.
     AfterKey,
+    /// Ends the read of the screen and the look at the cursor that got no answer in time after the
+    /// start of the newest read.
+    ScreenReadDeadline,
 }
 
 /// Whether another window or app has the focus since the shell looked last.
@@ -146,6 +149,10 @@ pub trait Shell: Desktop {
     /// that a Tab that took no suggestion has a known state. The default does nothing, for a shell
     /// without a suggestion log.
     fn record_passed_tab(&mut self, _ghost: GhostAtKey) {}
+
+    /// Notes that a read of the screen from `source` got no answer in time, so that the controller
+    /// ended it. The default does nothing, for a shell without a log.
+    fn record_unanswered_screen_read(&mut self, _source: ScreenSource) {}
 
     /// Hides the badge at once.
     fn hide_badge(&mut self);

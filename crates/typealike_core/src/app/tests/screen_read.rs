@@ -853,3 +853,104 @@ fn answer_after_the_pause_starts_no_ocr() {
 
     assert_eq!(work, None);
 }
+
+#[test]
+fn screen_read_waits_for_its_answer_until_the_answer_comes() {
+    let mut app = App::new();
+    let before = app.waiting_screen_read();
+    let read = screen_read(&mut app);
+    let during = app.waiting_screen_read();
+
+    app.on_screen_read(answer(read), &MAIL);
+
+    assert_eq!(
+        [before, during, app.waiting_screen_read()],
+        [None, Some(ScreenSource::Accessibility), None]
+    );
+}
+
+#[test]
+fn end_of_an_unanswered_read_prepares_the_prompt() {
+    let mut app = app_preparing_on_focus();
+    screen_read(&mut app);
+
+    let work = app.end_unanswered_screen_reads(&MAIL);
+
+    assert_eq!(
+        work,
+        Some(SettledWork::Prepare(preparation_request(
+            &["Where I am typing: Format: email"],
+            ""
+        )))
+    );
+}
+
+#[test]
+fn end_of_an_unanswered_read_starts_no_ocr_read() {
+    let mut app = app_preparing_on_first_key();
+    screen_read(&mut app);
+
+    let work = app.end_unanswered_screen_reads(&MAIL_WITH_OCR);
+
+    assert_eq!(work, None);
+}
+
+#[test]
+fn end_of_an_unanswered_ocr_read_keeps_the_lines_of_the_tree() {
+    let mut app = app_preparing_on_focus();
+    let read = screen_read(&mut app);
+    app.on_screen_read(answer_with(read, "Dinner at 7?"), &MAIL_WITH_OCR);
+
+    let work = app.end_unanswered_screen_reads(&MAIL_WITH_OCR);
+
+    assert_eq!(
+        work,
+        Some(SettledWork::Prepare(preparation_request(
+            &[
+                "Where I am typing: Format: email",
+                "Above the field on my screen:\nDinner at 7?",
+                "The last line above the field on my screen:\nDinner at 7?"
+            ],
+            ""
+        )))
+    );
+}
+
+#[test]
+fn session_reads_the_screen_again_after_the_end_of_its_unanswered_read() {
+    let mut app = App::new();
+    app.on_key(Key::Char('H'), Press::First, &MAIL);
+    session_read(&mut app);
+    let settled_while_waiting = app.on_input_settled(&MAIL);
+    app.end_unanswered_screen_reads(&MAIL);
+
+    let settled_after_the_end = app.on_input_settled(&MAIL);
+
+    assert_eq!(settled_while_waiting, None);
+    assert!(
+        matches!(settled_after_the_end, Some(SettledWork::ReadScreen { .. })),
+        "{settled_after_the_end:?}"
+    );
+}
+
+#[test]
+fn answer_after_the_end_of_its_read_is_dropped() {
+    let mut app = app_preparing_on_focus();
+    let read = screen_read(&mut app);
+    app.end_unanswered_screen_reads(&MAIL);
+
+    let work = app.on_screen_read(answer_with(read, "Dinner at 7?"), &MAIL);
+
+    assert_eq!(work, None);
+}
+
+#[test]
+fn end_without_an_unanswered_read_does_nothing() {
+    let mut app = app_preparing_on_focus();
+    let read = screen_read(&mut app);
+    app.on_screen_read(answer(read), &MAIL);
+
+    let work = app.end_unanswered_screen_reads(&MAIL);
+
+    assert_eq!(work, None);
+}

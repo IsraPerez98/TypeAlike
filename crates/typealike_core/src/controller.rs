@@ -74,6 +74,10 @@ const AFTER_KEY_DELAY: Duration = Duration::ZERO;
 const FIELD_PAUSE_DELAY: Duration = Duration::from_secs(10);
 /// The time without a scroll event after which a scroll stopped.
 const SCROLL_SETTLE_DELAY: Duration = Duration::from_millis(300);
+/// The longest wait for the answer to a read of the screen. A read of the tree or an OCR answers
+/// within about 200 ms. A read that never answers must not stop the later reads and the
+/// preparation of the prompt.
+const SCREEN_READ_DEADLINE: Duration = Duration::from_secs(5);
 /// The time from the launch to the first check for a new version, so that the check does not
 /// slow the load of the model.
 const FIRST_UPDATE_CHECK_DELAY: Duration = Duration::from_secs(60);
@@ -456,7 +460,19 @@ impl Controller {
             Timer::ScrollSettle => self.on_scroll_settled(shell),
             Timer::UpdateCheck => self.on_update_check_time(shell),
             Timer::AfterKey => self.caret_wait.redraw_kept_view(shell),
+            Timer::ScreenReadDeadline => self.on_screen_read_deadline(shell),
         }
+    }
+
+    /// Ends the read of the screen and the look at the cursor that got no answer within
+    /// [`SCREEN_READ_DEADLINE`] after the start of the newest read, and notes it in the shell.
+    fn on_screen_read_deadline(&mut self, shell: &mut dyn Shell) {
+        let Some(source) = self.app.waiting_screen_read() else {
+            return;
+        };
+        shell.record_unanswered_screen_read(source);
+        let work = self.app.end_unanswered_screen_reads(&*shell);
+        self.do_settled_work(work, shell);
     }
 
     /// Starts the check for a new version of the day, and the wait for the next one.
@@ -920,7 +936,10 @@ impl Controller {
 
     fn do_settled_work(&mut self, work: Option<SettledWork>, shell: &mut dyn Shell) {
         match work {
-            Some(SettledWork::ReadScreen { read, source }) => shell.read_screen(read, source),
+            Some(SettledWork::ReadScreen { read, source }) => {
+                shell.start_timer(Timer::ScreenReadDeadline, SCREEN_READ_DEADLINE);
+                shell.read_screen(read, source);
+            }
             Some(SettledWork::Prepare(request)) => self.request_suggestion(request, shell),
             Some(SettledWork::Suggest(reaction)) => {
                 self.apply(reaction, shell);

@@ -61,6 +61,7 @@ pub(super) enum Call {
     HideGhost,
     HiddenSuggestion(HidingRule),
     PassedTab(GhostAtKey),
+    UnansweredScreenRead(ScreenSource),
     HideBadge,
     ReplaceText(usize, String),
     StartTimer(Timer, Duration),
@@ -189,6 +190,10 @@ impl Shell for FakeShell {
 
     fn record_passed_tab(&mut self, ghost: GhostAtKey) {
         self.calls.push(Call::PassedTab(ghost));
+    }
+
+    fn record_unanswered_screen_read(&mut self, source: ScreenSource) {
+        self.calls.push(Call::UnansweredScreenRead(source));
     }
 
     fn hide_badge(&mut self) {
@@ -824,6 +829,12 @@ impl Harness {
 
     pub(super) fn settle_input(&mut self) {
         self.controller.on_timer(Timer::InputSettle, &mut self.shell);
+    }
+
+    /// Runs out the deadline of the newest read of the screen.
+    pub(super) fn run_out_screen_read_deadline(&mut self) {
+        self.controller
+            .on_timer(Timer::ScreenReadDeadline, &mut self.shell);
     }
 
     pub(super) fn run_out_idle_timeout(&mut self) {

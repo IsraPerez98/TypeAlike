@@ -19,7 +19,8 @@ use windows::core::Error;
 
 use super::{
     AFTER_KEY_TIMER_ID, CARET_TIMER_ID, FIELD_PAUSE_TIMER_ID, FIELD_TIMER_ID, IDLE_TIMER_ID, INJECT_MESSAGE,
-    SCROLL_TIMER_ID, SETTLE_TIMER_ID, STOP_UNLOAD_TIMER_ID, TAB_HOLD_TIMER_ID, UPDATE_CHECK_TIMER_ID,
+    SCREEN_READ_TIMER_ID, SCROLL_TIMER_ID, SETTLE_TIMER_ID, STOP_UNLOAD_TIMER_ID, TAB_HOLD_TIMER_ID,
+    UPDATE_CHECK_TIMER_ID,
 };
 use crate::badge::{self, Badge};
 use crate::caret::Caret;
@@ -257,6 +258,10 @@ impl Shell for Win32Shell {
         crate::suggestion_log::passed_tab(ghost);
     }
 
+    fn record_unanswered_screen_read(&mut self, source: ScreenSource) {
+        tracing::warn!(?source, "a screen read got no answer in time");
+    }
+
     fn hide_badge(&mut self) {
         self.badge.hide();
     }
@@ -340,6 +345,7 @@ fn timer_id(timer: Timer) -> usize {
         Timer::ScrollSettle => SCROLL_TIMER_ID,
         Timer::UpdateCheck => UPDATE_CHECK_TIMER_ID,
         Timer::AfterKey => AFTER_KEY_TIMER_ID,
+        Timer::ScreenReadDeadline => SCREEN_READ_TIMER_ID,
     }
 }
 

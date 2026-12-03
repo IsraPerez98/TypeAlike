@@ -121,6 +121,15 @@ impl CursorLooks {
         })
     }
 
+    pub(super) fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    /// Ends the look that runs without its answer, so that a later look can start.
+    pub(super) fn end_unanswered(&mut self) {
+        self.running = None;
+    }
+
     /// Whether the session needs a new look after the user typed `typed`: no look runs, and the
     /// typed line can be on another row since the newest look.
     fn is_due(&self, typed: &str) -> bool {
