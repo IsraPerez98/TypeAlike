@@ -105,6 +105,7 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
 - `--screen on|off`, `--clipboard on|off` and `--history on|off` turn the screen text, the clipboard and the earlier writing on or off in the settings, as the switches of the app do (default: on).
 - With an off value, the prompt has no such section, and the `words` of a case give no word bias.
 - To measure the gain of one section, run the same cases with that switch off, and compare the run with the run with all on (`--baseline`).
+- `--previous-app on|off` turns "Use screen text from the previous app" on or off (default: on). With `off`, the eval also does not open the previous app of a case (`previous_app.jsonl`).
 
 ### Prompts
 
@@ -209,6 +210,11 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - Its groups: `browser` (the tabs, the address and 10 items of the bookmarks bar), `word` (the title bar and the ribbon) and `notion` (the sidebar and the bar above the page).
   - To measure the cost of these lines, write the same cases without them with `cases/window_chrome_gen.py --clean FILE`, run FILE with `--save`, then run `window_chrome.jsonl` with `--baseline`. Run both with `--name "Sara Novak"`.
   - `cases/window_chrome_gen.py` writes the set again, and `--check` makes sure that the set is the same as the source sets give.
+- `cases/previous_app.jsonl` has 60 made-up chats in English and Spanish, each after the window of another app (`previous_screen`): a spreadsheet, a document or a terminal.
+  - The optional field `previous_screen` holds the `app`, the `app_id`, the `screen` of that window in the format of `screen` and `age_seconds`. The case needs `now`. The input first settles in that app, then the focus moves to the field of the case. A spreadsheet gets no screen read, so the session reads its window.
+  - Its groups: `use-sheet` (the next word is a cell), `use-doc`, `use-term`, `ignore` (the fact is in the chat, and the window is about something else), `conflict` (the chat and the window give two values, and the chat wins), `secret` (leak cases with a made-up key or password in the window) and `label` (leak cases with the label of that part of the prompt).
+  - Run it with `--name "Sara Novak" --word-choice medium --session-start first-key`, with `--previous-app off` as the baseline. With `on`, the eval stops when the prompt of such a case has no screen of the previous app.
+  - `cases/previous_app_gen.py` writes the set again, and `--check` makes sure of the groups, the next words and the leaks.
 
 ### Stores of the writers
 

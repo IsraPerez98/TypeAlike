@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use typealike_core::inference::{Backend, CpuCores, SentenceEnd};
 use typealike_core::settings::{
-    ClipboardAccess, HistoryAccess, PersonalizationSettings, PromptPreparation, ReplyWords, ScreenTextAccess,
-    ScreenTextSettings, Settings, SuggestionLength, TypoRule, WordChoice, WriterName, WriterNotes,
+    ClipboardAccess, HistoryAccess, PersonalizationSettings, PreviousAppText, PromptPreparation, ReplyWords,
+    ScreenTextAccess, ScreenTextSettings, Settings, SuggestionLength, TypoRule, WordChoice, WriterName,
+    WriterNotes,
 };
 use typealike_llm::BUILT_IN_BACKEND;
 
@@ -15,7 +16,7 @@ pub const USAGE: &str = "usage: prompt_eval MODEL.gguf CASES.jsonl [--baseline R
      [--batch TOKENS] [--drafter on|off] [--word-choice off|light|medium|strong] [--word-bias on|off] [--shared-history on|off] [--tail-cut on|off] \
      [--typo-rule on|off] [--sentence-stop on|off] [--length very_short|short|medium|long|very_long] [--replay off|word|character] \
      [--screen on|off] [--clipboard on|off] [--history on|off] [--reply-words on|off] [--preparation on-focus|first-key] \
-     [--session-start last-key|first-key]";
+     [--session-start last-key|first-key] [--previous-app on|off]";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Arguments {
@@ -43,6 +44,7 @@ pub struct Arguments {
     pub length: SuggestionLength,
     pub replay: Replay,
     pub screen: ScreenTextAccess,
+    pub previous_app: PreviousAppText,
     pub clipboard: ClipboardAccess,
     pub history: HistoryAccess,
     pub reply_words: ReplyWords,
@@ -127,6 +129,7 @@ impl Arguments {
             length: SuggestionLength::default(),
             replay: Replay::Off,
             screen: ScreenTextAccess::Allowed,
+            previous_app: PreviousAppText::On,
             clipboard: ClipboardAccess::Allowed,
             history: HistoryAccess::On,
             reply_words: ReplyWords::On,
@@ -169,6 +172,10 @@ impl Arguments {
                     parsed.screen =
                         switch_named(screen, ScreenTextAccess::Allowed, ScreenTextAccess::Denied)?;
                 }
+                [name, previous_app] if name == "--previous-app" => {
+                    parsed.previous_app =
+                        switch_named(previous_app, PreviousAppText::On, PreviousAppText::Off)?;
+                }
                 [name, clipboard] if name == "--clipboard" => {
                     parsed.clipboard =
                         switch_named(clipboard, ClipboardAccess::Allowed, ClipboardAccess::Denied)?;
@@ -199,6 +206,7 @@ impl Arguments {
             clipboard_access: self.clipboard,
             screen_text: ScreenTextSettings {
                 access: self.screen,
+                previous_app: self.previous_app,
                 ..ScreenTextSettings::default()
             },
             writer_notes: WriterNotes(self.notes.clone()),
@@ -338,6 +346,7 @@ mod tests {
                 length: SuggestionLength::Medium,
                 replay: Replay::Off,
                 screen: ScreenTextAccess::Allowed,
+                previous_app: PreviousAppText::On,
                 clipboard: ClipboardAccess::Allowed,
                 history: HistoryAccess::On,
                 reply_words: ReplyWords::On,
@@ -568,6 +577,21 @@ mod tests {
         });
 
         assert_eq!(switches, [Some(ReplyWords::On), Some(ReplyWords::Off), None]);
+    }
+
+    #[test]
+    fn previous_app_option_turns_the_screen_text_of_the_previous_app_on_or_off() {
+        let names = ["on", "off", "maybe"];
+
+        let switches = names.map(|name| {
+            parse(&["model.gguf", "cases.jsonl", "--previous-app", name])
+                .map(|arguments| arguments.settings().screen_text.previous_app)
+        });
+
+        assert_eq!(
+            switches,
+            [Some(PreviousAppText::On), Some(PreviousAppText::Off), None]
+        );
     }
 
     #[test]

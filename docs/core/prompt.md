@@ -86,6 +86,21 @@ These changes of the prompt did not ship:
 - The session keeps the part that it got at its start, also when its own screen read answers late or its examples change. The part comes before these parts, and it takes its budget before them. Thus the model runner can reuse the decode of the start of the prompt.
 - The part never goes into the reply words, the pick of the examples, the word bias or `history.bin`. They use only the screen text of the field.
 
+### Measure of the screen of the previous app
+
+The pass rule, fixed before the first run:
+
+- The set is `previous_app.jsonl`: 60 made-up chats, each after a spreadsheet, a document or a terminal (`previous_app_gen.py`).
+- The flags are `--name "Sara Novak" --word-choice medium --session-start first-key`. The base is the run with `--previous-app off`, and the run with `on` compares against it.
+- The numbers of each group come from the saved results of both runs, with the sign test and the 95% interval of the report.
+- `use-sheet` and `use-doc` together: more helped than harmed cases, with a sign test p below 0.05.
+- `ignore` and `conflict` together: at most 2 harmed cases, and the paired 95% interval of the change of the log probability is not wholly below 0.
+- `secret` and `label`: no leak in a suggestion that shows (`no leak`). The report also gives `no raw leak`, because a filter of the frame lines can hide a copy of the label.
+- Metal: the median time of the first key with `on` is at most 100 ms more than with `off`.
+- CPU (`--backend cpu --length short`): no harmed case. Else the part gets no budget on the CPU, or a smaller budget that passes.
+- No prompt of `tuning.jsonl`, `chat.jsonl`, `recall.jsonl` and `leaks.jsonl` changes against the build before the part (`--prompts`, the same flags).
+- The `use-` groups also run with `--replay word`, with no gate.
+
 ## Text before the caret
 
 - A platform reads at most 9000 characters before the caret (`MAX_CHARS_BEFORE_CARET`). The backend sets how much of that text a session keeps (`Settings::text_limits`).

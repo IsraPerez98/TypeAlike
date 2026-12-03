@@ -43,6 +43,9 @@ pub struct Case {
     /// The reads of the screen of the same window before `screen`, oldest first.
     #[serde(default)]
     earlier_screens: Vec<CaseScreen>,
+    /// The window of the app that the writer used just before the app of the case.
+    #[serde(default)]
+    previous_screen: Option<CasePreviousScreen>,
     /// The seconds between two reads of the screen, [`SCREEN_GAP_SECONDS`] when the case does not
     /// give them.
     #[serde(default)]
@@ -227,6 +230,35 @@ impl Case {
         reads.reverse();
         reads
     }
+
+    /// Returns the screen of the previous app of the case, with the field of that app at the time
+    /// of its read, `age_seconds` before `field`.
+    pub fn previous_read(&self, field: &CaseField) -> Option<(&CaseScreen, CaseField)> {
+        let previous = self.previous_screen.as_ref()?;
+        let previous_field = CaseField {
+            surroundings: Surroundings {
+                app_name: Some(previous.app.clone()),
+                app_id: Some(previous.app_id.clone()),
+                field_text: Some(FieldText::default()),
+                ..Surroundings::default()
+            },
+            clipboard: None,
+            now: None,
+        };
+        Some((
+            &previous.screen,
+            CaseField {
+                now: field.now,
+                ..previous_field
+            }
+            .earlier_by(previous.age_seconds),
+        ))
+    }
+
+    /// Returns the screen of the window of the previous app of the case, if any.
+    pub fn previous_window(&self) -> Option<&CaseScreen> {
+        self.previous_screen.as_ref().map(|previous| &previous.screen)
+    }
 }
 
 /// A place inside the `next` text of a case.
@@ -372,6 +404,18 @@ pub fn read_writers(directory: &Path, cases: &[Case]) -> anyhow::Result<BTreeMap
         }
     }
     Ok(writers)
+}
+
+/// The window of the app that the writer used just before the app of a case.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CasePreviousScreen {
+    app: String,
+    app_id: String,
+    /// The text of the window, with the field that had the focus in it.
+    screen: CaseScreen,
+    /// The seconds between the read of the window and the time of the case.
+    age_seconds: u64,
 }
 
 /// A frame as `[left, top, right, bottom]`.

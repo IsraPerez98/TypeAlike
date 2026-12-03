@@ -10,7 +10,8 @@
 //!     [--word-bias on|off] [--shared-history on|off] [--tail-cut on|off] [--typo-rule on|off] \
 //!     [--sentence-stop on|off] [--length very_short|short|medium|long|very_long] \
 //!     [--replay off|word|character] [--screen on|off] [--clipboard on|off] [--history on|off] \
-//!     [--reply-words on|off] [--preparation on-focus|first-key]
+//!     [--reply-words on|off] [--preparation on-focus|first-key] [--session-start last-key|first-key] \
+//!     [--previous-app on|off]
 //! ```
 //!
 //! Each line of the case file is one JSON object with these keys:
@@ -33,6 +34,13 @@
 //!   in the format of `screen`. The input settles once for each of them before it settles for
 //!   `screen`, and a scroll follows each of them, so that the session reads the screen again. It
 //!   can be left out.
+//! - `previous_screen`: the window of the app that the writer used just before, or left out: the
+//!   `app`, the `app_id`, the `screen` of the window in the format of `screen`, where `field` is
+//!   the field that had the focus there, and `age_seconds`, the seconds between its read and the
+//!   case. The case needs a time (`now`). The input first settles in an empty field of that app
+//!   at the time of its read, and the app gets `screen` as its screen read. Then the focus moves
+//!   to the field of the case. A previous app where suggestions are off, such as a spreadsheet,
+//!   gets no screen read, so the session of the case reads its window and gets `screen`.
 //! - `screen_gap_seconds`: the seconds between two reads of the screen (default: 20). The clock of
 //!   each earlier read is that much before the next read. It can be left out.
 //! - `writer`: the name of a store of earlier texts, or `null`. The store is the file
@@ -252,6 +260,14 @@
 //! budget of the screen text. With `first-key`, the app prepares no prompt when the input settles,
 //! except in a place where the earlier writing has a text. Thus the warm time is then mostly the
 //! time of a first key.
+//!
+//! `--previous-app off` turns off "Use screen text from the previous app" in the settings, and
+//! then the eval does not open the previous app of a case. It is `on` by default. With `on`, a
+//! case with a previous app stops the eval when its prompt has no screen of that app.
+//! `cases/previous_app.jsonl` has made-up chats in English and Spanish, each after a window of
+//! another app: a spreadsheet, a document or a terminal. `cases/previous_app_gen.py` writes it
+//! again. Run it with `--name "Sara Novak" --word-choice medium --session-start first-key`, with
+//! `--previous-app off` as the baseline.
 //!
 //! `--reply-words off` turns off "Learn from the messages that you answer" in the settings, as the
 //! switch of the app does. The earlier writing then has no words of the messages that its texts
