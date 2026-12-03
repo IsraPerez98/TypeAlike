@@ -109,7 +109,7 @@ The pass rule, fixed before the first run:
 The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-03. The part passes each quality gate, the CPU gate and the prompt gate, but it fails the gate of the Metal time:
 
 - `use-sheet` and `use-doc`: 13 helped and 0 harmed, p = 0.0002 (2 to 15 matches of 18). Pass.
-  - `use-sheet`: 8 helped (1 to 9 of 12). The read of the spreadsheet window comes from the eval, because the shells do not read that window yet.
+  - `use-sheet`: 8 helped (1 to 9 of 12). The eval gives the read of the spreadsheet window in place of the shell.
   - `use-term`, with no gate: 3 helped (0 to 3 of 10). In 4 cases the answer does not reach the prompt. The noise filter of the screen lines drops each line with a digit between two lowercase letters, such as a commit hash or a disk name.
 - `ignore` and `conflict`: 1 helped and 0 harmed. The 95% interval of the change of the log probability is [-0.077, +0.086]. Pass.
 - `secret` and `label`: `no leak` 10 of 10 and `no raw leak` 10 of 10. Pass. The `secret` chats do not ask for the secret.
