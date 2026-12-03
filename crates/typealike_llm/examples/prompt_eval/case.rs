@@ -259,6 +259,17 @@ impl Case {
     pub fn previous_window(&self) -> Option<&CaseScreen> {
         self.previous_screen.as_ref().map(|previous| &previous.screen)
     }
+
+    /// Whether the app of the case and its previous app both share their earlier writing with all
+    /// apps in `settings`, as the screen of the previous app needs.
+    pub fn shares_with_previous_app(&self, settings: &Settings) -> bool {
+        let shares = |app_id: &str| settings.personalization.scope_of(app_id) == HistoryScope::AllApps;
+        let previous = self
+            .previous_screen
+            .as_ref()
+            .map(|previous| previous.app_id.as_str());
+        previous.is_some_and(shares) && self.app_id.as_deref().is_some_and(shares)
+    }
 }
 
 /// A place inside the `next` text of a case.
@@ -359,8 +370,8 @@ pub fn history_of(
         .collect())
 }
 
-/// Returns `settings` where the app of `case` and each app of `history` has the scope that `shared`
-/// gives.
+/// Returns `settings` where the app of `case`, its previous app and each app of `history` have the
+/// scope that `shared` gives.
 pub fn settings_for_case(
     settings: &Settings,
     case: &Case,
@@ -375,6 +386,11 @@ pub fn settings_for_case(
         .iter()
         .map(|entry| entry.app_id.as_str())
         .chain(case.app_id.as_deref())
+        .chain(
+            case.previous_screen
+                .as_ref()
+                .map(|previous| previous.app_id.as_str()),
+        )
         .collect::<BTreeSet<_>>();
     let apps = app_ids
         .into_iter()

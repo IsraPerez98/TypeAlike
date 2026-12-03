@@ -70,9 +70,11 @@ These changes of the prompt did not ship:
   - It keeps the lines nearest to the field or the caret, up to 300 estimated tokens, as for the screen text ("Budget of the lines"). The lines of the field stay, because the prompt of the other app does not show that field. In a terminal, they hold the newest output at the bottom.
   - It keeps nothing without a clock, from an app without an id, from a field that gets no suggestions (`Field::Excluded`, a search box, a field of a browser, an address or a subject) or from a private window.
   - It keeps nothing from an app where the screen text of the previous app is off: the main switch or the switch of the previous app is off, the app is off in the list of the screen text, or the app is a password manager, also when the user turned it on in the list (`ScreenTextSettings::allows_previous_app`).
+  - It keeps nothing from an app that does not share its earlier writing with all apps: its scope is Off or Only this app, or "Use earlier writing" is off (`docs/core/earlier-writing.md`, "Pools"). Thus a terminal, which starts with Off, gives no screen to other apps.
   - When the user types a character that is not a space in a field that gets no suggestions, such as a password field of a sign-in window, the engine forgets the kept read of that app.
   - When the switch turns off, the engine forgets the kept reads.
 - A session that starts in an app gets the newest kept read of another app when it is at most 10 minutes old (`MAX_PREVIOUS_SCREEN_AGE`), its app still passes the checks above, and it has lines. A session in the same app gets none.
+  - A session in an app that does not share its earlier writing with all apps gets none, because that app uses only its own text or no earlier text. It also asks for no read of a window.
 - Read of the window of the app that the user left:
   - Some apps get no screen read, such as a spreadsheet, where suggestions are off by default. Thus the engine keeps no read of them.
   - Each settle of the input notes the focused app and the time of its first settle. When the focus goes to another app, the app before it becomes the app that the user left.
@@ -97,6 +99,7 @@ These changes of the prompt did not ship:
 The pass rule, fixed before the first run:
 
 - The set is `previous_app.jsonl`: 60 made-up chats, each after a spreadsheet, a document or a terminal (`previous_app_gen.py`).
+- The eval gives the previous app the scope of `--shared-history`, as the app of the case. Thus the terminal cases measure a terminal that the user set to All apps.
 - The flags are `--name "Sara Novak" --word-choice medium --session-start first-key`. The base is the run with `--previous-app off`, and the run with `on` compares against it.
 - The numbers of each group come from the saved results of both runs, with the sign test and the 95% interval of the report.
 - `use-sheet` and `use-doc` together: more helped than harmed cases, with a sign test p below 0.05.

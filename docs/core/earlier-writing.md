@@ -35,6 +35,7 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
 - Each app has a scope: Off, Only this app or All apps. The page of the app in the Apps and websites pane and the badge menu change it.
 - A password manager and a terminal app (`known_apps`: Terminal, Ghostty, Herdr, Termius and others) start with Off. The other apps start with All apps.
 - A session uses only the texts of its pool: the texts of its own app with "Only this app", else the texts of all the apps with "All apps".
+- The screen of the previous app goes only from an app with "All apps" to an app with "All apps" (`docs/core/prompt.md`, "Screen of the previous app").
 - A text never replaces or continues a text of another pool.
 
 ## Examples of the prompt

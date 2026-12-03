@@ -10,9 +10,10 @@ use crate::history::HistoryEntry;
 use crate::inference::{InferenceRequest, Prompt};
 use crate::key::{Key, Press};
 use crate::settings::{
-    PreviousAppText, PrivateWindowRule, PromptPreparation, ScreenTextAccess, ScreenTextApp,
-    ScreenTextSettings, Settings, SuggestionPlaces,
+    HistoryAccess, HistoryScope, PersonalizationSettings, PreviousAppText, PrivateWindowRule,
+    PromptPreparation, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings, SuggestionPlaces,
 };
+use crate::test_support::history_app;
 
 const DOCUMENT_APP: &str = "com.apple.iWork.Pages";
 const CHAT_APP: &str = "com.tinyspeck.slackmacgap";
@@ -485,4 +486,53 @@ fn session_keeps_the_screen_of_the_previous_app_when_its_own_screen_read_answers
 
     let start = |prompt: &str| prompt.split_once(BLOCK).map(|(start, _)| start.to_owned());
     assert_eq!((start(&second), second.contains(BLOCK)), (start(&first), true));
+}
+
+/// The prompt of the first key in the chat after a read of the document, with `personalization`.
+fn chat_prompt_with(personalization: PersonalizationSettings) -> String {
+    let mut app = App::new();
+    app.use_settings(&Settings {
+        personalization,
+        ..settings_with(ScreenTextSettings::default())
+    });
+    read_and_leave(&mut app, &document(), document_screen());
+    prompt_after_key(&mut app, &chat())
+}
+
+/// The personalization where the earlier writing of the app with `app_id` has `scope`.
+fn with_scope(app_id: &str, app_name: &str, scope: HistoryScope) -> PersonalizationSettings {
+    PersonalizationSettings {
+        apps: vec![history_app(app_id, app_name, scope)],
+        ..PersonalizationSettings::default()
+    }
+}
+
+#[test]
+fn screen_of_an_app_that_shares_no_earlier_writing_with_all_apps_never_shows_in_another_app() {
+    let scopes = [HistoryScope::Off, HistoryScope::ThisApp];
+
+    let prompts = scopes.map(|scope| chat_prompt_with(with_scope(DOCUMENT_APP, "Pages", scope)));
+
+    assert_eq!(prompts.map(|prompt| prompt.contains(NORTH)), [false, false]);
+}
+
+#[test]
+fn app_that_shares_no_earlier_writing_with_all_apps_shows_no_screen_of_the_previous_app() {
+    let scopes = [HistoryScope::Off, HistoryScope::ThisApp];
+
+    let prompts = scopes.map(|scope| chat_prompt_with(with_scope(CHAT_APP, "Slack", scope)));
+
+    assert_eq!(prompts.map(|prompt| prompt.contains(NORTH)), [false, false]);
+}
+
+#[test]
+fn previous_app_screen_stays_out_while_earlier_writing_is_off() {
+    let off = PersonalizationSettings {
+        history: HistoryAccess::Off,
+        ..PersonalizationSettings::default()
+    };
+
+    let prompt = chat_prompt_with(off);
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
 }
