@@ -199,6 +199,9 @@ These changes of the prompt did not ship:
   - The platform finds the content (`docs/macos.md`, "Screen text"). When it finds none, it reads the whole window.
   - Thus the OCR of a native app leaves out the other panes of a split view, such as a sidebar, but a panel inside a web page stays.
 - A field that shows its text only on the screen, as a terminal, gets an OCR of the field only (`OcrArea::Field`, "Pane of a terminal").
+  - Its tree gives none of its text, so each of its screen reads starts with the OCR, without the read of the tree first (`App::screen_source`). Thus the text of the terminal comes one read sooner.
+  - On a platform whose OCR loads a model first, the reads use the tree until the warm-up of the OCR ends ("Level of the OCR"). The answer of the tree then starts the warm-up.
+  - When suggestions are off in the field, or the OCR cannot read, its reads use the tree.
 - The cost of these lines, measured on `cases/window_chrome.jsonl` (23 cases of `recall` and `tuning` with made-up lines of tabs, an address, 10 bookmarks, a ribbon or a sidebar, Gemma 4 E4B on Metal, 2026-11-08):
   - No case changed its match (0 helped, 0 harmed). The log probability of the next word changed by +0.04 (95% interval −0.11 to +0.18), and 6 suggestions changed their words.
   - The prompts got 49 more tokens (173 to 222), and the median time of the first key went from 267 ms to 379 ms. On the CPU with the short length, it went from 1030 ms to 1477 ms, also with no change of a match.

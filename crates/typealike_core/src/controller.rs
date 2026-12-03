@@ -409,7 +409,7 @@ impl Controller {
             shell.record_passed_tab(ghost_at_key);
         }
         self.render_badge_after_caret_settles(shell);
-        let read = self.app.start_session_screen_read();
+        let read = self.app.start_session_screen_read(&*shell);
         self.do_settled_work(read, shell);
         disposition
     }

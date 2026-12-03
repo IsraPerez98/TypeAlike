@@ -548,13 +548,11 @@ impl App {
             return Some(SettledWork::Suggest(reaction));
         }
         if self.reads_screen_in(desktop) {
+            let source = self.screen_source(desktop);
             return self
                 .engine
-                .start_screen_read()
-                .map(|read| SettledWork::ReadScreen {
-                    read,
-                    source: ScreenSource::Accessibility,
-                });
+                .start_screen_read(source)
+                .map(|read| SettledWork::ReadScreen { read, source });
         }
         if self.engine.has_session() && !has_new_examples {
             return None;
@@ -679,25 +677,44 @@ impl App {
         if !is_active || !is_conversation || !self.reads_screen_in(&field) {
             return None;
         }
+        let source = self.screen_source(desktop);
         self.engine
-            .start_screen_read()
-            .map(|read| SettledWork::ReadScreen {
-                read,
-                source: ScreenSource::Accessibility,
-            })
+            .start_screen_read(source)
+            .map(|read| SettledWork::ReadScreen { read, source })
     }
 
     /// Starts a read of the screen for the session of the last key, when the session is in a text
     /// field that gets suggestions, of an app where the screen text is on. The session uses the
-    /// stored screen text until
-    /// the answer comes. A session that has its own screen text or waits for a read starts none.
-    pub fn start_session_screen_read(&mut self) -> Option<SettledWork> {
+    /// stored screen text until the answer comes. A session that has its own screen text or waits
+    /// for a read starts none. The read starts with the OCR in a field of `desktop` that shows its
+    /// text only on the screen, when the OCR can read now.
+    pub fn start_session_screen_read(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        let source = self.screen_source(desktop);
         self.engine
-            .start_session_screen_read(&self.screen_text)
-            .map(|read| SettledWork::ReadScreen {
-                read,
-                source: ScreenSource::Accessibility,
+            .start_session_screen_read(&self.screen_text, source)
+            .map(|read| SettledWork::ReadScreen { read, source })
+    }
+
+    /// The source of a new read of the screen in the focused field of `desktop`. The tree holds no
+    /// text of a field that shows its text only on the screen, as a terminal, so that field reads
+    /// with the OCR at once when the OCR can read now: with no warm-up, or after its warm-up.
+    fn screen_source(&self, desktop: &dyn Desktop) -> ScreenSource {
+        let surroundings = desktop.surroundings();
+        let is_ocr_warm = match desktop.ocr_start() {
+            OcrStart::Immediate => true,
+            OcrStart::AfterWarmUp => self.ocr_warm_up == OcrWarmUp::Ended,
+        };
+        let reads_ocr_at_once = surroundings.shows_text_only_on_screen
+            && is_ocr_warm
+            && desktop.ocr_availability() == OcrAvailability::Ready
+            && self.is_screen_read_active(desktop);
+        if reads_ocr_at_once {
+            ScreenSource::Ocr(OcrRead {
+                area: screen::ocr_area(&surroundings),
             })
+        } else {
+            ScreenSource::Accessibility
+        }
     }
 
     /// The app where the user types now, when it has an id. The first key in a field starts the

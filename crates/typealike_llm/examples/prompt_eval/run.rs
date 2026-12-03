@@ -395,7 +395,7 @@ impl Typing<'_> {
             typed.push(character);
             let field = self.case.field(typed.clone());
             let read = if typed.chars().count() == 1 {
-                let work = app.start_session_screen_read();
+                let work = app.start_session_screen_read(&field);
                 Self::finish(model, app, work, &field, screen, Preparation::Skip)?
             } else if is_pause_after(&typed) {
                 Self::settle(model, app, &field, screen, Preparation::Skip)?
