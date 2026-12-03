@@ -269,7 +269,9 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
 - With the `suggestion-log` feature, `suggestion_log` writes these records:
   - `read the screen`: the id, the source and the lines of each screen read, with the time that it waited for the reader (`waited_ms`) and the time of the read (`duration_ms`). `cursor_blocks` is the count of the blocks that the look at the cursor of the read found, when the read looked.
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret or in the mirror, with its wrapped lines, and the kind and the frame of the anchor of the mirror.
+  - `redrew the ghost text` and `redrew a fix`: the text of each redraw of a ghost text that stays after the keys (`redraw_ghost`), with the part that the user typed or Tab took (`taken_part`), drawn clear.
   - `Tab inserted text`: the text that Tab types, and the number of characters that it deletes first.
+  - `Tab went to the app`: a Tab that took no suggestion, with `ghost_at_key` (`Shown` or `Hidden`), whether a ghost text showed when the Tab came (`docs/core/typing.md`, "Tab"). It holds no text.
   - `hid the suggestion`: the rule of core that hid the suggestion of the newest completion (`rule`, `HidingRule` in `docs/core/suggestions.md`).
   - `resource usage`: the resources of the process when TypeAlike starts, then each minute (`RECORD_INTERVAL`, a window timer), and after each model load. It holds numbers only.
     - `private_mb` is the memory that only the process uses, which Task Manager shows. `working_set_mb` and `peak_working_set_mb` are the working set and its highest value since the start (`GetProcessMemoryInfo`). A megabyte has 1024 × 1024 bytes.

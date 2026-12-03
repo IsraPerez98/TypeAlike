@@ -48,6 +48,26 @@ pub enum FocusChange {
     Changed,
 }
 
+/// Whether a ghost text showed when a key came, before the controller handled the key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GhostAtKey {
+    /// A ghost text showed.
+    Shown,
+    /// No ghost text showed.
+    Hidden,
+}
+
+impl GhostAtKey {
+    /// Whether the ghost text of `shell` shows now.
+    pub(super) fn of(shell: &dyn Shell) -> Self {
+        if shell.is_ghost_shown() {
+            Self::Shown
+        } else {
+            Self::Hidden
+        }
+    }
+}
+
 /// One look of the platform at the caret of the focused field.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct CaretRead {
@@ -121,6 +141,11 @@ pub trait Shell: Desktop {
     /// Notes the `rule` that hid the suggestion of the newest completion, so that a missing ghost
     /// text has a known cause. The default does nothing, for a shell without a suggestion log.
     fn record_hidden_suggestion(&mut self, _rule: HidingRule) {}
+
+    /// Notes a Tab that went to the app, with the `ghost` text that showed when the Tab came, so
+    /// that a Tab that took no suggestion has a known state. The default does nothing, for a shell
+    /// without a suggestion log.
+    fn record_passed_tab(&mut self, _ghost: GhostAtKey) {}
 
     /// Hides the badge at once.
     fn hide_badge(&mut self);

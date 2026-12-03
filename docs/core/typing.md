@@ -129,6 +129,7 @@ How `typealike_core` follows the typing of the user: the key rules, the session,
 - When the ghost text did not show the next word of the rest, because the field had no room for it, the rest does not count as shown. A quick Tab then waits for the rest, as after the last part of a suggestion ("Tab hold").
 - After the last part, core asks for the next suggestion as after a typed key (`AfterAccept::Next`). When the completion still runs, core asks when that completion ends without more text.
 - Tab on a typo fix: `docs/core/suggestions.md`, "Typos".
+- When a Tab goes to the app, core gives the platform whether a ghost text showed when the Tab came, before the check of the focus (`Shell::record_passed_tab`, `GhostAtKey`). The suggestion log writes it (`Tab went to the app`). Thus a Tab that took no suggestion has a known state.
 
 ### Tab hold
 

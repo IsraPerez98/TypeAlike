@@ -235,6 +235,8 @@ impl Shell for Win32Shell {
     /// Draws `ghost` at the caret where the overlay showed the ghost text last, and not at the
     /// newest answer of the caret reader: the controller drops an answer that comes after a key.
     fn redraw_ghost(&mut self, ghost: &GhostView) {
+        #[cfg(feature = "suggestion-log")]
+        crate::suggestion_log::redrawn_ghost(ghost);
         if let Err(error) = self.overlay.redraw(ghost) {
             tracing::warn!(%error, "failed to show ghost text");
             self.overlay.hide();
@@ -248,6 +250,11 @@ impl Shell for Win32Shell {
     #[cfg(feature = "suggestion-log")]
     fn record_hidden_suggestion(&mut self, rule: typealike_core::engine::HidingRule) {
         crate::suggestion_log::hidden_suggestion(rule);
+    }
+
+    #[cfg(feature = "suggestion-log")]
+    fn record_passed_tab(&mut self, ghost: typealike_core::controller::GhostAtKey) {
+        crate::suggestion_log::passed_tab(ghost);
     }
 
     fn hide_badge(&mut self) {
