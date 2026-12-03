@@ -20,7 +20,8 @@ use typealike_core::desktop::{
 use typealike_core::diagnostics::Operation;
 
 use crate::accessibility::{
-    self, ROLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ROLE, children, is_same, is_secure_text, parent,
+    self, ROLE_ATTRIBUTE, SECURE_TEXT_FIELD_SUBROLE, SUBROLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ROLE,
+    children, is_same, parent,
 };
 use crate::focus::{self, FrontWindow, focused_field};
 use crate::geometry::screen_rect;
@@ -236,35 +237,41 @@ fn word_count(text: &ScreenText) -> usize {
 
 /// Reads the text of `target`, the front window of the app of `process`, and tells its source: the
 /// static texts of the tree of the window, then the OCR of the window when they hold too few words
-/// ([`AppWindow::ocr_after`]). When the OCR gives no text, the text of the tree stays. No text for
-/// a password field or a minimized window ([`focus::front_window`]).
+/// ([`AppWindow::ocr_after`]). When the OCR gives no text, the text of the tree stays. No text and
+/// no OCR for a window with a password field, and no text for a minimized window
+/// ([`focus::front_window`]).
 fn read_app_window(process: i32, target: &AppWindow, ocr: &mut Ocr) -> (Option<ScreenText>, ScreenSource) {
     let Some(window) = focus::front_window(process) else {
         return (None, WINDOW_TREE_READ);
     };
-    let tree = Some(window_tree_text(&window));
-    let Some(ocr_read) = target.ocr_after(tree.as_ref()) else {
-        return (tree, WINDOW_TREE_READ);
+    let Some(tree) = window_tree_text(&window) else {
+        return (None, WINDOW_TREE_READ);
     };
-    let text = ocr.read_window(process, &window, ocr_read).or(tree);
+    let Some(ocr_read) = target.ocr_after(Some(&tree)) else {
+        return (Some(tree), WINDOW_TREE_READ);
+    };
+    let text = ocr.read_window(process, &window, ocr_read).or(Some(tree));
     (text, ScreenSource::Ocr(ocr_read))
 }
 
 /// Reads the visible static texts of `window`, from its focused element outward when it has one.
-fn window_tree_text(window: &FrontWindow) -> ScreenText {
-    let lines = window.focused.as_deref().map_or_else(
-        || {
-            let mut walk = Walk::new(window.frame);
-            walk.visit(window.window.retain());
-            walk.lines
-        },
-        |focused| nearby_static_texts(focused, &window.window, window.frame),
-    );
-    ScreenText {
-        lines,
+/// The walk reads the focused element and its children first, because that element can be a part
+/// of the window that holds fields, as a web page. `None` when the walk finds a password field, as
+/// in a sign-in window.
+fn window_tree_text(window: &FrontWindow) -> Option<ScreenText> {
+    let mut walk = Walk::new(window.frame);
+    let walk = if let Some(focused) = window.focused.as_deref() {
+        walk.visit(focused.retain());
+        nearby_static_texts(walk, focused, &window.window)
+    } else {
+        walk.visit(window.window.retain());
+        walk
+    };
+    (!walk.has_password_field).then(|| ScreenText {
+        lines: walk.lines,
         caret: None,
         field: screen_rect(window.field),
-    }
+    })
 }
 
 /// Reads the static text of `area` in the focused window of the app of `process`, without a
@@ -275,17 +282,17 @@ fn read_screen_text(process: i32, area: ReadArea) -> Option<ScreenText> {
     let window_frame = accessibility::frame(window)?;
     let visible = ocr::capture_area(window_frame, ocr::area_frame(&field, area, Some(window_frame)));
     Some(ScreenText {
-        lines: nearby_static_texts(&field.element, window, visible),
+        lines: nearby_static_texts(Walk::new(visible), &field.element, window).lines,
         caret: field.caret.map(screen_rect),
         field: screen_rect(field.frame),
     })
 }
 
-/// Collects the visible static texts of `window`, the window of `focused`, from the elements
-/// nearest to `focused` in the tree outward, up to [`MAX_ELEMENTS`] elements. When the parents of
-/// `focused` end before the walk gets to the window, the walk then reads the rest of the window.
-fn nearby_static_texts(focused: &AXUIElement, window: &AXUIElement, visible: CGRect) -> Vec<ScreenLine> {
-    let mut walk = Walk::new(visible);
+/// Continues `walk` to the visible static texts of `window`, the window of `focused`, from the
+/// elements nearest to `focused` in the tree outward, up to [`MAX_ELEMENTS`] elements. It skips
+/// `focused` and its children. When the parents of `focused` end before the walk gets to the
+/// window, the walk then reads the rest of the window.
+fn nearby_static_texts(mut walk: Walk, focused: &AXUIElement, window: &AXUIElement) -> Walk {
     let mut child = focused.retain();
     let mut has_read_window = false;
     while let Some(parent) = parent(&child) {
@@ -299,13 +306,19 @@ fn nearby_static_texts(focused: &AXUIElement, window: &AXUIElement, visible: CGR
         has_read_window |=
             accessibility::copy_string(&parent, ROLE_ATTRIBUTE).as_deref() == Some(WINDOW_ROLE);
         if has_read_window || walk.elements_left == 0 {
-            return walk.lines;
+            return walk;
         }
         child = parent;
     }
     walk.skipped = Some(child);
     walk.visit(window.retain());
-    walk.lines
+    walk
+}
+
+/// Whether an element with the role `role` hides its text, as a password field does. Only for a
+/// text field, the check reads the subrole (`subrole`).
+fn is_password_field(role: Option<&str>, subrole: impl FnOnce() -> Option<String>) -> bool {
+    role == Some(TEXT_FIELD_ROLE) && subrole().as_deref() == Some(SECURE_TEXT_FIELD_SUBROLE)
 }
 
 /// A walk through the elements of a window.
@@ -318,6 +331,8 @@ struct Walk {
     last_run: Option<LastRun>,
     /// The element whose part of the tree the walk read before, and skips.
     skipped: Option<CFRetained<AXUIElement>>,
+    /// Whether the walk found a password field, whose text it skips.
+    has_password_field: bool,
 }
 
 /// The number of an element whose children a walk looks at. The static texts of one paragraph
@@ -342,6 +357,7 @@ impl Walk {
             enclosing: Vec::new(),
             last_run: None,
             skipped: None,
+            has_password_field: false,
         }
     }
 
@@ -365,7 +381,10 @@ impl Walk {
                 continue;
             }
             let role = accessibility::copy_string(&element, ROLE_ATTRIBUTE);
-            if role.as_deref() == Some(TEXT_FIELD_ROLE) && is_secure_text(&element) {
+            if is_password_field(role.as_deref(), || {
+                accessibility::copy_string(&element, SUBROLE_ATTRIBUTE)
+            }) {
+                self.has_password_field = true;
                 continue;
             }
             if role.as_deref() == Some(STATIC_TEXT_ROLE) {
@@ -482,6 +501,21 @@ fn is_visible(frame: CGRect, visible: CGRect) -> bool {
 mod tests {
     use super::*;
     use crate::geometry::frame;
+
+    #[test]
+    fn only_a_text_field_with_the_secure_subrole_is_a_password_field() {
+        let elements = [
+            (Some(TEXT_FIELD_ROLE), Some(SECURE_TEXT_FIELD_SUBROLE)),
+            (Some(TEXT_FIELD_ROLE), Some("AXSearchField")),
+            (Some(TEXT_FIELD_ROLE), None),
+            (Some(STATIC_TEXT_ROLE), Some(SECURE_TEXT_FIELD_SUBROLE)),
+            (None, Some(SECURE_TEXT_FIELD_SUBROLE)),
+        ];
+
+        let answers = elements.map(|(role, subrole)| is_password_field(role, || subrole.map(str::to_owned)));
+
+        assert_eq!(answers, [true, false, false, false, false]);
+    }
 
     /// A read of the focused field of the app of `process`.
     fn field_read(process: i32) -> ScreenRequest {

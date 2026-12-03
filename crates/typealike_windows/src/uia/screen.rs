@@ -4,11 +4,12 @@
 //! caret are.
 
 use typealike_core::desktop::{Confidence, ScreenLine, ScreenRect, ScreenText};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, S_OK};
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     IUIAutomationCondition, IUIAutomationElement, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
-    UIA_ControlTypePropertyId, UIA_IsOffscreenPropertyId, UIA_NamePropertyId, UIA_TextControlTypeId,
+    UIA_ControlTypePropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId, UIA_NamePropertyId,
+    UIA_TextControlTypeId,
 };
 
 use super::{Uia, frame_with_area, is_password};
@@ -44,6 +45,22 @@ impl Uia {
             caret: None,
             field: frame,
         })
+    }
+
+    /// Whether `window` can hold a password field, as a sign-in window does: a search of its UIA
+    /// tree found one, or the search failed.
+    pub(crate) fn can_hold_password_field(&self, window: HWND) -> bool {
+        // SAFETY: plain calls on interfaces of this thread. UIA reads the window of another
+        // process without messages to it.
+        let search = unsafe {
+            self.automation.ElementFromHandle(window).and_then(|element| {
+                let is_password = self
+                    .automation
+                    .CreatePropertyCondition(UIA_IsPasswordPropertyId, &VARIANT::from(true))?;
+                element.FindFirst(TreeScope_Descendants, &is_password)
+            })
+        };
+        is_password_field_possible(search.map(drop))
     }
 
     /// Reads where the focused control and its caret are. `None` for a password field.
@@ -119,6 +136,13 @@ pub(crate) struct FocusedField {
     pub(crate) caret: Option<ScreenRect>,
 }
 
+/// Whether a search for a password field that ended with `search` leaves a password field
+/// possible. A search that found nothing ends with an empty error, which windows-rs gives for a
+/// null element. Any other error tells nothing.
+fn is_password_field_possible(search: windows::core::Result<()>) -> bool {
+    search.map_or_else(|error| error.code() != S_OK, |()| true)
+}
+
 /// The frame of `caret`: a line of one pixel at the right edge of the text before it.
 fn caret_frame(caret: &Caret) -> ScreenRect {
     ScreenRect {
@@ -131,9 +155,19 @@ fn caret_frame(caret: &Caret) -> ScreenRect {
 
 #[cfg(test)]
 mod tests {
-    use windows::Win32::Foundation::POINT;
+    use windows::Win32::Foundation::{E_FAIL, POINT};
+    use windows::core::Error;
 
     use super::*;
+
+    #[test]
+    fn only_a_search_that_found_nothing_rules_out_a_password_field() {
+        let searches = [Ok(()), Err(Error::empty()), Err(Error::from(E_FAIL))];
+
+        let answers = searches.map(is_password_field_possible);
+
+        assert_eq!(answers, [true, false, true]);
+    }
 
     #[test]
     fn caret_frame_is_one_pixel_wide_at_the_caret() {
