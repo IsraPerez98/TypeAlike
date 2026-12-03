@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use anyhow::{Context, bail};
 use typealike_core::app::{App, SettledWork};
+use typealike_core::desktop::Desktop as _;
 use typealike_core::desktop::ScreenRead;
 use typealike_core::engine::Reaction;
 use typealike_core::history::{HistoryEntry, word_bias_of_counts};
@@ -16,7 +17,7 @@ use typealike_core::inference::{
     LogProbability, ModelRunner, WordBias,
 };
 use typealike_core::key::{Key, Press};
-use typealike_core::settings::{HistoryAccess, ScreenTextAccess, Settings};
+use typealike_core::settings::{HistoryAccess, PreviousAppText, ScreenTextAccess, Settings};
 use typealike_core::spelling::SpellChecker;
 use typealike_llm::LlamaCpp;
 
@@ -28,6 +29,9 @@ use crate::score::{
     CaseKind, Outcome, cumulative_log_probabilities, fixed_word, holds_leak, intended_word, is_match,
     next_word, words,
 };
+
+/// The label of the screen of the previous app in a prompt.
+const PREVIOUS_SCREEN_LABEL: &str = "The screen of the app that I used just before:";
 
 /// The runner of the eval with its loaded model, and the events of its requests.
 pub struct ModelSession {
@@ -289,13 +293,14 @@ impl Typing<'_> {
                     .collect(),
             );
         }
+        self.leave_previous_app(model, &mut app)?;
         for (screen, field) in self.case.earlier_reads(&self.field) {
-            Self::settle(model, &mut app, &field, Some(screen), Preparation::Skip)?;
+            self.settle(model, &mut app, &field, Some(screen), Preparation::Skip)?;
             app.on_scroll();
         }
         let screen = self.case.screen.as_ref();
         let opened = match self.session_start {
-            SessionStart::LastKey => Self::settle(model, &mut app, &self.field, screen, preparation)?,
+            SessionStart::LastKey => self.settle(model, &mut app, &self.field, screen, preparation)?,
             SessionStart::FirstKey => self.type_before_last_key(model, &mut app, preparation)?,
         };
         let is_screen_allowed = self.settings.screen_text.access == ScreenTextAccess::Allowed;
@@ -306,13 +311,43 @@ impl Typing<'_> {
         let reaction = press(&mut app, self.last_key, &self.field);
         let mut answer = self.complete(model, &mut app, reaction)?;
         if self.last_key == Key::Enter {
-            let settled = Self::settle(model, &mut app, &self.typed_field, screen, Preparation::Skip)?;
+            let settled = self.settle(model, &mut app, &self.typed_field, screen, Preparation::Skip)?;
             if let Some(suggestion) = settled.suggestion {
                 answer = self.complete(model, &mut app, suggestion)?;
             }
         }
         let millis = u64::try_from(start.elapsed().as_millis())?;
+        let has_previous_screen = answer
+            .prompt
+            .as_deref()
+            .is_some_and(|prompt| prompt.contains(PREVIOUS_SCREEN_LABEL));
+        if self.uses_previous_app() && !has_previous_screen {
+            bail!("case {} shows no screen of the previous app", self.case.id);
+        }
         Ok((app, KeyRun { answer, millis }))
+    }
+
+    /// Whether the case has a previous app and its screen text is on.
+    fn uses_previous_app(&self) -> bool {
+        self.case.previous_window().is_some() && self.settings.screen_text.previous_app == PreviousAppText::On
+    }
+
+    /// Lets the input settle in the field of the previous app of the case, at the time of its read,
+    /// and then moves the focus to the field of the case. A previous app where suggestions are
+    /// off gets no screen read, so the session of the case reads its window.
+    fn leave_previous_app(&self, model: &mut ModelSession, app: &mut App) -> anyhow::Result<()> {
+        if !self.uses_previous_app() {
+            return Ok(());
+        }
+        let Some((screen, field)) = self.case.previous_read(&self.field) else {
+            return Ok(());
+        };
+        if field.now().is_none() {
+            bail!("case {} has a previous app but no time", self.case.id);
+        }
+        self.settle(model, app, &field, Some(screen), Preparation::Skip)?;
+        app.on_context_lost();
+        Ok(())
     }
 
     /// Returns what the app does after the completion of the request of `reaction`, also after the
@@ -382,7 +417,7 @@ impl Typing<'_> {
     ) -> anyhow::Result<Settled> {
         let screen = self.case.screen.as_ref();
         let (before_key, _) = self.case.last_key()?;
-        let mut settled = Self::settle(model, app, &self.case.field(String::new()), screen, preparation)?;
+        let mut settled = self.settle(model, app, &self.case.field(String::new()), screen, preparation)?;
         let held = self.case.typed_before_session();
         let to_type = before_key
             .strip_prefix(held)
@@ -407,9 +442,9 @@ impl Typing<'_> {
             let field = self.case.field(typed.clone());
             let read = if index == 0 {
                 let work = app.start_session_screen_read(&field);
-                Self::finish(model, app, work, &field, screen, Preparation::Skip)?
+                self.finish(model, app, work, &field, screen, Preparation::Skip)?
             } else if is_pause_after(&typed) {
-                Self::settle(model, app, &field, screen, Preparation::Skip)?
+                self.settle(model, app, &field, screen, Preparation::Skip)?
             } else {
                 continue;
             };
@@ -424,6 +459,7 @@ impl Typing<'_> {
     /// Lets the input settle in `app` with the focus in `field`: gives `screen` to each read of the
     /// screen, and does the `preparation` with each prompt that the app prepares.
     fn settle(
+        &self,
         model: &mut ModelSession,
         app: &mut App,
         field: &CaseField,
@@ -431,12 +467,14 @@ impl Typing<'_> {
         preparation: Preparation,
     ) -> anyhow::Result<Settled> {
         let work = app.on_input_settled(field);
-        Self::finish(model, app, work, field, screen, preparation)
+        self.finish(model, app, work, field, screen, preparation)
     }
 
     /// Does the `work` of `app` and the work after it, with the focus in `field`: gives `screen` to
-    /// each read of the screen, and does the `preparation` with each prompt that the app prepares.
+    /// each read of the screen, the window of the previous app of the case to each read of a
+    /// window, and does the `preparation` with each prompt that the app prepares.
     fn finish(
+        &self,
         model: &mut ModelSession,
         app: &mut App,
         mut work: Option<SettledWork>,
@@ -463,7 +501,7 @@ impl Typing<'_> {
                 SettledWork::ReadAppWindow { read, .. } => app.on_app_window_read(
                     ScreenRead {
                         id: read,
-                        text: None,
+                        text: self.case.previous_window().map(CaseScreen::to_screen_text),
                         cursor: None,
                     },
                     field,
