@@ -23,7 +23,7 @@ use crate::settings_window::languages::LanguagesPane;
 use crate::settings_window::models::{ModelDownload, ModelsPane, percent_argument};
 use crate::settings_window::permissions::permission_row;
 use crate::settings_window::personalization::HISTORY;
-use crate::settings_window::screen_text::SCREEN_TEXT;
+use crate::settings_window::screen_text::screen_text_rows;
 use crate::settings_window::suggestion_model::SuggestionModelState;
 use crate::settings_window::view::{
     Button, ControlId, Permille, Picker, Row, RowIcon, Section, SettingsInput, Switch,
@@ -714,7 +714,9 @@ fn about(context: &SetupContext<'_>) -> StepContent {
     }
 }
 
-/// The step of what suggestions can use. Each switch tells what it gives, so the step has no body.
+/// The step of what suggestions can use: the switches of the earlier writing, the copied text and
+/// the screen text, and the switch of the screen text of the previous app while the screen text is
+/// on. Each switch tells what it gives, so the step has no body.
 fn sources(context: &SetupContext<'_>) -> StepContent {
     let translations = context.translations;
     let switch = |id: &'static str, icon, (label, description): (&str, &str), is_on| {
@@ -730,7 +732,7 @@ fn sources(context: &SetupContext<'_>) -> StepContent {
     let sources = Section {
         heading: None,
         back: None,
-        rows: vec![
+        rows: [
             switch(
                 HISTORY,
                 RowIcon::ClockArrow,
@@ -743,13 +745,10 @@ fn sources(context: &SetupContext<'_>) -> StepContent {
                 ("screen-text-clipboard", "screen-text-clipboard-description"),
                 context.general.settings().clipboard_access == ClipboardAccess::Allowed,
             ),
-            switch(
-                SCREEN_TEXT,
-                RowIcon::Monitor,
-                ("screen-text-switch", "screen-text-switch-description"),
-                context.screen_text.access == ScreenTextAccess::Allowed,
-            ),
-        ],
+        ]
+        .into_iter()
+        .chain(screen_text_rows(context.screen_text, translations))
+        .collect(),
         footer: Some(translations.text("setup-sources-footer")),
     };
     StepContent {

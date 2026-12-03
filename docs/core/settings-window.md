@@ -69,6 +69,10 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 ## Copied and screen text pane
 
 - The Copied and screen text pane (`ScreenTextPane`) has "Use copied text", "Use screen text" (`ScreenTextAccess`), on macOS the note about the permission of the OCR while the switch is on and the permission is missing, and the link "Change settings for each app".
+- "Use screen text from the previous app" (`PreviousAppText`, on by default) follows "Use screen text". It shows only while "Use screen text" is on (`ScreenTextSettings::uses_previous_app`).
+  - While it does not show, it counts as off, but the settings file keeps its value. When the user turns "Use screen text" on again, the switch shows its saved value.
+  - A settings file without the switch turns it on.
+  - The prompt part that it adds is in `docs/core/prompt.md`.
 - The footer tells that TypeAlike reads the copied text and the screen text only on this computer.
 
 ## Writing languages pane
@@ -360,7 +364,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 In the order of `SetupStep`:
 
 1. Welcome: one sentence about what TypeAlike does, the practice of Tab, and the language menu in the footer.
-2. What suggestions can use ("Privacy"): the switches of the earlier writing, the copied text and the screen text (with the description of the Copied and screen text pane), and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike. It comes first because it builds trust, and before the permission step, which asks for the screen capture only while the screen text switch is on.
+2. What suggestions can use ("Privacy"): the switches of the earlier writing, the copied text, the screen text and the screen text from the previous app (with the descriptions of the Copied and screen text pane, and the same rule that shows the last switch only while the screen text switch is on), and below them: TypeAlike uses the internet only to find and download models, to download dictionaries, and to get new versions of TypeAlike. It comes first because it builds trust, and before the permission step, which asks for the screen capture only while the screen text switch is on.
 3. The permissions ("Privacy"), only on an OS that asks for Accessibility: Accessibility, and Screen & System Audio Recording while the screen text switch is on. It comes before the model step, because the screen capture asks to quit TypeAlike, which stops a download.
 4. The model ("Model"), from top to bottom:
    - the backend menu

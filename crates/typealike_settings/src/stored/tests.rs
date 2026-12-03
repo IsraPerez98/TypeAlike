@@ -3,9 +3,9 @@
 use super::*;
 use typealike_core::settings::{
     EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, HistoryAccess, HistoryApp, HistoryScope,
-    IdleTimeout, KeptTexts, PersonalizationSettings, PrivateWindowRule, ReplyWords, ScreenTextAccess,
-    ScreenTextApp, ScreenTextSettings, SpellingSettings, SuggestionApp, SuggestionPlaces, SuggestionSite,
-    WordChoice,
+    IdleTimeout, KeptTexts, PersonalizationSettings, PreviousAppText, PrivateWindowRule, ReplyWords,
+    ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SpellingSettings, SuggestionApp, SuggestionPlaces,
+    SuggestionSite, WordChoice,
 };
 
 fn model_file() -> ModelFile {
@@ -166,8 +166,32 @@ fn screen_text_reads_its_switch_and_its_apps() {
                     is_on: true,
                 },
             ],
+            previous_app: PreviousAppText::On,
         })
     );
+}
+
+#[test]
+fn previous_app_switch_reads_from_its_name() {
+    let names = ["on", "off"];
+
+    let switches = names.map(|name| {
+        let json = format!(r#"{{ "screen_text": {{ "previous_app": "{name}" }} }}"#);
+        parse(&json)
+            .map(|settings| settings.screen_text.previous_app)
+            .ok()
+    });
+
+    assert_eq!(switches, [Some(PreviousAppText::On), Some(PreviousAppText::Off)]);
+}
+
+#[test]
+fn settings_file_without_the_previous_app_switch_turns_it_on() {
+    let json = r#"{ "screen_text": { "access": "allowed", "apps": [] } }"#;
+
+    let previous_app = parse(json).map(|settings| settings.screen_text.previous_app).ok();
+
+    assert_eq!(previous_app, Some(PreviousAppText::On));
 }
 
 #[test]

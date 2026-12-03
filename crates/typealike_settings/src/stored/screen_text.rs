@@ -1,13 +1,14 @@
 //! Converts the screen text settings to and from the format of the settings file.
 
 use serde::{Deserialize, Serialize};
-use typealike_core::settings::{ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
+use typealike_core::settings::{PreviousAppText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub(super) struct StoredScreenText {
     access: StoredScreenTextAccess,
     apps: Vec<StoredScreenTextApp>,
+    previous_app: StoredPreviousAppText,
 }
 
 impl Default for StoredScreenText {
@@ -21,6 +22,13 @@ impl Default for StoredScreenText {
 enum StoredScreenTextAccess {
     Allowed,
     Denied,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum StoredPreviousAppText {
+    Off,
+    On,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -48,7 +56,15 @@ impl From<ScreenTextSettings> for StoredScreenText {
                 is_on: app.is_on,
             })
             .collect();
-        Self { access, apps }
+        let previous_app = match settings.previous_app {
+            PreviousAppText::Off => StoredPreviousAppText::Off,
+            PreviousAppText::On => StoredPreviousAppText::On,
+        };
+        Self {
+            access,
+            apps,
+            previous_app,
+        }
     }
 }
 
@@ -68,6 +84,14 @@ impl From<StoredScreenText> for ScreenTextSettings {
                 is_on: app.is_on,
             })
             .collect();
-        Self { access, apps }
+        let previous_app = match stored.previous_app {
+            StoredPreviousAppText::Off => PreviousAppText::Off,
+            StoredPreviousAppText::On => PreviousAppText::On,
+        };
+        Self {
+            access,
+            apps,
+            previous_app,
+        }
     }
 }

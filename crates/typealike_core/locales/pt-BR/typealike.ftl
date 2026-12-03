@@ -201,13 +201,16 @@ suggestion-places-websites-footer = Quando uma sugestão aparece em um site pela
 suggestion-places-private-windows = Parar em janelas privativas
 suggestion-places-private-windows-description = Em uma janela privativa ou anônima de um navegador, o TypeAlike não mostra sugestões, não lê o texto da tela e não salva nada do que você digita.
 
-## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the screen text switch with its description.
+## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the two screen text switches with their descriptions.
 
 screen-text-title = Texto copiado e da tela
 screen-text-clipboard = Usar o texto copiado
 screen-text-clipboard-description = As sugestões podem usar o texto que você copia. O TypeAlike o lê só enquanto você usa um campo de texto e não o salva.
 screen-text-switch = Usar o texto da tela
 screen-text-switch-description = As sugestões podem usar o texto perto do campo onde você digita, como as últimas mensagens de um chat. Junto com seus textos anteriores, o TypeAlike também salva algumas palavras das mensagens que você responde.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
+screen-text-previous-app = Usar o texto da tela do app anterior
+screen-text-previous-app-description = Quando você troca de app, as sugestões podem usar por alguns minutos o texto da janela do app anterior. O TypeAlike não salva esse texto e nunca lê gerenciadores de senhas, janelas privativas nem janelas de login.
 screen-text-permission = Alguns apps não dão o texto deles ao TypeAlike. Para ler esse texto em uma imagem da janela, o TypeAlike precisa da permissão Gravação do Áudio do Sistema e da Tela.
 screen-text-open-system-settings = Abrir Ajustes do Sistema
 screen-text-footer = O TypeAlike lê o texto copiado e o texto da tela só neste computador.

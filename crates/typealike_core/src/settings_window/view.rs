@@ -155,6 +155,8 @@ pub enum RowIcon {
     CircleArrows,
     /// A closed lock, for the private windows of a web browser.
     Lock,
+    /// Two windows, one behind the other, for the window of the app that the user used before.
+    TwoWindows,
 }
 
 /// Rows that belong together.

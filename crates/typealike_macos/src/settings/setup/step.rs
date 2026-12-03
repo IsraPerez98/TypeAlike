@@ -31,7 +31,7 @@ use crate::settings::{ActionTarget, Binder};
 const CONTENT_INSETS: NSEdgeInsets = NSEdgeInsets {
     top: 8.0,
     left: 40.0,
-    bottom: 28.0,
+    bottom: 16.0,
     right: 40.0,
 };
 const PART_SPACING: CGFloat = 24.0;
@@ -39,10 +39,12 @@ const HERO_SPACING: CGFloat = 16.0;
 const HERO_CAPTION_SPACING: CGFloat = 8.0;
 const CAPTION_SPACING: CGFloat = 4.0;
 const TITLE_SPACING: CGFloat = 8.0;
+/// The room between the title and the rows of a step without a body.
+const TITLE_ROWS_SPACING: CGFloat = 16.0;
 const SECTION_SPACING: CGFloat = 20.0;
 const LARGE_SYMBOL_SIZE: CGFloat = 56.0;
 /// The picture of a step of a chapter, smaller, so the chapter name fits above the title.
-const CHAPTER_SYMBOL_SIZE: CGFloat = 44.0;
+const CHAPTER_SYMBOL_SIZE: CGFloat = 36.0;
 const LARGE_TITLE_SIZE: CGFloat = 26.0;
 const APP_ICON_SIZE: CGFloat = 96.0;
 const WELCOME_HERO_SPACING: CGFloat = 16.0;
@@ -245,7 +247,7 @@ impl StepView {
         let title_spacing = match (view.body.is_some(), is_welcome) {
             (true, true) => WELCOME_TITLE_SPACING,
             (true, false) => TITLE_SPACING,
-            (false, _) => PART_SPACING,
+            (false, _) => TITLE_ROWS_SPACING,
         };
         self.content
             .setCustomSpacing_afterView(title_spacing, &self.title);

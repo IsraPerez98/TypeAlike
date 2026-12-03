@@ -199,13 +199,16 @@ suggestion-places-websites-footer = Quand une suggestion s’affiche pour la pre
 suggestion-places-private-windows = Arrêter dans les fenêtres privées
 suggestion-places-private-windows-description = Dans une fenêtre de navigation privée d’un navigateur web, TypeAlike n’affiche aucune suggestion, ne lit pas le texte de l’écran et n’enregistre rien de ce que vous tapez.
 
-## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the screen text switch with its description.
+## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the two screen text switches with their descriptions.
 
 screen-text-title = Texte copié et texte de l’écran
 screen-text-clipboard = Utiliser le texte copié
 screen-text-clipboard-description = Les suggestions peuvent utiliser le texte que vous copiez. TypeAlike le lit seulement pendant que vous utilisez un champ de texte, et ne l’enregistre pas.
 screen-text-switch = Utiliser le texte de l’écran
 screen-text-switch-description = Les suggestions peuvent utiliser le texte près du champ où vous tapez, comme les derniers messages d’une discussion. Avec vos textes précédents, TypeAlike enregistre aussi quelques mots des messages auxquels vous répondez.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
+screen-text-previous-app = Utiliser le texte de l’écran de l’app précédente
+screen-text-previous-app-description = Quand vous changez d’app, les suggestions peuvent utiliser pendant quelques minutes le texte de la fenêtre précédente. TypeAlike ne l’enregistre pas et ne lit jamais les fenêtres de navigation privée, de connexion ni de gestionnaire de mots de passe.
 screen-text-permission = Certaines apps ne donnent pas leur texte à TypeAlike. Pour lire leur texte dans une image de la fenêtre, TypeAlike a besoin de l’autorisation Enregistrement de l’écran et des sons du système.
 screen-text-open-system-settings = Ouvrir Réglages Système
 screen-text-footer = TypeAlike lit le texte copié et le texte de l’écran uniquement sur cet ordinateur.
