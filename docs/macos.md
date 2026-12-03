@@ -280,6 +280,13 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 
 - The General pane writes the launchd agent `~/Library/LaunchAgents/io.github.israperez98.typealike.plist` (`typealike_macos::LaunchAgent`). It starts the program that wrote it.
 - The autostart switch is on only when the agent starts the program that runs now, and that program is still at its path. An agent from a moved copy or from `cargo run` counts as off.
+- The agent sets `ProcessType` to `Interactive`. launchd throttles the timers of an agent without a process type, so the timers of the caret wait ran late.
+  - Measured on 2026-12-03 on an Apple M5 on AC power, with a test program in a bundle that only runs a 20 ms `NSTimer`, idle in the background (median interval):
+  - Started by LaunchServices (`open`), with or without a menu bar extra: 20.0 to 20.8 ms for more than 9 minutes.
+  - Started by a launchd agent without `ProcessType`: 92 ms in the first minute, then 167 ms. Its scheduling priority was 20, against 46 for the start by LaunchServices.
+  - Started by a launchd agent with `ProcessType` `Interactive`: 27 to 29 ms.
+  - An activity of `NSProcessInfo` (`UserInitiatedAllowingIdleSystemSleep` with `LatencyCritical`) changed none of these intervals. A main thread with the user-interactive QoS, `setpriority` and a foreground task role did not help the launchd start either.
+- When TypeAlike starts, it rewrites an agent of the program that runs now that an older TypeAlike wrote without the process type (`LaunchAgent::update_older_agent`). Such an agent also counts as on. launchd reads the file only when it loads the agent, so the change applies from the next login.
 
 ## Suggestion log
 

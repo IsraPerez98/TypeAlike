@@ -98,6 +98,7 @@ pub(crate) fn run(build: typealike_core::release::Build) -> anyhow::Result<()> {
     let settings = settings_file.load();
     let program = std::env::current_exe().context("no path to the running program")?;
     let launch_agent = typealike_macos::LaunchAgent::new(&home_dir.join(LAUNCH_AGENTS_DIR), &program);
+    launch_agent.update_older_agent();
     let hub = typealike_models::HuggingFace::new(models_dir.clone());
     let runner =
         typealike_llm::LlamaCpp::new(move |file| typealike_models::stored_path(&models_dir, file), None);
