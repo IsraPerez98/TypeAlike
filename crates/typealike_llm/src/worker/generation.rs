@@ -1,7 +1,7 @@
 //! What a completion takes and gives. It has the decoder, the limits, the progress and the healed
 //! text. It also has the state of each step and the added tokens with their text.
 
-use std::{iter, str};
+use std::str;
 
 use llama_cpp_2::token::LlamaToken;
 use llama_cpp_2::token_type::{LlamaTokenAttr, LlamaTokenAttrs};
@@ -483,14 +483,18 @@ impl<'text> Generation<'text> {
         limits.sentence_end == SentenceEnd::Continue && limits.line_after.is_empty() && !self.has_added_word()
     }
 
-    /// Whether the written text starts a word: it has a character that is not whitespace after
-    /// whitespace, or at its start after a healed text that is empty or ends with whitespace.
+    /// Whether the written text starts a word: a run without whitespace that holds a letter or a
+    /// digit of any script, after whitespace, or at its start after a healed text that is empty or
+    /// ends with whitespace. Thus a code fence, a rule of signs such as "---", or an emoji alone is
+    /// no word.
     fn has_added_word(&self) -> bool {
-        let before_written = self.healing.text.last().copied().unwrap_or(b'\n');
-        iter::once(before_written)
-            .chain(self.written.iter().copied())
-            .zip(&self.written)
-            .any(|(previous, byte)| previous.is_ascii_whitespace() && !byte.is_ascii_whitespace())
+        let starts_after_whitespace = self.healing.text.last().is_none_or(u8::is_ascii_whitespace);
+        let written = String::from_utf8_lossy(&self.written);
+        let typed_word_end = usize::from(!starts_after_whitespace);
+        written
+            .split(char::is_whitespace)
+            .skip(typed_word_end)
+            .any(|run| run.chars().any(char::is_alphanumeric))
     }
 
     /// Whether the healed text ends with a typed space, and the added tokens wrote only whitespace
@@ -1174,6 +1178,34 @@ mod tests {
         let choices = cases.map(|(healed, added)| choose_after(healed, added, &scores, limits(16, None)));
 
         assert_eq!(choices.map(token_of), [Some(SOON), Some(SOON)]);
+    }
+
+    #[test]
+    fn only_a_run_with_a_letter_or_a_digit_is_an_added_word() {
+        let cases = [
+            (&b""[..], &b"```"[..], false),
+            (b"", b"---", false),
+            (b"", b"- [", false),
+            (b"", "🙂".as_bytes(), false),
+            (b"", b"\xF0\x9F", false),
+            (b"", b"- Milk", true),
+            (b"", b"3.", true),
+            (b" ", "¿Qué".as_bytes(), true),
+            (b"", "Привет".as_bytes(), true),
+            (b"", "明天".as_bytes(), true),
+            (b" hel", b"lo", false),
+            (b" hel", b"lo world", true),
+        ];
+
+        let added_words = cases.map(|(healed, written, _)| {
+            let pieces = TokenPieces::from_texts(&[]);
+            let mut generation = Generation::new(&pieces, healing(healed));
+            let piece = [healed, written].concat();
+            generation.add_token(LlamaToken(1), &piece, -1.0, &[], limits(16, None));
+            !generation.is_before_first_added_word(limits(16, None))
+        });
+
+        assert_eq!(added_words, cases.map(|(_, _, is_word)| is_word));
     }
 
     #[test]
