@@ -31,7 +31,7 @@ use typealike_core::desktop::{
     ScreenPixels, ScreenRect, ScreenText,
 };
 
-use crate::accessibility::{self, ROLE_ATTRIBUTE, WEB_AREA_ROLE, WINDOW_ATTRIBUTE, WINDOW_ROLE};
+use crate::accessibility::{self, ROLE_ATTRIBUTE, WEB_AREA_ROLE, WINDOW_ROLE};
 use crate::energy_saver;
 use crate::focus::{self, FocusedField};
 use crate::geometry::{contains, intersection, moved_by, screen_rect};
@@ -489,9 +489,9 @@ struct FieldWindow {
 
 impl FieldWindow {
     fn of(field: &FocusedField, area: OcrArea) -> Self {
-        let window = accessibility::copy_element(&field.element, WINDOW_ATTRIBUTE);
         Self {
-            visible_part: window
+            visible_part: field
+                .window
                 .as_deref()
                 .and_then(accessibility::frame)
                 .and_then(|window| intersection(field.frame, window))

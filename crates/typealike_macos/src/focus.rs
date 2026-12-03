@@ -12,9 +12,9 @@ use typealike_core::controller::FocusChange;
 use typealike_core::desktop::{Field, Surroundings};
 
 use crate::accessibility::{
-    FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, bound_queries,
-    can_focused_element_hide_text, copy_element, copy_string, frame, is_focused_control, is_same,
-    is_search_field, is_secure_text, selected_range,
+    FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, WINDOW_ATTRIBUTE,
+    bound_queries, can_focused_element_hide_text, copy_element, copy_string, frame, is_focused_control,
+    is_same, is_search_field, is_secure_text, selected_range,
 };
 pub(crate) use crate::focus::caret::{FontFace, TextStyle};
 use crate::focus::caret::{caret_bounds, is_terminal_input, terminal_screen_frame, text_style};
@@ -328,6 +328,9 @@ pub(crate) struct FocusedField {
     /// screen are then its text.
     pub(crate) shows_text_only_on_screen: bool,
     pub(crate) window_title: Option<String>,
+    /// The window of the field, else the focused window of its app. The text view of some apps,
+    /// as Telegram, gives no window.
+    pub(crate) window: Option<CFRetained<AXUIElement>>,
 }
 
 /// Returns the focused field of the app of `process`, or `None` for a password field.
@@ -345,6 +348,8 @@ pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
         caret: caret_bounds(&element),
         shows_text_only_on_screen: shows_text_only_on_screen(&element, app_id.as_deref()),
         window_title: window_title(Some(&element), Some(&app)),
+        window: copy_element(&element, WINDOW_ATTRIBUTE)
+            .or_else(|| copy_element(&app, FOCUSED_WINDOW_ATTRIBUTE)),
         element,
     })
 }

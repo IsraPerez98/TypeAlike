@@ -16,9 +16,7 @@ use typealike_core::desktop::{
 };
 use typealike_core::diagnostics::Operation;
 
-use crate::accessibility::{
-    self, ROLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ATTRIBUTE, WINDOW_ROLE, children, is_same, parent,
-};
+use crate::accessibility::{self, ROLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ROLE, children, is_same, parent};
 use crate::focus::focused_field;
 use crate::geometry::screen_rect;
 use crate::ocr::{self, Ocr};
@@ -132,33 +130,39 @@ fn answer_reads(requests: &mpsc::Receiver<ScreenRequest>, deliver: &DeliverySink
 /// field.
 fn read_screen_text(process: i32) -> Option<ScreenText> {
     let field = focused_field(process)?;
-    let window = accessibility::copy_element(&field.element, WINDOW_ATTRIBUTE)?;
-    let visible = accessibility::frame(&window)?;
+    let window = field.window.as_deref()?;
+    let visible = accessibility::frame(window)?;
     Some(ScreenText {
-        lines: nearby_static_texts(&field.element, visible),
+        lines: nearby_static_texts(&field.element, window, visible),
         caret: field.caret.map(screen_rect),
         field: screen_rect(field.frame),
     })
 }
 
-/// Collects the visible static texts of the window of `focused`, from the elements nearest to it
-/// in the tree outward, up to [`MAX_ELEMENTS`] elements.
-fn nearby_static_texts(focused: &AXUIElement, visible: CGRect) -> Vec<ScreenLine> {
+/// Collects the visible static texts of `window`, the window of `focused`, from the elements
+/// nearest to `focused` in the tree outward, up to [`MAX_ELEMENTS`] elements. When the parents of
+/// `focused` end before the walk gets to the window, the walk then reads the rest of the window.
+fn nearby_static_texts(focused: &AXUIElement, window: &AXUIElement, visible: CGRect) -> Vec<ScreenLine> {
     let mut walk = Walk::new(visible);
     let mut child = focused.retain();
+    let mut has_read_window = false;
     while let Some(parent) = parent(&child) {
         for sibling in children(&parent)
             .into_iter()
             .filter(|sibling| !is_same(sibling, &child))
         {
+            has_read_window |= is_same(&sibling, window);
             walk.visit(sibling);
         }
-        let is_window = accessibility::copy_string(&parent, ROLE_ATTRIBUTE).as_deref() == Some(WINDOW_ROLE);
-        if is_window || walk.elements_left == 0 {
-            break;
+        has_read_window |=
+            accessibility::copy_string(&parent, ROLE_ATTRIBUTE).as_deref() == Some(WINDOW_ROLE);
+        if has_read_window || walk.elements_left == 0 {
+            return walk.lines;
         }
         child = parent;
     }
+    walk.skipped = Some(child);
+    walk.visit(window.retain());
     walk.lines
 }
 
@@ -170,6 +174,8 @@ struct Walk {
     /// The parent that holds each parent of the walk, by the number of the parent.
     enclosing: Vec<Option<Parent>>,
     last_run: Option<LastRun>,
+    /// The element whose part of the tree the walk read before, and skips.
+    skipped: Option<CFRetained<AXUIElement>>,
 }
 
 /// The number of an element whose children a walk looks at. The static texts of one paragraph
@@ -193,6 +199,7 @@ impl Walk {
             lines: Vec::new(),
             enclosing: Vec::new(),
             last_run: None,
+            skipped: None,
         }
     }
 
@@ -204,6 +211,13 @@ impl Walk {
                 return;
             };
             self.elements_left = left;
+            if self
+                .skipped
+                .as_deref()
+                .is_some_and(|skipped| is_same(skipped, &element))
+            {
+                continue;
+            }
             let frame = accessibility::frame(&element);
             if frame.is_some_and(|frame| !is_visible(frame, self.visible)) {
                 continue;
