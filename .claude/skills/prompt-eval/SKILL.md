@@ -114,7 +114,7 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
 
 - `cases/tuning.jsonl`: the set of the command above.
 - `cases/chat.jsonl` has one or two characters in chats, emails and documents. Run it also with `--notes`.
-- `cases/new_line.jsonl` has cases that end with Enter (a case with a line break at the end of `before`, or with `before_enter`). Run it with `--name "Sara Novak"`.
+- `cases/new_line.jsonl` has cases that end with Enter (a case with a line break at the end of `before`, or with `before_enter`). Run it with `--name "Sara Novak"`. Its `chat-break-` and `note-break-` cases are chats and notes just after a typed line break. Run it also with `--length long --sentence-stop off` for a change to the first added word.
 - `cases/mid_line.jsonl` has cases with text after the caret on its line. There `next` is all the text up to that text, and each word of a suggestion after `next` is wrong. Run it for a change to the text after the caret or to the filters of a suggestion.
 - `cases/recall.jsonl` has cases in English and Spanish with a fact on the screen or on the clipboard.
   - In the `use` cases, the next word needs that fact (a name, a time, a place, a code or a number).
