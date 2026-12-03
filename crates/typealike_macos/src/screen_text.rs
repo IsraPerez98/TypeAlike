@@ -1,10 +1,12 @@
 //! Reads the text near the focused field: the static text of the Accessibility (AX) tree of the
-//! focused window, or the text that OCR recognizes in a capture of the window (`ocr`). A large
-//! window takes long to read, so the reads run one at a time on a queue with a low priority, and
-//! each answer comes back to the main thread as a delivery.
+//! focused window, or the text that OCR recognizes in a capture of the window (`ocr`). It also
+//! reads the front window of an app without the focus. A large window takes long to read, so the
+//! reads run one at a time on a queue with a low priority, and each answer comes back to the main
+//! thread as a delivery.
 
+use std::iter;
 use std::sync::mpsc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::rc::autoreleasepool;
@@ -12,18 +14,26 @@ use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{CFRetained, CGFloat, CGRect, Type};
 use typealike_core::controller::{Delivery, DeliverySink};
 use typealike_core::desktop::{
-    Confidence, ReadArea, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, ScreenText,
+    AppWindow, Confidence, ReadArea, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
+    ScreenText, TreeRead,
 };
 use typealike_core::diagnostics::Operation;
 
-use crate::accessibility::{self, ROLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ROLE, children, is_same, parent};
-use crate::focus::focused_field;
+use crate::accessibility::{
+    self, ROLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ROLE, children, is_same, is_secure_text, parent,
+};
+use crate::focus::{self, FrontWindow, focused_field};
 use crate::geometry::screen_rect;
 use crate::ocr::{self, Ocr};
 use crate::operation_clock::OperationClock;
 
 const STATIC_TEXT_ROLE: &str = "AXStaticText";
 const IMAGE_ROLE: &str = "AXImage";
+const TEXT_FIELD_ROLE: &str = "AXTextField";
+/// The source of the read of the tree of the window of an app without the focus.
+const WINDOW_TREE_READ: ScreenSource = ScreenSource::Accessibility(TreeRead {
+    area: ReadArea::Window,
+});
 /// The most elements that one read looks at, so that the read of a large window ends soon.
 const MAX_ELEMENTS: usize = 2000;
 /// The least height of a static text that shows, in points. Chrome gives a static text that
@@ -43,9 +53,19 @@ pub(crate) struct ScreenTextReader {
 /// A read that core asked for.
 struct ScreenRequest {
     read: ScreenReadId,
-    source: ScreenSource,
-    process: Option<i32>,
+    target: ReadTarget,
     requested: Instant,
+}
+
+/// What a read reads.
+enum ReadTarget {
+    /// The focused field of the app of `process` from `source`.
+    FocusedField {
+        source: ScreenSource,
+        process: Option<i32>,
+    },
+    /// The front window of the app of `process`, which does not have the focus.
+    AppWindow { window: AppWindow, process: i32 },
 }
 
 impl ScreenTextReader {
@@ -63,10 +83,20 @@ impl ScreenTextReader {
     /// The answer has the id `read`, and has no text when no app has the focus.
     pub(crate) fn read(&self, read: ScreenReadId, source: ScreenSource, process: Option<i32>) {
         tracing::debug!(?read, ?source, "screen read requested");
+        self.send(read, ReadTarget::FocusedField { source, process });
+    }
+
+    /// Reads the text of `window`, the front window of the app of `process`, which does not have
+    /// the focus. The answer has the id `read`.
+    pub(crate) fn read_app_window(&self, read: ScreenReadId, window: AppWindow, process: i32) {
+        tracing::debug!(?read, ocr = ?window.ocr, "app window read requested");
+        self.send(read, ReadTarget::AppWindow { window, process });
+    }
+
+    fn send(&self, read: ScreenReadId, target: ReadTarget) {
         let request = ScreenRequest {
             read,
-            source,
-            process,
+            target,
             requested: Instant::now(),
         };
         if self.requests.send(request).is_err() {
@@ -76,53 +106,164 @@ impl ScreenTextReader {
 }
 
 /// Answers the reads until the reader drops. Of the reads that wait together, only the newest
-/// gets an answer, because core uses only the newest. The queue block never returns, so each read
-/// drains its own autorelease pool.
+/// read of the focused field and the newest read of a window of another app get an answer
+/// ([`newest_of_each_target`]). The queue block never returns, so each read drains its own
+/// autorelease pool.
 fn answer_reads(requests: &mpsc::Receiver<ScreenRequest>, deliver: &DeliverySink, clock: &OperationClock) {
     let mut ocr = Ocr::new();
     while let Ok(oldest) = requests.recv() {
-        let newest = requests.try_iter().last().unwrap_or(oldest);
-        let started = Instant::now();
-        let (text, cursor) = clock.time(Operation::ScreenRead, || {
-            autoreleasepool(|_| {
-                #[cfg(feature = "suggestion-log")]
-                let _read = tracing::info_span!(
-                    target: typealike_core::SUGGESTION_LOG_TARGET,
-                    "screen read",
-                    read = ?newest.read
-                )
-                .entered();
-                newest
-                    .process
-                    .map_or((None, None), |process| match newest.source {
-                        ScreenSource::Accessibility(tree) => (read_screen_text(process, tree.area), None),
-                        ScreenSource::Ocr(ocr_read) => ocr.read(process, ocr_read),
-                        ScreenSource::Cursor => (None, ocr::look_at_cursor(process)),
-                    })
-            })
-        });
-        tracing::debug!(
-            read = ?newest.read,
-            source = ?newest.source,
-            waited = ?started - newest.requested,
-            duration = ?started.elapsed(),
-            lines = text.as_ref().map(|text| text.lines.len()),
-            cursor_blocks = cursor.as_ref().map(|look| look.blocks.len()),
-            "screen read answered"
-        );
-        let answer = ScreenRead {
-            id: newest.read,
-            text,
-            cursor,
-        };
-        #[cfg(feature = "suggestion-log")]
-        crate::suggestion_log::screen_read(
-            &answer,
-            newest.source,
-            started - newest.requested,
-            started.elapsed(),
-        );
-        deliver(Delivery::Screen(answer));
+        for request in newest_of_each_target(iter::once(oldest).chain(requests.try_iter())) {
+            let started = Instant::now();
+            let waited = started - request.requested;
+            let answer = clock.time(Operation::ScreenRead, || {
+                autoreleasepool(|_| match request.target {
+                    ReadTarget::FocusedField { source, process } => {
+                        answer_field_read(request.read, source, process, waited, &mut ocr)
+                    }
+                    ReadTarget::AppWindow { window, process } => {
+                        answer_app_window_read(request.read, &window, process, waited, &mut ocr)
+                    }
+                })
+            });
+            deliver(Delivery::Screen(answer));
+        }
+    }
+}
+
+/// The newest of `requests` that reads the focused field, then the newest that reads a window of
+/// another app. Core uses only the newest read of each.
+fn newest_of_each_target(
+    requests: impl Iterator<Item = ScreenRequest>,
+) -> impl Iterator<Item = ScreenRequest> {
+    let (window_reads, field_reads): (Vec<_>, Vec<_>) =
+        requests.partition(|request| matches!(request.target, ReadTarget::AppWindow { .. }));
+    field_reads
+        .into_iter()
+        .last()
+        .into_iter()
+        .chain(window_reads.into_iter().last())
+}
+
+/// Answers the read `read` of the focused field of the app of `process` from `source`, which
+/// waited `waited` in the queue.
+fn answer_field_read(
+    read: ScreenReadId,
+    source: ScreenSource,
+    process: Option<i32>,
+    waited: Duration,
+    ocr: &mut Ocr,
+) -> ScreenRead {
+    let started = Instant::now();
+    #[cfg(feature = "suggestion-log")]
+    let _read =
+        tracing::info_span!(target: typealike_core::SUGGESTION_LOG_TARGET, "screen read", read = ?read)
+            .entered();
+    let (text, cursor) = process.map_or((None, None), |process| match source {
+        ScreenSource::Accessibility(tree) => (read_screen_text(process, tree.area), None),
+        ScreenSource::Ocr(ocr_read) => ocr.read(process, ocr_read),
+        ScreenSource::Cursor => (None, ocr::look_at_cursor(process)),
+    });
+    tracing::debug!(
+        ?read,
+        ?source,
+        ?waited,
+        duration = ?started.elapsed(),
+        lines = text.as_ref().map(|text| text.lines.len()),
+        cursor_blocks = cursor.as_ref().map(|look| look.blocks.len()),
+        "screen read answered"
+    );
+    let answer = ScreenRead {
+        id: read,
+        text,
+        cursor,
+    };
+    #[cfg(feature = "suggestion-log")]
+    crate::suggestion_log::screen_read(&answer, source, waited, started.elapsed());
+    answer
+}
+
+/// Answers the read `read` of `window`, the front window of the app of `process`, which waited
+/// `waited` in the queue. The logs get only the counts of its lines and words, never its text.
+fn answer_app_window_read(
+    read: ScreenReadId,
+    window: &AppWindow,
+    process: i32,
+    waited: Duration,
+    ocr: &mut Ocr,
+) -> ScreenRead {
+    let started = Instant::now();
+    #[cfg(feature = "suggestion-log")]
+    let _read =
+        tracing::info_span!(target: typealike_core::SUGGESTION_LOG_TARGET, "app window read", read = ?read)
+            .entered();
+    let (text, source) = read_app_window(process, window, ocr);
+    let lines = text.as_ref().map(|text| text.lines.len());
+    let words = text.as_ref().map(word_count);
+    tracing::debug!(
+        ?read,
+        ?source,
+        ?waited,
+        duration = ?started.elapsed(),
+        lines,
+        words,
+        "app window read answered"
+    );
+    #[cfg(feature = "suggestion-log")]
+    tracing::info!(
+        target: typealike_core::SUGGESTION_LOG_TARGET,
+        ?read,
+        ?source,
+        waited_ms = waited.as_secs_f64() * 1000.0,
+        duration_ms = started.elapsed().as_secs_f64() * 1000.0,
+        lines,
+        words,
+        "read the window of the previous app"
+    );
+    ScreenRead {
+        id: read,
+        text,
+        cursor: None,
+    }
+}
+
+/// The number of words in the lines of `text`.
+fn word_count(text: &ScreenText) -> usize {
+    text.lines
+        .iter()
+        .map(|line| line.text.split_whitespace().count())
+        .sum()
+}
+
+/// Reads the text of `target`, the front window of the app of `process`, and tells its source: the
+/// static texts of the tree of the window, then the OCR of the window when they hold too few words
+/// ([`AppWindow::ocr_after`]). When the OCR gives no text, the text of the tree stays. No text for
+/// a password field or a minimized window ([`focus::front_window`]).
+fn read_app_window(process: i32, target: &AppWindow, ocr: &mut Ocr) -> (Option<ScreenText>, ScreenSource) {
+    let Some(window) = focus::front_window(process) else {
+        return (None, WINDOW_TREE_READ);
+    };
+    let tree = Some(window_tree_text(&window));
+    let Some(ocr_read) = target.ocr_after(tree.as_ref()) else {
+        return (tree, WINDOW_TREE_READ);
+    };
+    let text = ocr.read_window(process, &window, ocr_read).or(tree);
+    (text, ScreenSource::Ocr(ocr_read))
+}
+
+/// Reads the visible static texts of `window`, from its focused element outward when it has one.
+fn window_tree_text(window: &FrontWindow) -> ScreenText {
+    let lines = window.focused.as_deref().map_or_else(
+        || {
+            let mut walk = Walk::new(window.frame);
+            walk.visit(window.window.retain());
+            walk.lines
+        },
+        |focused| nearby_static_texts(focused, &window.window, window.frame),
+    );
+    ScreenText {
+        lines,
+        caret: None,
+        field: screen_rect(window.field),
     }
 }
 
@@ -224,6 +365,9 @@ impl Walk {
                 continue;
             }
             let role = accessibility::copy_string(&element, ROLE_ATTRIBUTE);
+            if role.as_deref() == Some(TEXT_FIELD_ROLE) && is_secure_text(&element) {
+                continue;
+            }
             if role.as_deref() == Some(STATIC_TEXT_ROLE) {
                 if let Some(frame) = frame.filter(is_high_enough_to_show)
                     && let Some(text) = accessibility::copy_string(&element, VALUE_ATTRIBUTE)
@@ -338,6 +482,59 @@ fn is_visible(frame: CGRect, visible: CGRect) -> bool {
 mod tests {
     use super::*;
     use crate::geometry::frame;
+
+    /// A read of the focused field of the app of `process`.
+    fn field_read(process: i32) -> ScreenRequest {
+        ScreenRequest {
+            read: ScreenReadId::default(),
+            target: ReadTarget::FocusedField {
+                source: WINDOW_TREE_READ,
+                process: Some(process),
+            },
+            requested: Instant::now(),
+        }
+    }
+
+    /// A read of the front window of the app of `process`.
+    fn window_read(process: i32) -> ScreenRequest {
+        ScreenRequest {
+            read: ScreenReadId::default(),
+            target: ReadTarget::AppWindow {
+                window: AppWindow {
+                    app_id: "com.apple.TextEdit".to_owned(),
+                    ocr: None,
+                },
+                process,
+            },
+            requested: Instant::now(),
+        }
+    }
+
+    /// The process of each read of `requests`, and whether it reads a window of another app.
+    fn targets_of(requests: impl Iterator<Item = ScreenRequest>) -> Vec<(Option<i32>, bool)> {
+        requests
+            .map(|request| match request.target {
+                ReadTarget::FocusedField { process, .. } => (process, false),
+                ReadTarget::AppWindow { process, .. } => (Some(process), true),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn waiting_reads_answer_the_newest_field_read_then_the_newest_window_read() {
+        let waiting = [field_read(1), window_read(2), field_read(3), window_read(4)];
+
+        let answered = targets_of(newest_of_each_target(waiting.into_iter()));
+
+        assert_eq!(answered, [(Some(3), false), (Some(4), true)]);
+    }
+
+    #[test]
+    fn window_read_waiting_alone_gets_its_answer() {
+        let answered = targets_of(newest_of_each_target([window_read(5)].into_iter()));
+
+        assert_eq!(answered, [(Some(5), true)]);
+    }
 
     #[test]
     fn element_that_overlaps_the_window_is_visible() {

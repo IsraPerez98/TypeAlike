@@ -16,6 +16,8 @@ use objc2_core_foundation::{
 
 pub(crate) const FOCUSED_ELEMENT_ATTRIBUTE: &str = "AXFocusedUIElement";
 pub(crate) const FOCUSED_WINDOW_ATTRIBUTE: &str = "AXFocusedWindow";
+pub(crate) const MAIN_WINDOW_ATTRIBUTE: &str = "AXMainWindow";
+pub(crate) const MINIMIZED_ATTRIBUTE: &str = "AXMinimized";
 pub(crate) const SUBROLE_ATTRIBUTE: &str = "AXSubrole";
 const SECURE_TEXT_FIELD_SUBROLE: &str = "AXSecureTextField";
 const SEARCH_FIELD_SUBROLE: &str = "AXSearchField";
@@ -184,6 +186,13 @@ pub(crate) fn copy_string(element: &AXUIElement, attribute: &'static str) -> Opt
         .downcast::<CFString>()
         .ok()
         .map(|text| text.to_string())
+}
+
+pub(crate) fn copy_bool(element: &AXUIElement, attribute: &'static str) -> Option<bool> {
+    copy_attribute(element, attribute)?
+        .downcast::<CFBoolean>()
+        .ok()
+        .map(|value| value.as_bool())
 }
 
 pub(crate) fn copy_element(

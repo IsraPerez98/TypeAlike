@@ -3,7 +3,8 @@
 use super::harness::{Call, Harness};
 use crate::controller::{AppWindowRead, Delivery, FocusChange, SCREEN_READ_DEADLINE, Timer};
 use crate::desktop::{
-    AppWindow, Confidence, Field, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenText, Timestamp,
+    AppWindow, Confidence, Field, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenLine, ScreenRead,
+    ScreenReadId, ScreenRect, ScreenText, Timestamp,
 };
 use crate::inference::InferenceRequest;
 use crate::key::Key;
@@ -108,6 +109,7 @@ fn app_window_read(harness: &mut Harness) -> ScreenReadId {
 fn sheet_window() -> AppWindow {
     AppWindow {
         app_id: SHEET_APP.to_owned(),
+        ocr: None,
     }
 }
 
@@ -248,6 +250,51 @@ fn move_to_another_app_after_an_unanswered_window_read_reads_the_window_again() 
     settle_in_mail(&mut harness);
 
     assert_eq!(windows_read(&mut harness), [sheet_window()]);
+}
+
+/// A screen of Mail whose lines hold enough words that its read needs no OCR.
+fn wordy_mail_screen() -> ScreenText {
+    let message = "Hi Owen, the spring meetup moved to Harbor Hall at Pier 7 on Friday at six. \
+        Please bring the printed badges, the guest list, the two banners and the extra chairs \
+        from the storage room, and tell Sara Novak when the van leaves the office.";
+    ScreenText {
+        lines: vec![ScreenLine {
+            text: message.to_owned(),
+            ..sheet_screen().lines[0].clone()
+        }],
+        ..sheet_screen()
+    }
+}
+
+#[test]
+fn window_read_runs_an_ocr_only_when_the_ocr_reads_at_once() {
+    let window_ocr = Some(OcrRead {
+        area: ReadArea::Window,
+    });
+    let cases = [
+        (OcrAvailability::Ready, OcrStart::Immediate, window_ocr),
+        (OcrAvailability::NotPermitted, OcrStart::Immediate, None),
+        (OcrAvailability::Ready, OcrStart::AfterWarmUp, None),
+    ];
+
+    let windows = cases.map(|(availability, start, _)| {
+        let mut harness = harness(Settings::default());
+        harness.shell.ocr = availability;
+        harness.shell.ocr_start = start;
+        settle_in_sheet(&mut harness);
+        move_focus_to(&mut harness, MAIL_APP, "Mail");
+        let read = harness.settle_input_to_read_screen();
+        answer_screen(&mut harness, read, wordy_mail_screen());
+        windows_read(&mut harness)
+    });
+
+    assert_eq!(
+        windows,
+        cases.map(|(.., ocr)| vec![AppWindow {
+            ocr,
+            ..sheet_window()
+        }])
+    );
 }
 
 #[test]

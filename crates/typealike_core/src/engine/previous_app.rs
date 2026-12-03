@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use crate::desktop::{
-    AppWindow, Desktop, Field, ScreenRead, ScreenReadId, ScreenText, Surroundings, Timestamp,
+    AppWindow, Desktop, Field, OcrRead, ScreenRead, ScreenReadId, ScreenText, Surroundings, Timestamp,
 };
 use crate::inference::TokenCount;
 use crate::place;
@@ -183,10 +183,11 @@ impl Engine {
     /// each move to another app, and only when the user left that app at most
     /// [`MAX_PREVIOUS_SCREEN_AGE`] ago, the screen text of the previous app is on there, its window
     /// was not private, the user typed no secret there, and no read of it came after the focus
-    /// came to it.
+    /// came to it. The read can use `ocr` after the read of the tree ([`AppWindow::ocr_after`]).
     pub(crate) fn start_app_window_read(
         &mut self,
         desktop: &dyn Desktop,
+        ocr: Option<OcrRead>,
     ) -> Option<(ScreenReadId, AppWindow)> {
         let now = desktop.now()?;
         let app_id = desktop.surroundings().app_id?;
@@ -218,6 +219,7 @@ impl Engine {
             read,
             AppWindow {
                 app_id: left.app_id.clone(),
+                ocr,
             },
         ))
     }

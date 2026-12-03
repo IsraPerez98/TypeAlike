@@ -264,6 +264,20 @@ pub struct TreeRead {
 pub struct AppWindow {
     /// The id of the app, as [`Surroundings::app_id`] gives it.
     pub app_id: String,
+    /// How the platform reads the window with OCR after the read of its accessibility tree
+    /// ([`AppWindow::ocr_after`]), or `None` when the OCR cannot read now.
+    pub ocr: Option<OcrRead>,
+}
+
+impl AppWindow {
+    /// The OCR that the read of the window runs after the read of its accessibility tree gave
+    /// `tree`: [`AppWindow::ocr`] when the lines of `tree` that the prompt can keep hold too few
+    /// words, as for a read of the focused window. `None` when they hold enough words.
+    #[must_use]
+    pub fn ocr_after(&self, tree: Option<&ScreenText>) -> Option<OcrRead> {
+        self.ocr
+            .filter(|_| !tree.is_some_and(crate::screen::has_enough_window_words))
+    }
 }
 
 /// How the platform reads the screen with OCR.
@@ -617,6 +631,48 @@ mod tests {
         let seen = looks.map(|(selected, line, below, _)| AfterCaret::seen_on_line(selected, line, below));
 
         assert_eq!(seen, looks.map(|(.., expected)| expected));
+    }
+
+    /// A screen with one line of `words` words of text above its field.
+    fn screen_of_words(words: usize) -> ScreenText {
+        let rect = |top| ScreenRect {
+            left: 0,
+            top,
+            right: 900,
+            bottom: top + 20,
+        };
+        ScreenText {
+            lines: vec![ScreenLine {
+                text: vec!["invoice"; words].join(" "),
+                confidence: Confidence::CERTAIN,
+                frame: rect(100),
+            }],
+            caret: None,
+            field: rect(300),
+        }
+    }
+
+    #[test]
+    fn window_read_runs_its_ocr_when_the_tree_gives_too_few_words() {
+        let window = |ocr| AppWindow {
+            app_id: "com.apple.iWork.Numbers".to_owned(),
+            ocr,
+        };
+        let ocr = Some(OcrRead {
+            area: ReadArea::Window,
+        });
+        let cases = [
+            (window(ocr), None, ocr),
+            (window(ocr), Some(screen_of_words(39)), ocr),
+            (window(ocr), Some(screen_of_words(40)), None),
+            (window(None), None, None),
+        ];
+
+        let ocrs = cases
+            .each_ref()
+            .map(|(window, tree, _)| window.ocr_after(tree.as_ref()));
+
+        assert_eq!(ocrs, cases.map(|(.., expected)| expected));
     }
 
     #[test]

@@ -16,7 +16,8 @@ use field_place::{FieldPlace, ReadField};
 
 use crate::desktop::{
     AfterCaret, AppWindow, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow,
-    OcrAvailability, OcrRead, OcrStart, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, TreeRead,
+    OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
+    TreeRead,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{Engine, HidingRule, MirrorAnchor, Reaction, ScreenAnswer};
@@ -657,12 +658,18 @@ impl App {
 
     /// Returns the read of the window of the app that the user left, for the session that a
     /// preparation starts in the focused field of `desktop`, when the engine starts one. Else it
-    /// returns that preparation.
+    /// returns that preparation. The read can use the OCR of the whole window when the OCR reads
+    /// at once.
     fn read_app_window_or_prepare(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
         let starts_session =
             !self.engine.has_session() && self.is_preparation_due(desktop) && !self.waits_for_text_request();
-        if starts_session && let Some((read, window)) = self.engine.start_app_window_read(desktop) {
-            return Some(SettledWork::ReadAppWindow { read, window });
+        if starts_session {
+            let ocr = self.reads_ocr_at_once(desktop).then_some(OcrRead {
+                area: ReadArea::Window,
+            });
+            if let Some((read, window)) = self.engine.start_app_window_read(desktop, ocr) {
+                return Some(SettledWork::ReadAppWindow { read, window });
+            }
         }
         self.prepare_on_focus(desktop).map(SettledWork::Prepare)
     }
@@ -751,19 +758,24 @@ impl App {
     fn screen_source(&self, desktop: &dyn Desktop) -> ScreenSource {
         let surroundings = desktop.surroundings();
         let area = screen::read_area(&surroundings);
-        let is_ocr_warm = match desktop.ocr_start() {
-            OcrStart::Immediate => true,
-            OcrStart::AfterWarmUp => self.ocr_warm_up == OcrWarmUp::Ended,
-        };
-        let reads_ocr_at_once = surroundings.shows_text_only_on_screen
-            && is_ocr_warm
-            && desktop.ocr_availability() == OcrAvailability::Ready
+        let is_ocr_first = surroundings.shows_text_only_on_screen
+            && self.reads_ocr_at_once(desktop)
             && self.is_screen_read_active(desktop);
-        if reads_ocr_at_once {
+        if is_ocr_first {
             ScreenSource::Ocr(OcrRead { area })
         } else {
             ScreenSource::Accessibility(TreeRead { area })
         }
+    }
+
+    /// Whether `desktop` can read the screen with OCR now, and without a wait for the load of its
+    /// model: with no warm-up, or after its warm-up.
+    fn reads_ocr_at_once(&self, desktop: &dyn Desktop) -> bool {
+        let is_ocr_warm = match desktop.ocr_start() {
+            OcrStart::Immediate => true,
+            OcrStart::AfterWarmUp => self.ocr_warm_up == OcrWarmUp::Ended,
+        };
+        is_ocr_warm && desktop.ocr_availability() == OcrAvailability::Ready
     }
 
     /// The app where the user types now, when it has an id. The first key in a field starts the
