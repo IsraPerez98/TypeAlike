@@ -345,7 +345,7 @@ pub(crate) fn gives_no_caret(app_id: &str) -> bool {
 
 /// Reads the title of `window`. For a window of another process, the system reads the title
 /// itself and sends no message to that process.
-fn window_title(window: HWND) -> Option<String> {
+pub(crate) fn window_title(window: HWND) -> Option<String> {
     let mut units = [0_u16; MAX_WINDOW_TITLE_UNITS];
     // SAFETY: the buffer is valid for the call.
     let written = unsafe { GetWindowTextW(window, &mut units) };

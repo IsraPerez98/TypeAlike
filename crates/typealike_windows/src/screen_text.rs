@@ -14,7 +14,7 @@ use typealike_core::desktop::{
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
 use windows::core::Result;
 
-use crate::focus::front_window_of_app;
+use crate::focus::{front_window_of_app, window_title};
 use crate::mailbox::Mailbox;
 use crate::ocr::Ocr;
 use crate::uia::{Uia, UiaConnection};
@@ -254,14 +254,16 @@ fn word_count(text: &ScreenText) -> usize {
 /// Reads the text of the front window of the app of `target` ([`front_window_of_app`]), and tells
 /// its source: the text elements of its UIA tree, then the OCR of the window when they hold too
 /// few words ([`AppWindow::ocr_after`]). When the OCR gives no text, the text of the tree stays.
-/// No text and no OCR without UIA, or for a window that can hold a password field
-/// ([`Uia::can_hold_password_field`]).
+/// No text and no OCR without UIA, for a private window ([`AppWindow::may_read`]), or for a window
+/// that can hold a password field ([`Uia::can_hold_password_field`]).
 fn read_app_window(
     target: &AppWindow,
     uia: Option<&Uia>,
     ocr: &mut Ocr,
 ) -> (Option<ScreenText>, ScreenSource) {
-    let Some(window) = front_window_of_app(&target.app_id) else {
+    let Some(window) = front_window_of_app(&target.app_id)
+        .filter(|&window| target.may_read(window_title(window).as_deref()))
+    else {
         return (None, WINDOW_TREE_READ);
     };
     let Ok(frame) = window_bounds(window) else {
