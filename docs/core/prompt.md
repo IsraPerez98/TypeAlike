@@ -83,6 +83,7 @@ These changes of the prompt did not ship:
   - With the preparation at the first key, the engine asks for no read, so that the first suggestion does not wait.
   - The platform reads the accessibility tree of the window first, without password fields. When the lines of the tree that the part can keep hold fewer than 40 words, it then reads the window with OCR (`AppWindow::ocr_after`), as for a read of the focused field ("Screen reads").
   - When the window has a password field, as a sign-in window does, the platform gives no text and does no OCR (`docs/macos.md`, `docs/windows.md`).
+  - Before it reads, the platform gives core the title of the window that it found. When the title marks a private window, the platform gives no text (`AppWindow::may_read`). Thus a private window that the user opened after the last settle gives no text.
   - Core allows that OCR only when the OCR can read now and its model does not need to load: the platform has the permission, energy saver is off, and on macOS the warm-up of the OCR ended (`AppWindow::ocr`). Else the read uses only the tree.
   - The field of the answer is the frame of the focused element of that window, else the window frame. The read uses the lines nearest to that field, up to 300 estimated tokens.
   - When the shell answers later (`AppWindowRead::Later`), the read has the deadline of a screen read (below). A read that gets no answer by then ends as an answer without text, and the engine prepares the prompt without the screen of that app. Its late answer drops.

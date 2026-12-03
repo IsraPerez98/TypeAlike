@@ -239,9 +239,10 @@ fn word_count(text: &ScreenText) -> usize {
 /// static texts of the tree of the window, then the OCR of the window when they hold too few words
 /// ([`AppWindow::ocr_after`]). When the OCR gives no text, the text of the tree stays. No text and
 /// no OCR for a window with a password field, and no text for a minimized window
-/// ([`focus::front_window`]).
+/// ([`focus::front_window`]) or a private window ([`AppWindow::may_read`]).
 fn read_app_window(process: i32, target: &AppWindow, ocr: &mut Ocr) -> (Option<ScreenText>, ScreenSource) {
-    let Some(window) = focus::front_window(process) else {
+    let Some(window) = focus::front_window(process).filter(|window| target.may_read(window.title.as_deref()))
+    else {
         return (None, WINDOW_TREE_READ);
     };
     let Some(tree) = window_tree_text(&window) else {

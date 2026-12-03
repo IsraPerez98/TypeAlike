@@ -278,6 +278,18 @@ impl AppWindow {
         self.ocr
             .filter(|_| !tree.is_some_and(crate::screen::has_enough_window_words))
     }
+
+    /// Whether the platform may read the front window of the app when the title of that window is
+    /// `title`: not when the title marks a private window of a browser.
+    #[must_use]
+    pub fn may_read(&self, title: Option<&str>) -> bool {
+        let window = Surroundings {
+            app_id: Some(self.app_id.clone()),
+            window_title: title.map(str::to_owned),
+            ..Surroundings::default()
+        };
+        !crate::private_window::is_private_window(&window)
+    }
 }
 
 /// How the platform reads the screen with OCR.
@@ -631,6 +643,23 @@ mod tests {
         let seen = looks.map(|(selected, line, below, _)| AfterCaret::seen_on_line(selected, line, below));
 
         assert_eq!(seen, looks.map(|(.., expected)| expected));
+    }
+
+    #[test]
+    fn app_window_may_not_read_a_private_window_of_a_browser() {
+        let chrome = AppWindow {
+            app_id: "com.google.Chrome".to_owned(),
+            ocr: None,
+        };
+        let titles = [
+            (Some("Quarterly plan - Google Sheets"), true),
+            (None, true),
+            (Some("Quarterly plan - Google Sheets (Incognito)"), false),
+        ];
+
+        let allowed = titles.map(|(title, _)| chrome.may_read(title));
+
+        assert_eq!(allowed, titles.map(|(_, expected)| expected));
     }
 
     /// A screen with one line of `words` words of text above its field.

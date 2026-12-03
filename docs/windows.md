@@ -180,6 +180,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
 - TypeAlike never reads its own windows, and it reads the window of an elevated program only when it runs elevated too. Without such a window, the read gives no text.
 - UIA gives no focused element in a window without the focus. Thus the field of the answer is the frame of the window (`DWMWA_EXTENDED_FRAME_BOUNDS`), and core keeps the lines of the whole window up to its budget.
 - Before the read takes any text, it looks for a password field (`IsPassword`) in the UIA tree of that window (`Uia::can_hold_password_field`). When the search finds one, or the search fails, the read gives no text and does no OCR. Thus a sign-in window gives no text, also when the user left it without a key. Without UIA, the read also gives no text.
+- The read gives no text when core finds that the title of the window marks a private window (`AppWindow::may_read`).
 - The read then takes the visible text elements of the UIA tree of that window (`Uia::window_text`), as the read of the foreground window does. These are labels, never the values of fields.
 - When core allows an OCR (`AppWindow::ocr`) and the lines of the tree hold too few words (`AppWindow::ocr_after`), the read then does an OCR of the window:
   - `Windows.Graphics.Capture` captures the window, also the parts that other windows cover.
