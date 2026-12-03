@@ -157,7 +157,7 @@ impl ScreenReads {
     }
 
     /// The text of the newest answer, if it has text.
-    fn text(&self) -> Option<&ScreenText> {
+    pub(super) fn text(&self) -> Option<&ScreenText> {
         match &self.screen {
             Screen::Read(text) => Some(text),
             Screen::Unknown | Screen::Reading { .. } => None,
@@ -234,11 +234,12 @@ impl Engine {
     /// Keeps the text of `read` when it answers the newest read. A session without its final
     /// screen text gets the new text, with what else surrounds the caret in `desktop` now, when its
     /// preface changes. The session then has its final screen text. The next session also gets
-    /// the new text.
+    /// the new text, and a session in another app can get its lines near the field.
     pub(crate) fn on_screen_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> ScreenAnswer {
         if !self.screen_reads.answer(self.in_field_pane(read), desktop.now()) {
             return ScreenAnswer::Dropped;
         }
+        self.keep_app_screen(desktop);
         self.give_screen_to_session(desktop)
     }
 
@@ -400,6 +401,7 @@ impl Engine {
                 shown_above: &self.screen_reads.shown_above,
                 typed,
             }),
+            self.previous_screen(surroundings, now),
         );
         if self.screen_reads.text().is_some() {
             self.screen_reads.shown_above = screen_lines_above;

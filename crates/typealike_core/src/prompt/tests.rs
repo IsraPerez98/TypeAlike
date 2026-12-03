@@ -881,6 +881,7 @@ fn frame_lines_leave_out_screen_lines_that_end_with_a_colon_as_a_label_does() {
         &with_text_after("Best, Ana"),
         None,
         Some(screen_part(&screen)),
+        None,
     )
     .0
     .frame_lines;
@@ -901,7 +902,7 @@ fn frame_lines_leave_out_screen_lines_that_end_with_a_colon_as_a_label_does() {
 /// Returns the frame lines of the preface for the `writer`, the `surroundings` and the
 /// `clipboard` text.
 fn frame_lines(writer: &Writer<'_>, surroundings: &Surroundings, clipboard: Option<&str>) -> Vec<String> {
-    preface_with_screen_lines(writer, surroundings, clipboard, None)
+    preface_with_screen_lines(writer, surroundings, clipboard, None, None)
         .0
         .frame_lines
 }

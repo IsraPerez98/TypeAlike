@@ -7,6 +7,7 @@ mod ended_session;
 mod new_line;
 mod offer;
 mod preface;
+mod previous_app;
 mod reaction;
 mod request;
 mod session;
@@ -25,14 +26,15 @@ use crate::inference::{SentenceEnd, TokenCount, TypoCheck};
 use crate::key::{Key, Press};
 use crate::prompt::NotesOrigin;
 use crate::settings::{
-    ClipboardAccess, PersonalizationSettings, ScreenTextApp, Settings, SuggestionLength, TextLimits, TypoFix,
-    WriterName, WriterNotes,
+    ClipboardAccess, PersonalizationSettings, ScreenTextApp, ScreenTextSettings, Settings, SuggestionLength,
+    TextLimits, TypoFix, WriterName, WriterNotes,
 };
 
 use earlier_writing::needs_new_tables;
 use ended_session::KeyEndedSession;
 use offer::Offer;
 use preface::ScreenReads;
+use previous_app::AppScreens;
 use session::{InputLineText, Session};
 use spelling::Dictionary;
 use suggestion::{ends_with_typo, fix_after_delimiter, typed_after_letters};
@@ -67,6 +69,11 @@ pub(crate) struct Engine {
     /// How much text before the caret a session keeps.
     text_limits: TextLimits,
     screen_reads: ScreenReads,
+    /// The newest screen reads of the last apps, for the screen text of the previous app.
+    app_screens: AppScreens,
+    /// Where TypeAlike reads the screen text, and whether a session uses the screen text of the
+    /// previous app.
+    screen_text: ScreenTextSettings,
     personalization: PersonalizationSettings,
     /// The earlier writing of the user, oldest first.
     history: Vec<HistoryEntry>,
@@ -120,6 +127,8 @@ impl Default for Engine {
             screen_tokens: TokenCount(0),
             text_limits: settings.text_limits(),
             screen_reads: ScreenReads::default(),
+            app_screens: AppScreens::default(),
+            screen_text: ScreenTextSettings::default(),
             personalization: PersonalizationSettings::default(),
             history: Vec::new(),
             has_unsaved_history: false,
@@ -152,8 +161,9 @@ impl fmt::Debug for Engine {
 
 impl Engine {
     /// Uses the writer name, the writer notes, the clipboard access, the personalization, the
-    /// number of matching examples, the budget of the screen text and the limits of the text before
-    /// the caret of `settings` from the next session on. Uses its suggestion length, its typo rule,
+    /// number of matching examples, the budget of the screen text, the screen text of the previous
+    /// app and the limits of the text before the caret of `settings` from the next session on. When
+    /// the screen text of the previous app is off, it forgets the screens of the last apps. Uses its suggestion length, its typo rule,
     /// its typo fix and its sentence end from the next request on.
     pub(crate) fn use_settings(&mut self, settings: &Settings) {
         let needs_new_tables = needs_new_tables(&self.personalization, &settings.personalization);
@@ -170,6 +180,10 @@ impl Engine {
         self.sentence_end = settings.sentence_end;
         self.matching_examples = settings.matching_examples();
         self.screen_tokens = settings.screen_tokens();
+        self.screen_text = settings.screen_text.clone();
+        if !self.screen_text.uses_previous_app() {
+            self.app_screens.forget();
+        }
         self.text_limits = settings.text_limits();
         self.drop_reply_words_when_off();
         if needs_new_tables {

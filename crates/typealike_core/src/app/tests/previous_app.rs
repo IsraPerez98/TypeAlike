@@ -1,0 +1,488 @@
+//! Tests of the screen text of the previous app in a session of another app.
+
+use crate::app::{App, SettledWork};
+use crate::desktop::{
+    Confidence, CopiedText, Desktop, Field, FieldText, ScreenLine, ScreenRead, ScreenRect, ScreenText,
+    Surroundings, Timestamp,
+};
+use crate::engine::Reaction;
+use crate::history::HistoryEntry;
+use crate::inference::{InferenceRequest, Prompt};
+use crate::key::{Key, Press};
+use crate::settings::{
+    PreviousAppText, PrivateWindowRule, PromptPreparation, ScreenTextAccess, ScreenTextApp,
+    ScreenTextSettings, Settings, SuggestionPlaces,
+};
+
+const DOCUMENT_APP: &str = "com.apple.iWork.Pages";
+const CHAT_APP: &str = "com.tinyspeck.slackmacgap";
+const PASSWORD_MANAGER: &str = "com.1password.1password";
+const BROWSER: &str = "com.apple.Safari";
+const START: Timestamp = Timestamp(1_793_890_800);
+const MINUTE: u64 = 60;
+const NORTH: &str = "North region total: 4,200 units";
+const SOUTH: &str = "South region total: 3,150 units";
+const BLOCK: &str = "The screen of the app that I used just before: Pages\n“North region total: 4,200 units\nSouth region total: 3,150 units\n”";
+
+/// A focused field of a window of an app at a moment.
+#[derive(Clone)]
+struct Window {
+    app_id: &'static str,
+    app_name: &'static str,
+    title: &'static str,
+    field: Field,
+    is_search_field: bool,
+    now: Option<Timestamp>,
+}
+
+impl Window {
+    fn of(app_id: &'static str, app_name: &'static str) -> Self {
+        Self {
+            app_id,
+            app_name,
+            title: "Q3 budget",
+            field: Field::Open,
+            is_search_field: false,
+            now: Some(START),
+        }
+    }
+
+    fn after(mut self, seconds: u64) -> Self {
+        self.now = Some(Timestamp(START.0 + seconds));
+        self
+    }
+}
+
+impl Desktop for Window {
+    fn field(&self) -> Field {
+        self.field
+    }
+
+    fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            app_name: Some(self.app_name.to_owned()),
+            app_id: Some(self.app_id.to_owned()),
+            window_title: Some(self.title.to_owned()),
+            field_text: Some(FieldText::default()),
+            is_search_field: self.is_search_field,
+            ..Surroundings::default()
+        }
+    }
+
+    fn copied_text(&self) -> Option<CopiedText> {
+        None
+    }
+
+    fn now(&self) -> Option<Timestamp> {
+        self.now
+    }
+}
+
+fn document() -> Window {
+    Window::of(DOCUMENT_APP, "Pages")
+}
+
+fn chat() -> Window {
+    Window::of(CHAT_APP, "Slack").after(MINUTE)
+}
+
+fn document_screen() -> ScreenText {
+    let line = |text: &str, top: i32| ScreenLine {
+        text: text.to_owned(),
+        confidence: Confidence::CERTAIN,
+        frame: ScreenRect {
+            left: 0,
+            top,
+            right: 500,
+            bottom: top + 20,
+        },
+    };
+    ScreenText {
+        lines: vec![line(NORTH, 100), line(SOUTH, 140)],
+        caret: None,
+        field: ScreenRect {
+            left: 0,
+            top: 200,
+            right: 500,
+            bottom: 240,
+        },
+    }
+}
+
+fn settings_with(screen_text: ScreenTextSettings) -> Settings {
+    Settings {
+        prompt_preparation: PromptPreparation::OnFirstKey,
+        screen_text,
+        ..Settings::default()
+    }
+}
+
+fn app_with(screen_text: ScreenTextSettings) -> App {
+    let mut app = App::new();
+    app.use_settings(&settings_with(screen_text));
+    app
+}
+
+fn app() -> App {
+    app_with(ScreenTextSettings::default())
+}
+
+/// Reads the screen of the settled field of `window`, gives the answer `text`, then moves the
+/// focus away.
+fn read_and_leave(app: &mut App, window: &Window, text: ScreenText) {
+    let work = app.on_input_settled(window);
+    let Some(SettledWork::ReadScreen { read, .. }) = work else {
+        panic!("a settled text field reads the screen: {work:?}");
+    };
+
+    app.on_screen_read(
+        ScreenRead {
+            id: read,
+            text: Some(text),
+            cursor: None,
+        },
+        window,
+    );
+    app.on_context_lost();
+}
+
+/// Returns the prompt of the request of the first key in `window`.
+fn prompt_after_key(app: &mut App, window: &Window) -> String {
+    prompt_of(&app.on_key(Key::Char('S'), Press::First, window))
+}
+
+fn prompt_of(reaction: &Reaction) -> String {
+    let Reaction::Request(InferenceRequest::Complete { prompt, .. }) = reaction else {
+        panic!("the key asks for a suggestion: {reaction:?}");
+    };
+    prompt.0.clone()
+}
+
+/// The prompt of the first key in the chat after a read of the document with `screen_text`, then the
+/// settings `later`.
+fn chat_prompt_after_document(screen_text: ScreenTextSettings, later: Option<ScreenTextSettings>) -> String {
+    let mut app = app_with(screen_text);
+    read_and_leave(&mut app, &document(), document_screen());
+    if let Some(later) = later {
+        app.use_settings(&settings_with(later));
+    }
+    prompt_after_key(&mut app, &chat())
+}
+
+#[test]
+fn session_in_another_app_shows_the_screen_of_the_previous_app_after_the_place() {
+    let mut app = app();
+    read_and_leave(&mut app, &document(), document_screen());
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert!(prompt.contains(&format!("Title: Q3 budget\n{BLOCK}")), "{prompt}");
+}
+
+#[test]
+fn click_in_the_new_app_keeps_the_screen_of_the_previous_app() {
+    let mut app = app();
+    read_and_leave(&mut app, &document(), document_screen());
+    app.on_context_lost();
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert!(prompt.contains(BLOCK), "{prompt}");
+}
+
+#[test]
+fn previous_app_screen_stays_out_while_its_switch_is_off() {
+    let off = ScreenTextSettings {
+        previous_app: PreviousAppText::Off,
+        ..ScreenTextSettings::default()
+    };
+
+    let prompt = chat_prompt_after_document(off, None);
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn previous_app_screen_stays_out_after_its_switch_turns_off() {
+    let off = ScreenTextSettings {
+        previous_app: PreviousAppText::Off,
+        ..ScreenTextSettings::default()
+    };
+
+    let prompt = chat_prompt_after_document(ScreenTextSettings::default(), Some(off));
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn previous_app_screen_stays_out_after_the_screen_text_turns_off() {
+    let off = ScreenTextSettings {
+        access: ScreenTextAccess::Denied,
+        ..ScreenTextSettings::default()
+    };
+
+    let prompt = chat_prompt_after_document(ScreenTextSettings::default(), Some(off));
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn previous_app_screen_stays_out_after_its_app_turns_off_for_the_screen_text() {
+    let document_off = ScreenTextSettings {
+        apps: vec![ScreenTextApp {
+            app_id: DOCUMENT_APP.to_owned(),
+            app_name: "Pages".to_owned(),
+            app_path: None,
+            is_on: false,
+        }],
+        ..ScreenTextSettings::default()
+    };
+
+    let prompt = chat_prompt_after_document(ScreenTextSettings::default(), Some(document_off));
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn password_manager_screen_never_shows_in_another_app() {
+    let mut app = app_with(ScreenTextSettings {
+        apps: vec![ScreenTextApp {
+            app_id: PASSWORD_MANAGER.to_owned(),
+            app_name: "1Password".to_owned(),
+            app_path: None,
+            is_on: true,
+        }],
+        ..ScreenTextSettings::default()
+    });
+    read_and_leave(
+        &mut app,
+        &Window::of(PASSWORD_MANAGER, "1Password"),
+        document_screen(),
+    );
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn private_window_screen_never_shows_in_another_app() {
+    let private_window = Window {
+        title: "Trip notes, Private Browsing",
+        ..Window::of(BROWSER, "Safari")
+    };
+    let mut app = app();
+    app.use_settings(&Settings {
+        suggestion_places: SuggestionPlaces {
+            private_windows: PrivateWindowRule::KeepSuggestions,
+            ..SuggestionPlaces::default()
+        },
+        ..settings_with(ScreenTextSettings::default())
+    });
+    read_and_leave(&mut app, &private_window, document_screen());
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn screen_read_that_answers_in_a_field_without_suggestions_never_shows_in_another_app() {
+    let fields = [
+        Window {
+            field: Field::Excluded,
+            ..document()
+        },
+        Window {
+            is_search_field: true,
+            ..document()
+        },
+    ];
+
+    let prompts = fields.map(|field| {
+        let mut app = app();
+        let Some(SettledWork::ReadScreen { read, .. }) = app.on_input_settled(&document()) else {
+            panic!("a settled text field reads the screen");
+        };
+        app.on_screen_read(
+            ScreenRead {
+                id: read,
+                text: Some(document_screen()),
+                cursor: None,
+            },
+            &field,
+        );
+        app.on_context_lost();
+        prompt_after_key(&mut app, &chat())
+    });
+
+    assert_eq!(prompts.map(|prompt| prompt.contains(NORTH)), [false; 2]);
+}
+
+#[test]
+fn screen_of_an_app_where_the_user_typed_a_secret_never_shows_in_another_app() {
+    let password_field = Window {
+        field: Field::Excluded,
+        ..document()
+    };
+    let mut app = app();
+    read_and_leave(&mut app, &document(), document_screen());
+    app.on_key(Key::Char('k'), Press::First, &password_field);
+    app.on_context_lost();
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn space_in_a_field_without_suggestions_keeps_the_screen_of_the_app() {
+    let excluded = Window {
+        field: Field::Excluded,
+        ..document()
+    };
+    let mut app = app();
+    read_and_leave(&mut app, &document(), document_screen());
+    app.on_key(Key::Char(' '), Press::First, &excluded);
+    app.on_context_lost();
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert!(prompt.contains(BLOCK), "{prompt}");
+}
+
+#[test]
+fn session_in_the_same_app_shows_no_screen_of_a_previous_app() {
+    let mut app = app();
+    read_and_leave(&mut app, &document(), document_screen());
+
+    let prompt = prompt_after_key(&mut app, &document().after(MINUTE));
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn previous_app_screen_shows_until_its_max_age() {
+    let ages = [10 * MINUTE, 10 * MINUTE + 1];
+
+    let shown = ages.map(|age| {
+        let mut app = app();
+        read_and_leave(&mut app, &document(), document_screen());
+        prompt_after_key(&mut app, &chat().after(age)).contains(NORTH)
+    });
+
+    assert_eq!(shown, [true, false]);
+}
+
+#[test]
+fn previous_app_screen_needs_a_clock() {
+    let mut app = app();
+    read_and_leave(
+        &mut app,
+        &Window {
+            now: None,
+            ..document()
+        },
+        document_screen(),
+    );
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn return_to_the_same_app_keeps_the_screen_of_the_previous_app() {
+    let mut app = app();
+    read_and_leave(&mut app, &document(), document_screen());
+    read_and_leave(&mut app, &chat(), ScreenText::default());
+
+    let prompt = prompt_after_key(&mut app, &chat().after(2 * MINUTE));
+
+    assert!(prompt.contains(BLOCK), "{prompt}");
+}
+
+/// The earlier writing of the chat, with words of the screen of the document.
+fn chat_history() -> Vec<HistoryEntry> {
+    [
+        "The North region total looks right to me.",
+        "See you at the review.",
+    ]
+    .map(|text| HistoryEntry {
+        text: text.to_owned(),
+        app_id: CHAT_APP.to_owned(),
+        domain: None,
+        written_at: Some(START),
+        reply_to: Vec::new(),
+        typing_context: None,
+    })
+    .to_vec()
+}
+
+/// The reaction to the first key in the chat, and the earlier writing that the typing there
+/// keeps, with or without a read of the document before.
+fn chat_typing(reads_document: bool) -> (Reaction, Vec<HistoryEntry>) {
+    let mut app = app();
+    app.use_history(chat_history());
+    if reads_document {
+        read_and_leave(&mut app, &document(), document_screen());
+    }
+    let reaction = app.on_key(Key::Char('S'), Press::First, &chat());
+    app.on_key(Key::Char('o'), Press::First, &chat());
+    app.on_context_lost();
+    let history = app
+        .history_to_save()
+        .map(<[HistoryEntry]>::to_vec)
+        .unwrap_or_default();
+    (reaction, history)
+}
+
+#[test]
+fn previous_app_screen_changes_no_other_part_of_the_request() {
+    let (with_document, _) = chat_typing(true);
+    let (without_document, _) = chat_typing(false);
+
+    let Reaction::Request(InferenceRequest::Complete { prompt, .. }) = &with_document else {
+        panic!("the key asks for a suggestion: {with_document:?}");
+    };
+    let mut expected = with_document.clone();
+    if let Reaction::Request(InferenceRequest::Complete {
+        prompt: expected_prompt,
+        ..
+    }) = &mut expected
+    {
+        *expected_prompt = Prompt(prompt.0.replace(&format!("{BLOCK}\n"), ""));
+    }
+    assert_eq!(expected, without_document);
+}
+
+#[test]
+fn earlier_writing_keeps_none_of_the_previous_app_screen() {
+    let (_, with_document) = chat_typing(true);
+    let (_, without_document) = chat_typing(false);
+
+    assert_eq!(with_document, without_document);
+}
+
+#[test]
+fn session_keeps_the_screen_of_the_previous_app_when_its_own_screen_read_answers() {
+    let mut app = app();
+    read_and_leave(&mut app, &document(), document_screen());
+    let first = prompt_after_key(&mut app, &chat());
+    let Some(SettledWork::ReadScreen { read, .. }) = app.start_session_screen_read(&chat()) else {
+        panic!("the first key reads the screen");
+    };
+    app.on_screen_read(
+        ScreenRead {
+            id: read,
+            text: Some(ScreenText::default()),
+            cursor: None,
+        },
+        &chat(),
+    );
+
+    let second = prompt_after_key(&mut app, &chat());
+
+    let start = |prompt: &str| prompt.split_once(BLOCK).map(|(start, _)| start.to_owned());
+    assert_eq!((start(&second), second.contains(BLOCK)), (start(&first), true));
+}

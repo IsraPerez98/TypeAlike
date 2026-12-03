@@ -101,6 +101,31 @@ impl ScreenTextSettings {
         self.access == ScreenTextAccess::Allowed && self.previous_app == PreviousAppText::On
     }
 
+    /// Whether suggestions in another app may use the screen text of the app with `app_id`: the
+    /// screen text of the previous app is on, the app is on in the list, and it is not a password
+    /// manager, also when the user turned it on in the list.
+    ///
+    /// ```
+    /// use typealike_core::settings::{PreviousAppText, ScreenTextApp, ScreenTextSettings};
+    ///
+    /// let password_manager = ScreenTextApp {
+    ///     app_id: "com.1password.1password".to_owned(),
+    ///     app_name: "1Password".to_owned(),
+    ///     app_path: None,
+    ///     is_on: true,
+    /// };
+    /// let settings = ScreenTextSettings { apps: vec![password_manager], ..ScreenTextSettings::default() };
+    /// let off = ScreenTextSettings { previous_app: PreviousAppText::Off, ..ScreenTextSettings::default() };
+    ///
+    /// assert!(settings.allows_previous_app("com.apple.Numbers"));
+    /// assert!(!settings.allows_previous_app("com.1password.1password"));
+    /// assert!(!off.allows_previous_app("com.apple.Numbers"));
+    /// ```
+    #[must_use]
+    pub fn allows_previous_app(&self, app_id: &str) -> bool {
+        self.uses_previous_app() && self.allows(app_id) && !is_password_manager(app_id)
+    }
+
     /// Adds `app` to the list in its alphabetical place, unless the list has an app with its id.
     /// Returns whether the list changed.
     pub(crate) fn add(&mut self, app: &ScreenTextApp) -> bool {

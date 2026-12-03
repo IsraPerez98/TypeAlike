@@ -2,7 +2,9 @@
 
 use crate::desktop::{Confidence, FieldLabels, FieldText, ScreenLine, ScreenRect, ScreenText, Surroundings};
 use crate::inference::TokenCount;
-use crate::prompt::{Example, LABELS, NotesOrigin, Preface, ScreenPart, Writer, preface_with_screen_lines};
+use crate::prompt::{
+    Example, LABELS, NotesOrigin, Preface, PreviousScreen, ScreenPart, Writer, preface_with_screen_lines,
+};
 use crate::settings::WriterNotes;
 
 use super::{is_bad_suggestion, words};
@@ -115,7 +117,18 @@ fn full_preface(name: &str) -> Preface {
         shown_above: &[],
         typed: "",
     };
-    preface_with_screen_lines(&writer, &surroundings, Some("1Z999"), Some(screen_part)).0
+    let previous_screen = PreviousScreen {
+        app_name: Some("Numbers".to_owned()),
+        lines: "Table booked for 7 people".to_owned(),
+    };
+    preface_with_screen_lines(
+        &writer,
+        &surroundings,
+        Some("1Z999"),
+        Some(screen_part),
+        Some(previous_screen),
+    )
+    .0
 }
 
 #[test]
@@ -235,7 +248,7 @@ fn preface_of_field_named(name: &str) -> Preface {
         },
         ..Surroundings::default()
     };
-    preface_with_screen_lines(&Writer::default(), &surroundings, None, None).0
+    preface_with_screen_lines(&Writer::default(), &surroundings, None, None, None).0
 }
 
 #[test]
@@ -278,7 +291,7 @@ fn suggestion_that_starts_an_empty_field_as_its_caption_starts_shows() {
         },
         ..Surroundings::default()
     };
-    let preface = preface_with_screen_lines(&Writer::default(), &surroundings, None, None).0;
+    let preface = preface_with_screen_lines(&Writer::default(), &surroundings, None, None, None).0;
 
     let hidden = is_bad_suggestion("eting notes for Monday", "Me", "", &preface);
 
