@@ -3,8 +3,8 @@
 use super::fixtures::{FakeDesktop, MAIL, TextField, app_preparing_on_first_key, app_preparing_on_focus};
 use crate::app::{App, SettledWork, TrayCommand};
 use crate::desktop::{
-    Confidence, Field, OcrArea, OcrAvailability, OcrStart, ScreenLine, ScreenRead, ScreenReadId, ScreenRect,
-    ScreenSource, ScreenText,
+    Confidence, Field, OcrArea, OcrAvailability, OcrRead, OcrStart, ScreenLine, ScreenRead, ScreenReadId,
+    ScreenRect, ScreenSource, ScreenText,
 };
 use crate::engine::Reaction;
 use crate::history::HistoryEntry;
@@ -32,7 +32,7 @@ fn screen_read(app: &mut App) -> ScreenReadId {
 
 /// Starts the read of the screen for the session of the last key, and returns its id.
 fn session_read(app: &mut App) -> ScreenReadId {
-    match app.start_session_screen_read() {
+    match app.start_session_screen_read(&MAIL) {
         Some(SettledWork::ReadScreen { read, .. }) => read,
         work => panic!("the first key reads the screen: {work:?}"),
     }
@@ -83,8 +83,18 @@ fn settled_field_without_text_reads_no_screen() {
 const TERMINAL: TextField = TextField {
     has_readable_text: false,
     has_unreadable_text: true,
+    shows_text_only_on_screen: true,
     ..MAIL_WITH_OCR
 };
+
+fn source_of(work: Option<&SettledWork>) -> Option<ScreenSource> {
+    match work {
+        Some(SettledWork::ReadScreen { source, .. }) => Some(*source),
+        _ => None,
+    }
+}
+
+const FIELD_OCR: ScreenSource = ScreenSource::Ocr(OcrRead { area: OcrArea::Field });
 
 #[test]
 fn settled_field_that_shows_its_text_only_on_the_screen_reads_the_screen() {
@@ -96,11 +106,82 @@ fn settled_field_that_shows_its_text_only_on_the_screen_reads_the_screen() {
 }
 
 #[test]
+fn field_that_shows_its_text_only_on_the_screen_reads_with_the_ocr_at_once_when_the_ocr_needs_no_warm_up() {
+    let without_warm_up = TextField {
+        ocr_start: OcrStart::Immediate,
+        ..TERMINAL
+    };
+    let text_field = TextField {
+        ocr_start: OcrStart::Immediate,
+        ..MAIL_WITH_OCR
+    };
+    let without_ocr = TextField {
+        ocr: OcrAvailability::Unsupported,
+        ..without_warm_up
+    };
+
+    let sources = [without_warm_up, text_field, without_ocr]
+        .map(|field| source_of(app_preparing_on_first_key().on_input_settled(&field).as_ref()));
+
+    assert_eq!(
+        sources,
+        [
+            Some(FIELD_OCR),
+            Some(ScreenSource::Accessibility),
+            Some(ScreenSource::Accessibility)
+        ]
+    );
+}
+
+#[test]
+fn field_that_shows_its_text_only_on_the_screen_reads_the_tree_until_the_ocr_warm_up_ends() {
+    let mut app = app_preparing_on_first_key();
+    let before_warm_up = app.on_input_settled(&TERMINAL);
+    let Some(SettledWork::ReadScreen { read, .. }) = before_warm_up else {
+        panic!("a settled field reads the screen: {before_warm_up:?}");
+    };
+    let warm_up_started = app.start_ocr_warm_up(&answer(read), &TERMINAL);
+    app.on_screen_read(answer(read), &TERMINAL);
+    let during_warm_up = app.on_input_settled(&TERMINAL);
+    app.on_ocr_warm_up_end();
+
+    let after_warm_up = app.on_input_settled(&TERMINAL);
+
+    assert!(warm_up_started);
+    assert_eq!(
+        [
+            source_of(before_warm_up.as_ref()),
+            source_of(during_warm_up.as_ref()),
+            source_of(after_warm_up.as_ref())
+        ],
+        [
+            Some(ScreenSource::Accessibility),
+            Some(ScreenSource::Accessibility),
+            Some(FIELD_OCR)
+        ]
+    );
+}
+
+#[test]
+fn session_in_a_field_that_shows_its_text_only_on_the_screen_reads_with_the_ocr_at_its_first_key() {
+    let without_warm_up = TextField {
+        ocr_start: OcrStart::Immediate,
+        ..TERMINAL
+    };
+    let mut app = App::new();
+    app.on_key(Key::Char('H'), Press::First, &without_warm_up);
+
+    let work = app.start_session_screen_read(&without_warm_up);
+
+    assert_eq!(source_of(work.as_ref()), Some(FIELD_OCR));
+}
+
+#[test]
 fn session_in_a_field_that_shows_its_text_only_on_the_screen_reads_at_the_first_key() {
     let mut app = App::new();
     app.on_key(Key::Char('H'), Press::First, &TERMINAL);
 
-    let work = app.start_session_screen_read();
+    let work = app.start_session_screen_read(&TERMINAL);
 
     assert!(matches!(work, Some(SettledWork::ReadScreen { .. })), "{work:?}");
 }
@@ -207,7 +288,7 @@ fn first_key_starts_a_read_when_the_session_uses_stored_text() {
     app.on_screen_read(answer_with(read, "Dinner at 7?"), &MAIL);
     app.on_key(Key::Char('H'), Press::First, &MAIL);
 
-    let work = app.start_session_screen_read();
+    let work = app.start_session_screen_read(&MAIL);
 
     assert!(
         matches!(
@@ -226,7 +307,7 @@ fn session_without_stored_text_reads_at_the_first_key() {
     let mut app = App::new();
     app.on_key(Key::Char('H'), Press::First, &MAIL);
 
-    let work = app.start_session_screen_read();
+    let work = app.start_session_screen_read(&MAIL);
 
     assert!(
         matches!(
@@ -252,7 +333,7 @@ fn no_read_starts_at_the_first_key_in_an_app_that_is_off() {
     });
     app.on_key(Key::Char('H'), Press::First, &MAIL);
 
-    let work = app.start_session_screen_read();
+    let work = app.start_session_screen_read(&MAIL);
 
     assert_eq!(work, None);
 }
@@ -269,7 +350,7 @@ fn no_read_starts_at_the_first_key_in_a_field_without_readable_text() {
         },
     );
 
-    let work = app.start_session_screen_read();
+    let work = app.start_session_screen_read(&MAIL);
 
     assert_eq!(work, None);
 }
@@ -278,7 +359,7 @@ fn no_read_starts_at_the_first_key_in_a_field_without_readable_text() {
 fn no_read_starts_without_a_session() {
     let mut app = App::new();
 
-    let work = app.start_session_screen_read();
+    let work = app.start_session_screen_read(&MAIL);
 
     assert_eq!(work, None);
 }
@@ -838,7 +919,7 @@ fn key_while_paused_reads_no_screen() {
     app.on_tray_command(TrayCommand::TogglePause);
     app.on_key(Key::Char('H'), Press::First, &MAIL);
 
-    let work = app.start_session_screen_read();
+    let work = app.start_session_screen_read(&MAIL);
 
     assert_eq!(work, None);
 }

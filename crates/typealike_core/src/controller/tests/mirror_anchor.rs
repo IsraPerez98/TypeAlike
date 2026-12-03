@@ -100,24 +100,24 @@ fn answer_read(
     );
 }
 
-/// Types "D" in `harness`, answers the read of the accessibility tree of the key without text,
-/// then the OCR read after it with a look that found `blocks`, shows the suggestion, and returns
-/// the anchor of the mirror of the shown view.
+/// Types "D" in `harness`, and answers the read of the key, an OCR of the field, with `text` and a
+/// look that found `blocks`.
+fn answer_session_read(harness: &mut Harness, text: ScreenText, blocks: Option<Vec<ScreenRect>>) {
+    harness.press(Key::Char('D'));
+    let (ocr_read, _) = screen_reads(harness)
+        .into_iter()
+        .find(|(_, source)| matches!(source, ScreenSource::Ocr(_)))
+        .expect("the first key reads the field with the OCR");
+    answer_read(harness, ocr_read, Some(text), blocks);
+}
+
+/// Types "D" in `harness`, answers the OCR read of the key with a look that found `blocks`, shows
+/// the suggestion, and returns the anchor of the mirror of the shown view.
 fn anchor_after_a_session_read(
     harness: &mut Harness,
     blocks: Option<Vec<ScreenRect>>,
 ) -> Option<MirrorAnchor> {
-    harness.press(Key::Char('D'));
-    let (tree_read, _) = screen_reads(harness)
-        .into_iter()
-        .next()
-        .expect("the first key reads the screen");
-    answer_read(harness, tree_read, None, None);
-    let (ocr_read, _) = screen_reads(harness)
-        .into_iter()
-        .find(|(_, source)| matches!(source, ScreenSource::Ocr(_)))
-        .expect("a tree without text gets an OCR read");
-    answer_read(harness, ocr_read, Some(ScreenText::default()), blocks);
+    answer_session_read(harness, ScreenText::default(), blocks);
     shown_anchor(harness)
 }
 
@@ -148,25 +148,14 @@ fn window_with_panes() -> ScreenText {
     }
 }
 
-/// Types "D" in `harness`, answers the read of the accessibility tree of the key without text,
-/// then the OCR read after it with `text` and a look that found `blocks`, and returns the prompt
-/// of the newest request.
+/// Types "D" in `harness`, answers the OCR read of the key with `text` and a look that found
+/// `blocks`, and returns the prompt of the newest request.
 fn prompt_after_a_session_read(
     harness: &mut Harness,
     text: ScreenText,
     blocks: Option<Vec<ScreenRect>>,
 ) -> String {
-    harness.press(Key::Char('D'));
-    let (tree_read, _) = screen_reads(harness)
-        .into_iter()
-        .next()
-        .expect("the first key reads the screen");
-    answer_read(harness, tree_read, None, None);
-    let (ocr_read, _) = screen_reads(harness)
-        .into_iter()
-        .find(|(_, source)| matches!(source, ScreenSource::Ocr(_)))
-        .expect("a tree without text gets an OCR read");
-    answer_read(harness, ocr_read, Some(text), blocks);
+    answer_session_read(harness, text, blocks);
     match harness.last_request() {
         Some(InferenceRequest::Complete { prompt, .. }) => prompt.0,
         request => panic!("the read asks for a completion again: {request:?}"),

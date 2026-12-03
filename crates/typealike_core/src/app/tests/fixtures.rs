@@ -52,6 +52,7 @@ pub(super) struct TextField {
     pub(super) ocr_start: OcrStart,
     pub(super) has_readable_text: bool,
     pub(super) has_unreadable_text: bool,
+    pub(super) shows_text_only_on_screen: bool,
 }
 
 impl Desktop for TextField {
@@ -65,6 +66,7 @@ impl Desktop for TextField {
             domain: self.domain.map(str::to_owned),
             field_text: self.has_readable_text.then(FieldText::default),
             has_unreadable_text: self.has_unreadable_text,
+            shows_text_only_on_screen: self.shows_text_only_on_screen,
             ..Surroundings::default()
         }
     }
@@ -90,6 +92,7 @@ pub(super) const MAIL: TextField = TextField {
     ocr_start: OcrStart::Immediate,
     has_readable_text: true,
     has_unreadable_text: false,
+    shows_text_only_on_screen: false,
 };
 
 /// A text field of a browser, on a website.

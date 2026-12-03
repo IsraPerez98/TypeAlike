@@ -189,24 +189,25 @@ impl ScreenReads {
 }
 
 impl Engine {
-    /// Starts a read of the accessibility tree of the screen, and returns its id. A session that
-    /// has its final screen text or waits for a read starts none.
-    pub(crate) fn start_screen_read(&mut self) -> Option<ScreenReadId> {
+    /// Starts a read of the screen from `source`, and returns its id. A session that has its final
+    /// screen text or waits for a read starts none.
+    pub(crate) fn start_screen_read(&mut self, source: ScreenSource) -> Option<ScreenReadId> {
         if let Some(session) = &self.session {
             let is_reading = self.screen_reads.is_reading();
             if session.has_screen_read || is_reading {
                 return None;
             }
         }
-        Some(self.screen_reads.start(ScreenSource::Accessibility))
+        Some(self.screen_reads.start(source))
     }
 
-    /// Starts a read of the accessibility tree for the session, when the session is in a text
+    /// Starts a read of the screen from `source` for the session, when the session is in a text
     /// field that gets suggestions, of an app that `screen_text` allows, and returns its id. A
     /// session that has its final screen text or waits for a read starts none.
     pub(crate) fn start_session_screen_read(
         &mut self,
         screen_text: &ScreenTextSettings,
+        source: ScreenSource,
     ) -> Option<ScreenReadId> {
         let session = self.session.as_ref()?;
         let is_allowed = session
@@ -217,7 +218,7 @@ impl Engine {
         if !session.field.holds_text() || session.field.is_excluded || !is_allowed {
             return None;
         }
-        self.start_screen_read()
+        self.start_screen_read(source)
     }
 
     /// Starts the OCR read `ocr` in place of `read`, when `read` is the newest read and reads the
