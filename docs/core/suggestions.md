@@ -6,6 +6,10 @@ The length of the suggestions, the typo rule and fix, the languages and their di
 
 - The suggestion lengths go from very short (3 tokens) to very long (22 tokens), with medium (10 tokens) as the default.
 - Each length also gives the cut of the tail of its requests: about 2 percent up to medium, and a lower cut for long and very long, so that each token can be as unsure as at medium.
+- A higher cut for long did not ship. Measured with Gemma 4 E4B (Metal, 2026-12-03) on `tuning` and `chat`:
+  - The table of `--length long --tail-cut off` (with the sentence stop) picked 30 percent (-1.204), the cut that keeps at least 94 percent of the right words and removes the most wrong words. It kept 206 of 217 right words and 129 of 512 wrong words.
+  - With `--length long --sentence-stop off` and the cut at -1.204, the right words fell from 219 to 207 (-5.5 percent), more than the limit of 3 percent. The wrong words fell from 894 to 226.
+  - A cut of 20 percent (-1.609) kept 217 of the 219 right words, and the wrong words fell from 894 to 250. It helped 1 case and harmed none. It is higher than the cut of medium (-3.9), so a long suggestion can then be shorter than a medium one.
 - On the CPU backend, the General pane offers only very short and short, and a longer saved length works as short.
 - A request inside a line has no cut of the tail and twice the tokens (`INSIDE_LINE_TOKEN_FACTOR`), because the end that fits the text after the caret ends the suggestion, and a sentence that the writer inserts can then finish.
 
