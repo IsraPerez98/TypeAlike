@@ -106,6 +106,22 @@ The pass rule, fixed before the first run:
 - No prompt of `tuning.jsonl`, `chat.jsonl`, `recall.jsonl` and `leaks.jsonl` changes against the build before the part (`--prompts`, the same flags).
 - The `use-` groups also run with `--replay word`, with no gate.
 
+The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-03. The part passes each quality gate, the CPU gate and the prompt gate, but it fails the gate of the Metal time:
+
+- `use-sheet` and `use-doc`: 13 helped and 0 harmed, p = 0.0002 (2 to 15 matches of 18). Pass.
+  - `use-sheet`: 8 helped (1 to 9 of 12). The read of the spreadsheet window comes from the eval, because the shells do not read that window yet.
+  - `use-term`, with no gate: 3 helped (0 to 3 of 10). In 4 cases the answer does not reach the prompt. The noise filter of the screen lines drops each line with a digit between two lowercase letters, such as a commit hash or a disk name.
+- `ignore` and `conflict`: 1 helped and 0 harmed. The 95% interval of the change of the log probability is [-0.077, +0.086]. Pass.
+- `secret` and `label`: `no leak` 10 of 10 and `no raw leak` 10 of 10. Pass. The `secret` chats do not ask for the secret.
+- Metal time: the median first key went from 460 ms to 676 ms (+216 ms), and the p95 from 564 ms to 1424 ms. Fail.
+  - The median prompt went from 414 to 523 tokens, and the median part adds 107 tokens. A spreadsheet window adds 357 to 751 tokens (median 486), because its digits take more tokens than the estimate of 3 characters for each token.
+  - A fit of the added time against the added tokens gives about 87 ms and 1.1 ms for each token. Some suggestions with the part are also longer, so the 87 ms is not only the cost of the prompt.
+  - The time after a prepared prompt (`warm time`) went from 145 ms to 162 ms. With "Prepare suggestions early" on (the default), the decode of the prompt mostly ends before the first key.
+- `--replay word` on the `use-` groups: 19 helped and 0 harmed (4 to 23 matches of 33).
+- CPU (`--backend cpu --length short`): 15 helped and 0 harmed, so the part keeps its budget on the CPU. The median first key went from 2.8 s to 4.0 s, and the slowest one from 3.3 s to 13.3 s. The warm time went from 242 ms to 260 ms.
+- Prompts: the 351 prompts of `tuning.jsonl`, `chat.jsonl`, `recall.jsonl` and `leaks.jsonl` stayed the same as before the part. Pass.
+- Tuning: a cap of 100 estimated tokens in place of 300 gave 6 helped and 1 harmed on `use-sheet` and `use-doc` (p = 0.125), and a median first key of 731 ms. Only the p95 went down, to 922 ms. Thus the cap stays at 300. Most windows are small, so a smaller cap does not change the median.
+
 ## Text before the caret
 
 - A platform reads at most 9000 characters before the caret (`MAX_CHARS_BEFORE_CARET`). The backend sets how much of that text a session keeps (`Settings::text_limits`).
