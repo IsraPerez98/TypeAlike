@@ -572,7 +572,7 @@ impl App {
     pub fn on_screen_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> Option<SettledWork> {
         let is_active = self.is_screen_read_active(desktop);
         let ocr = (self.is_ocr_due(&read, desktop) && self.ocr_warm_up.allows_reads()).then(|| OcrRead {
-            area: screen::ocr_area(&desktop.surroundings()),
+            area: screen::read_area(&desktop.surroundings()),
         });
         if let Some(ocr) = ocr
             && let Some(ocr_read) = self.engine.start_ocr_after(read.id, read.text.clone(), ocr)
@@ -710,7 +710,7 @@ impl App {
             && self.is_screen_read_active(desktop);
         if reads_ocr_at_once {
             ScreenSource::Ocr(OcrRead {
-                area: screen::ocr_area(&surroundings),
+                area: screen::read_area(&surroundings),
             })
         } else {
             ScreenSource::Accessibility

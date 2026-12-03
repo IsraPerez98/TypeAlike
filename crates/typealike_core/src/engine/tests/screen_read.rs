@@ -1,7 +1,7 @@
 //! Tests the reads of the screen text and how a session uses them.
 
 use crate::desktop::{
-    Confidence, MAX_CHARS_BEFORE_CARET, OcrArea, OcrRead, ScreenLine, ScreenRead, ScreenReadId, ScreenRect,
+    Confidence, MAX_CHARS_BEFORE_CARET, OcrRead, ReadArea, ScreenLine, ScreenRead, ScreenReadId, ScreenRect,
     ScreenSource, ScreenText, Timestamp,
 };
 use crate::engine::{Engine, Reaction, ScreenAnswer};
@@ -15,7 +15,7 @@ use super::support::{FakeDesktop, engine_waiting_for, engine_with, press, reques
 
 const CHAT_APP: &str = "com.tinyspeck.slackmacgap";
 const WINDOW_OCR: OcrRead = OcrRead {
-    area: OcrArea::Window,
+    area: ReadArea::Window,
 };
 const MINUTE: u64 = 60;
 const BOOKING: &str = "The table is booked for 8:30 at Casa Lupa.";

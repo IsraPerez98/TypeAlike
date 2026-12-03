@@ -120,7 +120,7 @@ These changes of the prompt did not ship:
 
 #### Pane of a terminal
 
-- A field that shows its text only on the screen and gives no caret, as a terminal of Ghostty or the window of Herdr, holds all of its text. Thus its OCR reads only the field (`OcrArea::Field`, "Screen reads"). In a split of Ghostty, the field is the focused pane, so the other panes and the title of the window stay out of the prompt.
+- A field that shows its text only on the screen and gives no caret, as a terminal of Ghostty or the window of Herdr, holds all of its text. Thus its OCR reads only the field (`ReadArea::Field`, "Screen reads"). In a split of Ghostty, the field is the focused pane, so the other panes and the title of the window stay out of the prompt.
   - An OCR of the whole window joined a row of one pane and the row of the other pane next to it into one line. In 12 captures with the focus in the right pane of a split of Ghostty, 36 lines were such joins.
 - The window of Herdr is one field, with a sidebar and panels beside the terminal. Thus core keeps only the lines in the pane of the block cursor (`screen::in_field_pane`). A line wholly left or right of the pane goes.
   - The pane is the column from the start of the typed line to the cursor, with each line that reaches into that column. The typed line is the line that ends at most 2 cells before the cursor on its row (`MAX_TYPED_LINE_GAP_IN_CELLS`). Thus a cursor far right of the other lines of its pane still gets them.
@@ -193,12 +193,12 @@ These changes of the prompt did not ship:
     - A kept line of an earlier read matches a line of the newest read with or without a time at its end. On `timed` (8 cases), no case changed its match, and the log probability changed by −0.008 (−0.030 to +0.015).
 - When the lines of the accessibility tree that the prompt can keep hold fewer than 40 words with a letter (`MIN_TREE_WORDS`) and the platform can do an OCR, core asks for an OCR read. The tree of an app that draws its text itself, such as the editor of VS Code, often gives only the labels of the app.
 - When the OCR gives no lines, the lines of the tree stay.
-- An OCR reads the whole window only in a chat or an email app (`OcrArea::Window`). Elsewhere, and in a browser also for a chat or an email page, it reads the content that holds the field (`OcrArea::Content`, `screen::ocr_area`):
+- An OCR reads the whole window only in a chat or an email app (`ReadArea::Window`). Elsewhere, and in a browser also for a chat or an email page, it reads the content that holds the field (`ReadArea::Content`, `screen::read_area`):
   - The window of a browser also shows its tabs, its address bar and its bookmarks bar, and other apps show a toolbar, a sidebar or a list of other notes beside the content. These lines are noise for the model, and they put private names into the prompt.
   - In a chat or an email app, core keeps the column of the field itself ("Scope of the lines"). The name in the header of a chat or the address of an email can be outside of the content of the field there, for example in a toolbar.
   - The platform finds the content (`docs/macos.md`, "Screen text"). When it finds none, it reads the whole window.
   - Thus the OCR of a native app leaves out the other panes of a split view, such as a sidebar, but a panel inside a web page stays.
-- A field that shows its text only on the screen, as a terminal, gets an OCR of the field only (`OcrArea::Field`, "Pane of a terminal").
+- A field that shows its text only on the screen, as a terminal, gets an OCR of the field only (`ReadArea::Field`, "Pane of a terminal").
   - Its tree gives none of its text, so each of its screen reads starts with the OCR, without the read of the tree first (`App::screen_source`). Thus the text of the terminal comes one read sooner.
   - On a platform whose OCR loads a model first, the reads use the tree until the warm-up of the OCR ends ("Level of the OCR"). The answer of the tree then starts the warm-up.
   - When suggestions are off in the field, or the OCR cannot read, its reads use the tree.
