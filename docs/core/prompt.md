@@ -81,7 +81,8 @@ These changes of the prompt did not ship:
   - It asks for no read when the user left the app more than 10 minutes ago, measured from the first settle in the new app. Also not when the app does not pass the checks above, when its window was a private window at its last settle, when the user typed a secret there, or when a read of it came after the focus came to it.
   - With the preparation at the first key, the engine asks for no read, so that the first suggestion does not wait.
   - The read uses the lines nearest to the focused field of that window, up to 300 estimated tokens.
-  - When the shell gives no answer, the engine prepares no prompt, and the first key starts the session.
+  - When the shell answers later (`AppWindowRead::Later`), the read has the deadline of a screen read (below). A read that gets no answer by then ends as an answer without text, and the engine prepares the prompt without the screen of that app. Its late answer drops.
+  - The next move to another app can read the window again.
 - The part comes right after the place line: the label "The screen of the app that I used just before:" with the app name, then the lines in curly quotes, with the closing quote on its own line as after an earlier text.
 - The session keeps the part that it got at its start, also when its own screen read answers late or its examples change. The part comes before these parts, and it takes its budget before them. Thus the model runner can reuse the decode of the start of the prompt.
 - The part never goes into the reply words, the pick of the examples, the word bias or `history.bin`. They use only the screen text of the field.
@@ -229,6 +230,7 @@ The pass rule, fixed before the first run:
   - The session reads the screen again at its next key or settled input, because it got no answer.
   - As after an answer, TypeAlike then prepares the prompt, or asks for the suggestion again when the prompt changed.
   - A look at the cursor that gets no answer also ends, so that a later look can start ("Pane of a terminal").
+  - A read of the window of the app that the user left that gets no answer also ends ("Screen of the previous app"). The shell does not note it.
   - The shell notes each ended read with its source (`Shell::record_unanswered_screen_read`). The logs of macOS and Windows get a warning, and the suggestion log of macOS gets the record `screen read got no answer`.
   - The platform also stops a slow step by itself, before the deadline of core (`docs/macos.md`, "Screen text").
 - In a text field of a chat or an email app where the screen text is on, the stop of a scroll also reads the screen:

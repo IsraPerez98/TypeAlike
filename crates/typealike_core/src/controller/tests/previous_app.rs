@@ -1,7 +1,7 @@
 //! Tests of the read of the window of the app that the user left, for a session in another app.
 
 use super::harness::{Call, Harness};
-use crate::controller::{AppWindowRead, Delivery, FocusChange};
+use crate::controller::{AppWindowRead, Delivery, FocusChange, SCREEN_READ_DEADLINE, Timer};
 use crate::desktop::{
     AppWindow, Confidence, Field, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenText, Timestamp,
 };
@@ -93,6 +93,18 @@ fn windows_read(harness: &mut Harness) -> Vec<AppWindow> {
         .collect()
 }
 
+/// The id of the read of a window that the controller started.
+fn app_window_read(harness: &mut Harness) -> ScreenReadId {
+    harness
+        .take_calls()
+        .into_iter()
+        .find_map(|call| match call {
+            Call::ReadAppWindow(read, _) => Some(read),
+            _ => None,
+        })
+        .expect("the controller read a window")
+}
+
 fn sheet_window() -> AppWindow {
     AppWindow {
         app_id: SHEET_APP.to_owned(),
@@ -166,14 +178,76 @@ fn window_read_that_answers_later_prepares_the_prompt_with_its_text() {
     harness.shell.app_window_read = AppWindowRead::Later;
     settle_in_sheet(&mut harness);
     settle_in_mail(&mut harness);
-    let Some(Call::ReadAppWindow(read, _)) = harness.take_calls().pop() else {
-        panic!("the controller read no window");
-    };
+    let read = app_window_read(&mut harness);
 
     answer_screen(&mut harness, read, sheet_screen());
 
     let prompt = last_prompt(&harness);
     assert!(prompt.contains(BLOCK), "{prompt}");
+}
+
+/// A harness in Mail after the input settled in the spreadsheet app, where the read of the window
+/// of the spreadsheet app answers later. Returns the id of that read.
+fn harness_with_a_window_read_that_answers_later() -> (Harness, ScreenReadId) {
+    let mut harness = harness(Settings::default());
+    harness.shell.app_window_read = AppWindowRead::Later;
+    settle_in_sheet(&mut harness);
+    settle_in_mail(&mut harness);
+    let read = app_window_read(&mut harness);
+    (harness, read)
+}
+
+#[test]
+fn window_read_that_answers_later_starts_the_deadline() {
+    let mut harness = harness(Settings::default());
+    harness.shell.app_window_read = AppWindowRead::Later;
+    settle_in_sheet(&mut harness);
+    settle_in_mail(&mut harness);
+
+    let calls = harness.take_calls();
+
+    assert_eq!(
+        calls.last(),
+        Some(&Call::StartTimer(Timer::ScreenReadDeadline, SCREEN_READ_DEADLINE)),
+        "{calls:?}"
+    );
+}
+
+#[test]
+fn deadline_of_an_unanswered_window_read_prepares_the_prompt_without_a_previous_screen() {
+    let (mut harness, _) = harness_with_a_window_read_that_answers_later();
+
+    harness.run_out_screen_read_deadline();
+
+    assert_eq!(
+        harness.last_request(),
+        Some(preparation_request(
+            &["Where I am typing: Format: email; App: Mail"],
+            ""
+        ))
+    );
+}
+
+#[test]
+fn window_read_answer_after_its_deadline_drops() {
+    let (mut harness, read) = harness_with_a_window_read_that_answers_later();
+    harness.run_out_screen_read_deadline();
+    harness.take_calls();
+
+    answer_screen(&mut harness, read, sheet_screen());
+
+    assert_eq!(harness.take_calls(), []);
+}
+
+#[test]
+fn move_to_another_app_after_an_unanswered_window_read_reads_the_window_again() {
+    let (mut harness, _) = harness_with_a_window_read_that_answers_later();
+    harness.run_out_screen_read_deadline();
+    settle_in_sheet(&mut harness);
+
+    settle_in_mail(&mut harness);
+
+    assert_eq!(windows_read(&mut harness), [sheet_window()]);
 }
 
 #[test]

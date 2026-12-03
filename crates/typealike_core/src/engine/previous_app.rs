@@ -224,10 +224,12 @@ impl Engine {
 
     /// Whether `read` is the read of the window of another app that waits for its answer.
     pub(crate) fn is_app_window_read(&self, read: ScreenReadId) -> bool {
-        self.app_screens
-            .window_read
-            .as_ref()
-            .is_some_and(|wait| wait.id == read)
+        self.waiting_app_window_read() == Some(read)
+    }
+
+    /// The id of the read of the window of another app that waits for its answer.
+    pub(crate) fn waiting_app_window_read(&self) -> Option<ScreenReadId> {
+        self.app_screens.window_read.as_ref().map(|wait| wait.id)
     }
 
     /// Keeps the lines of the answer `read` to the read of the window of another app, at the time
