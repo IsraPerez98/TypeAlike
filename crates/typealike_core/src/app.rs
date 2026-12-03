@@ -638,6 +638,13 @@ impl App {
         self.engine.is_app_window_read(read)
     }
 
+    /// The id of the read of the window of the app that the user left, while it waits for its
+    /// answer.
+    #[must_use]
+    pub fn waiting_app_window_read(&self) -> Option<ScreenReadId> {
+        self.engine.waiting_app_window_read()
+    }
+
     /// Handles the answer to the read of the window of the app that the user left. Its lines go
     /// into the session that starts in the focused field of `desktop`. Then, as after the answer
     /// to a read of the screen, it returns the request that prepares the prompt of that field.

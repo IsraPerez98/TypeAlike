@@ -29,7 +29,8 @@ use crate::app::{
 };
 use crate::desktop::{
     AfterCaret, CopiedText, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow,
-    OcrAvailability, OcrStart, Permission, PermissionState, ScreenRead, ScreenRect, Surroundings, Timestamp,
+    OcrAvailability, OcrStart, Permission, PermissionState, ScreenRead, ScreenReadId, ScreenRect, ScreenText,
+    Surroundings, Timestamp,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{AfterAccept, Reaction};
@@ -464,9 +465,13 @@ impl Controller {
         }
     }
 
-    /// Ends the read of the screen and the look at the cursor that got no answer within
-    /// [`SCREEN_READ_DEADLINE`] after the start of the newest read, and notes it in the shell.
+    /// Ends the read of the screen, the look at the cursor and the read of the window of another
+    /// app that got no answer within [`SCREEN_READ_DEADLINE`] after the start of the newest read,
+    /// as answers without text. It notes the read of the screen in the shell.
     fn on_screen_read_deadline(&mut self, shell: &mut dyn Shell) {
+        if let Some(read) = self.app.waiting_app_window_read() {
+            self.on_app_window_read(read, None, shell);
+        }
         let Some(source) = self.app.waiting_screen_read() else {
             return;
         };
@@ -940,17 +945,10 @@ impl Controller {
                 shell.start_timer(Timer::ScreenReadDeadline, SCREEN_READ_DEADLINE);
                 shell.read_screen(read, source);
             }
-            Some(SettledWork::ReadAppWindow { read, window }) => {
-                if let AppWindowRead::Now(text) = shell.read_app_window(read, &window) {
-                    let answer = ScreenRead {
-                        id: read,
-                        text,
-                        cursor: None,
-                    };
-                    let work = self.app.on_app_window_read(answer, &*shell);
-                    self.do_settled_work(work, shell);
-                }
-            }
+            Some(SettledWork::ReadAppWindow { read, window }) => match shell.read_app_window(read, &window) {
+                AppWindowRead::Now(text) => self.on_app_window_read(read, text, shell),
+                AppWindowRead::Later => shell.start_timer(Timer::ScreenReadDeadline, SCREEN_READ_DEADLINE),
+            },
             Some(SettledWork::Prepare(request)) => self.request_suggestion(request, shell),
             Some(SettledWork::Suggest(reaction)) => {
                 self.apply(reaction, shell);
@@ -1486,8 +1484,7 @@ impl Controller {
     /// the window of another app goes to [`App::on_app_window_read`].
     fn on_screen_read(&mut self, read: ScreenRead, shell: &mut dyn Shell) {
         if self.app.is_app_window_read(read.id) {
-            let work = self.app.on_app_window_read(read, &*shell);
-            self.do_settled_work(work, shell);
+            self.on_app_window_read(read.id, read.text, shell);
             return;
         }
         let is_only_a_look = self.app.is_cursor_look(read.id);
@@ -1502,6 +1499,18 @@ impl Controller {
         if is_anchor_moved && shell.is_ghost_shown() && !self.caret_wait.is_timer_pending() {
             self.render_waiting_ghost(shell);
         }
+    }
+
+    /// Gives `text`, the answer `read` to the read of the window of another app, to
+    /// [`App::on_app_window_read`], and does the work after it.
+    fn on_app_window_read(&mut self, read: ScreenReadId, text: Option<ScreenText>, shell: &mut dyn Shell) {
+        let answer = ScreenRead {
+            id: read,
+            text,
+            cursor: None,
+        };
+        let work = self.app.on_app_window_read(answer, &*shell);
+        self.do_settled_work(work, shell);
     }
 
     /// The badge at the caret of `read`, or `None` while no badge shows. A shell that gives the
