@@ -276,7 +276,7 @@ impl Engine {
                 None
             }
             (TypoCheck::Off, KnownWord::First) if self.has_known_word_without_typo_rule() => {
-                Some(self.request_with_known_word(self.typo_check, KnownWord::WithRule))
+                Some(self.request_with_known_word(self.typo_check_now(), KnownWord::WithRule))
             }
             _ => None,
         }
@@ -285,10 +285,11 @@ impl Engine {
     /// Whether the typo rule is on, and the request for the text before the caret has no typo
     /// rule because a dictionary of the text knows its last word.
     fn has_known_word_without_typo_rule(&mut self) -> bool {
+        let typo_check = self.typo_check_now();
         let (Some(dictionary), Some(session)) = (self.dictionary.as_mut(), self.session.as_ref()) else {
             return false;
         };
-        self.typo_check != TypoCheck::Off && dictionary.needs_no_typo_check(&session.text_before)
+        typo_check != TypoCheck::Off && dictionary.needs_no_typo_check(&session.text_before)
     }
 
     /// Whether the `completion` of the newest request, with nothing typed since, stopped for a typo

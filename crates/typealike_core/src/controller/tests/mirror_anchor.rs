@@ -432,6 +432,28 @@ fn found_cursor_puts_the_lines_under_its_row_below_the_field() {
 }
 
 #[test]
+fn session_read_starts_the_typed_text_with_the_text_before_the_cursor() {
+    let mut harness = harness_in(terminal());
+    let input_line = ScreenLine {
+        text: "❯ ask Owen to".to_owned(),
+        frame: ScreenRect {
+            left: 150,
+            top: 715,
+            right: CURSOR.left - 9,
+            bottom: 730,
+        },
+        confidence: Confidence::CERTAIN,
+    };
+    let mut screen = pane_with_a_status_line();
+    screen.lines.retain(|line| line.text != INPUT_MARK);
+    screen.lines.push(input_line);
+
+    let prompt = prompt_after_a_session_read(&mut harness, screen, Some(vec![CURSOR]));
+
+    assert!(prompt.ends_with("ask Owen to D"), "{prompt}");
+}
+
+#[test]
 fn later_look_without_a_caret_shows_the_mirror_at_the_bottom_edge() {
     let mut harness = harness_in(terminal());
     harness.shell.caret_look = CaretLook::Later;

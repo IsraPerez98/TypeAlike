@@ -33,7 +33,7 @@ use earlier_writing::needs_new_tables;
 use ended_session::KeyEndedSession;
 use offer::Offer;
 use preface::ScreenReads;
-use session::Session;
+use session::{InputLineText, Session};
 use spelling::Dictionary;
 use suggestion::{ends_with_typo, fix_after_delimiter, typed_after_letters};
 
@@ -331,6 +331,7 @@ impl Engine {
         if self.session.is_none() {
             self.follow_clock(desktop);
         }
+        let has_earlier_read = self.screen_reads.is_reading();
         let session = self.session.take().unwrap_or_else(|| {
             let surroundings = read_surroundings(desktop);
             let mut session = Session::new(
@@ -340,6 +341,9 @@ impl Engine {
                 self.text_limits,
             );
             session.reply_to = self.reply_words(&surroundings);
+            if has_earlier_read {
+                session.input_line = InputLineText::Closed;
+            }
             session
         });
         self.session.insert(session)

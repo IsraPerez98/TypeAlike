@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::{Arc, mpsc};
 use std::time::Instant;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use typealike_core::app::{App, SettledWork};
 use typealike_core::desktop::ScreenRead;
 use typealike_core::engine::Reaction;
@@ -372,7 +372,8 @@ impl Typing<'_> {
     /// Opens the field of the case without the text before the last key, and lets the input settle
     /// with the `preparation`. Then it types that text in `app` as a writer does: the screen read of
     /// the session answers the first key, and the input settles after each line break and after
-    /// the space after the end of a sentence. The next key replaces the request of each key.
+    /// the space after the end of a sentence. The next key replaces the request of each key. The
+    /// text that the field held before the session is not typed again.
     fn type_before_last_key(
         &self,
         model: &mut ModelSession,
@@ -382,8 +383,18 @@ impl Typing<'_> {
         let screen = self.case.screen.as_ref();
         let (before_key, _) = self.case.last_key()?;
         let mut settled = Self::settle(model, app, &self.case.field(String::new()), screen, preparation)?;
-        let mut typed = String::new();
-        for character in before_key.chars() {
+        let held = self.case.typed_before_session();
+        let to_type = before_key
+            .strip_prefix(held)
+            .filter(|rest| !rest.is_empty())
+            .with_context(|| {
+                format!(
+                    "case {} types nothing after its typed_before_session",
+                    self.case.id
+                )
+            })?;
+        let mut typed = held.to_owned();
+        for (index, character) in to_type.chars().enumerate() {
             let key = if character == '\n' {
                 Key::Enter
             } else {
@@ -394,7 +405,7 @@ impl Typing<'_> {
             }
             typed.push(character);
             let field = self.case.field(typed.clone());
-            let read = if typed.chars().count() == 1 {
+            let read = if index == 0 {
                 let work = app.start_session_screen_read(&field);
                 Self::finish(model, app, work, &field, screen, Preparation::Skip)?
             } else if is_pause_after(&typed) {

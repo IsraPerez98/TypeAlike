@@ -49,6 +49,10 @@ const CUT_MARK: &str = "…";
 /// The most cells between the end of the typed line of a terminal and its block cursor. Before the
 /// terminal writes a key back, the cursor is one space after the prompt mark.
 const MAX_TYPED_LINE_GAP_IN_CELLS: i32 = 2;
+/// The least space between the end of the typed line of a terminal and its block cursor that is a
+/// space after the text, in percent of a cell. The last letter of a line ends before the end of
+/// its cell, a narrow sign such as a period about half a cell before it.
+const MIN_END_SPACE_PERCENT_OF_CELL: i32 = 75;
 
 /// What the prompt knows of the text of the focused field, for the lines of the screen.
 #[derive(Debug, Clone, Copy)]
@@ -207,6 +211,56 @@ pub(crate) fn in_field_pane(mut screen: ScreenText, cursor: Option<ScreenRect>) 
     screen
 }
 
+/// Returns the typed line of `cursor`, the block cursor of a terminal: the line on its row that
+/// ends nearest to it, at most [`MAX_TYPED_LINE_GAP_IN_CELLS`] cells before it.
+fn typed_line_of(lines: &[ScreenLine], cursor: ScreenRect) -> Option<&ScreenLine> {
+    let max_gap = (cursor.right - cursor.left).saturating_mul(MAX_TYPED_LINE_GAP_IN_CELLS);
+    lines
+        .iter()
+        .filter(|line| is_on_the_row_of(line.frame, cursor) && line.frame.left < cursor.left)
+        .filter(|line| cursor.left - line.frame.right <= max_gap)
+        .max_by_key(|line| line.frame.right)
+}
+
+/// Returns the text before `cursor`, the block cursor of a field that shows its text only on the
+/// screen, as `screen` shows it: the typed line of the cursor ([`typed_line_of`]) after the words
+/// at its start that hold no letter or digit, such as the prompt mark of a terminal. Text
+/// recognition gives no space at the end of a line, so the text ends with a space when the line
+/// ends at least [`MIN_END_SPACE_PERCENT_OF_CELL`] of a cell before the cursor. `None` when the
+/// line does not start with such a mark, as a shell prompt with the name of the user, when that
+/// text is empty, when text recognition is not sure of the line, or when the line goes on past
+/// the middle of the cursor: then the cursor is on a letter, as on the placeholder of an empty
+/// input.
+pub(crate) fn text_before_cursor(screen: &ScreenText, cursor: ScreenRect) -> Option<String> {
+    let line = typed_line_of(&screen.lines, cursor)
+        .filter(|line| line.confidence >= MIN_CONFIDENCE)
+        .filter(|line| line.frame.right <= cursor.left.midpoint(cursor.right))?;
+    let text = plain_text(&line.text);
+    let words = after_prompt_marks(&text).filter(|words| !words.is_empty())?;
+    let free_space = cursor.left - line.frame.right;
+    let cell = cursor.right - cursor.left;
+    let has_end_space = free_space.saturating_mul(100) >= cell.saturating_mul(MIN_END_SPACE_PERCENT_OF_CELL);
+    Some(if has_end_space {
+        format!("{words} ")
+    } else {
+        words.to_owned()
+    })
+}
+
+/// Returns the text after the words at the start of `text` that hold no letter or digit, as "❯" or
+/// "$". `None` when `text` does not start with such a word.
+fn after_prompt_marks(text: &str) -> Option<&str> {
+    let is_prompt_mark = |word: &str| !word.chars().any(char::is_alphanumeric);
+    let mut rest = text.trim_start();
+    if !rest.split_whitespace().next().is_some_and(is_prompt_mark) {
+        return None;
+    }
+    while let Some(word) = rest.split_whitespace().next().filter(|word| is_prompt_mark(word)) {
+        rest = rest[word.len()..].trim_start();
+    }
+    Some(rest)
+}
+
 /// Returns the part of the window that a read of the tree or an OCR keeps for the field of
 /// `surroundings`. A browser shows its tabs, its address bar and its bookmarks around the page, so
 /// a read keeps the content of the field there, and also outside of a chat or an email app. In a chat or an email app, the
@@ -253,14 +307,7 @@ impl Column {
     /// far as `field` goes. The line before the cursor is the typed line, so that a cursor far
     /// right of the other lines of its pane still gets them.
     fn of_cursor(lines: &[ScreenLine], cursor: ScreenRect, field: Self) -> Self {
-        let max_gap = (cursor.right - cursor.left).saturating_mul(MAX_TYPED_LINE_GAP_IN_CELLS);
-        let typed_line_left = lines
-            .iter()
-            .map(|line| line.frame)
-            .filter(|frame| is_on_the_row_of(*frame, cursor) && frame.left < cursor.left)
-            .filter(|frame| cursor.left - frame.right <= max_gap)
-            .max_by_key(|frame| frame.right)
-            .map_or(cursor.left, |frame| frame.left);
+        let typed_line_left = typed_line_of(lines, cursor).map_or(cursor.left, |line| line.frame.left);
         let typed_span = Self {
             left: typed_line_left,
             right: cursor.right,
@@ -1797,6 +1844,90 @@ mod tests {
         let lines = texts_in_pane(screen, Some(rect(202, 138, 210, 157)));
 
         assert_eq!(lines, texts(&["hello world", "12:04:10", "the quick brown fox"]));
+    }
+
+    /// The block cursor of a terminal with cells of 9 x 19 pixels, on the row of [`input_line`].
+    const INPUT_CURSOR: ScreenRect = rect(560, 138, 569, 157);
+
+    /// A screen line with `text` on the row of [`INPUT_CURSOR`] from `left` to `right`.
+    fn input_line(text: &str, left: i32, right: i32) -> ScreenLine {
+        line(text, rect(left, 140, right, 155))
+    }
+
+    fn text_before_input_cursor(lines: Vec<ScreenLine>) -> Option<String> {
+        text_before_cursor(&terminal_screen(WINDOW_FIELD, lines), INPUT_CURSOR)
+    }
+
+    #[test]
+    fn text_before_cursor_is_the_typed_line_without_its_prompt_marks() {
+        let rows = [
+            vec![input_line("❯ fix the bu", 300, 560)],
+            vec![input_line("$ git che", 470, 559)],
+            vec![input_line("> - ❯ /review the", 380, 558)],
+            vec![
+                line("Spaces", rect(18, 140, 200, 155)),
+                input_line("› run the te", 450, 560),
+            ],
+        ];
+
+        let texts = rows.map(text_before_input_cursor);
+
+        assert_eq!(
+            texts,
+            [
+                Some("fix the bu".to_owned()),
+                Some("git che".to_owned()),
+                Some("/review the".to_owned()),
+                Some("run the te".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn text_before_cursor_ends_with_a_space_when_a_cell_is_free_before_the_cursor() {
+        let rows = [
+            input_line("❯ fix the bug", 300, 551),
+            input_line("❯ fix the bug", 300, 556),
+        ];
+
+        let texts = rows.map(|row| text_before_input_cursor(vec![row]));
+
+        assert_eq!(
+            texts,
+            [Some("fix the bug ".to_owned()), Some("fix the bug".to_owned())]
+        );
+    }
+
+    #[test]
+    fn text_before_cursor_is_none_without_typed_text_before_the_cursor() {
+        let low_confidence = ScreenLine {
+            confidence: Confidence(30),
+            ..input_line("❯ fix the bu", 300, 560)
+        };
+        let rows = [
+            vec![input_line("❯", 540, 551)],
+            vec![input_line("❯ Try \"fix the lint errors\"", 540, 800)],
+            vec![input_line("❯ fix the bu", 300, 530)],
+            vec![line("❯ fix the bu", rect(300, 100, 560, 115))],
+            vec![low_confidence],
+        ];
+
+        let texts = rows.map(text_before_input_cursor);
+
+        assert_eq!(texts, [None, None, None, None, None]);
+    }
+
+    #[test]
+    fn text_before_cursor_is_none_when_the_line_does_not_start_with_a_prompt_mark() {
+        let rows = [
+            input_line("owen@mini shop-api %", 380, 551),
+            input_line("owen@mini shop-api % git che", 300, 560),
+            input_line("fix the bu", 400, 560),
+        ];
+
+        let texts = rows.map(|row| text_before_input_cursor(vec![row]));
+
+        assert_eq!(texts, [None, None, None]);
     }
 
     #[test]
