@@ -804,6 +804,9 @@ impl App {
         let field = desktop.field();
         self.is_in_open_field = field == Field::Open;
         if field == Field::Excluded {
+            if matches!(key, Key::Char(character) if !character.is_whitespace()) {
+                self.engine.forget_app_screen(desktop);
+            }
             self.idle_field_place = None;
             return self.engine.reset();
         }

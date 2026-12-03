@@ -28,6 +28,9 @@ const NAME_LINE_START: &str = "My name is ";
 /// The label of the line that tells where the user types, before the parts of the place
 /// ([`PLACE_PART_LABELS`]).
 const PLACE_LABEL: &str = "Where I am typing:";
+/// The label of the screen text of the app that the user used just before the app of the field,
+/// before the name of that app and its lines in quotes.
+const PREVIOUS_APP_LABEL: &str = "The screen of the app that I used just before:";
 /// The label of the earlier texts of the writer, which come on the lines after it, each with its
 /// age ([`age_frame`]).
 const EARLIER_WRITING_LABEL: &str = "My earlier writing:";
@@ -47,9 +50,10 @@ const AFTER_CARET_LABEL: &str = "The text that comes right after the part that I
 /// Each fixed label of the prompt, in the order of the prompt: the labels of the parts of the
 /// preface, then the [`TEXT_HEADING`]. Each one starts a frame line ([`Preface::frame_lines`]).
 #[cfg(test)]
-pub(crate) const LABELS: [&str; 9] = [
+pub(crate) const LABELS: [&str; 10] = [
     NOTES_LABEL,
     PLACE_LABEL,
+    PREVIOUS_APP_LABEL,
     EARLIER_WRITING_LABEL,
     CLIPBOARD_LABEL,
     BELOW_FIELD_LABEL,
@@ -154,6 +158,30 @@ pub(crate) struct ScreenPart<'text> {
     pub(crate) typed: &'text str,
 }
 
+/// The lines of the screen of the app that the user used just before the app of the field, which a
+/// preface shows after the place. `Debug` shows only the length of each text, so logs never hold
+/// the text on the screen.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PreviousScreen {
+    /// The name of that app, as the user knows it.
+    pub(crate) app_name: Option<String>,
+    /// The lines of its window nearest to its field, in reading order.
+    pub(crate) lines: String,
+}
+
+impl fmt::Debug for PreviousScreen {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("PreviousScreen")
+            .field(
+                "app_name",
+                &self.app_name.as_ref().map(|name| name.chars().count()),
+            )
+            .field("lines", &self.lines.chars().count())
+            .finish()
+    }
+}
+
 /// What the model reads before the text.
 #[derive(PartialEq, Eq)]
 pub(crate) struct Preface {
@@ -169,6 +197,9 @@ pub(crate) struct Preface {
     /// The name of the field when the place line shows it. Some apps give their placeholder as the
     /// name of the field, so a suggestion must not start an empty field as the name starts.
     pub(crate) field_name: Option<String>,
+    /// The screen of the previous app that the preface got. Each new preface of the session gets
+    /// it again, so that this part of the prompt stays the same for the whole session.
+    pub(crate) previous_screen: Option<PreviousScreen>,
 }
 
 /// Whether `frame_line` is the line that gives the name of the writer ([`NAME_LINE_START`]).
@@ -193,30 +224,34 @@ pub(crate) fn preface(
     clipboard: Option<&str>,
     screen: Option<ScreenPart<'_>>,
 ) -> String {
-    preface_with_screen_lines(writer, surroundings, clipboard, screen)
+    preface_with_screen_lines(writer, surroundings, clipboard, screen, None)
         .0
         .text
 }
 
 /// Returns what the model reads before the text, with its frame lines, and the lines above the
 /// field on the screen that it shows, in reading order. The preface has the [`FRAME`], the notes
-/// of the `writer` on one line, the place where the user types, the earlier texts of the `writer`
-/// with their age, the `clipboard` text, the text below the field on the `screen`, the text above
-/// the field, its last line one more time and the text after the caret. The text above the field
-/// comes late, so the messages of a chat come just before the reply. The text after the caret
-/// comes last, next to the heading, so that the model writes text that leads into it. Each part
-/// that is empty is left out. The parts fill [`PREFACE_TOKENS`] in the order of their priority:
-/// the frame, the notes, the text after the caret, the place, the screen, the earlier texts and
-/// the clipboard.
+/// of the `writer` on one line, the place where the user types, the `previous_screen`, the earlier
+/// texts of the `writer` with their age, the `clipboard` text, the text below the field on the
+/// `screen`, the text above the field, its last line one more time and the text after the caret.
+/// The previous screen comes before the parts that change while the user types. The text above
+/// the field comes late, so the messages of a chat come just before the reply. The text after the
+/// caret comes last, next to the heading, so that the model writes text that leads into it. Each
+/// part that is empty is left out. The parts fill [`PREFACE_TOKENS`] in the order of their
+/// priority: the frame, the notes, the text after the caret, the place, the whole previous screen
+/// or none of it, the screen, the earlier texts and the clipboard.
 pub(crate) fn preface_with_screen_lines(
     writer: &Writer<'_>,
     surroundings: &Surroundings,
     clipboard: Option<&str>,
     screen: Option<ScreenPart<'_>>,
+    previous_screen: Option<PreviousScreen>,
 ) -> (Preface, Vec<String>) {
-    let parts = budgeted_parts(writer, surroundings, clipboard, screen);
+    let parts = budgeted_parts(writer, surroundings, clipboard, screen, previous_screen.as_ref());
     let screen_lines_above = parts.above.clone();
-    (preface_of(parts), screen_lines_above)
+    let mut preface = preface_of(parts);
+    preface.previous_screen = previous_screen;
+    (preface, screen_lines_above)
 }
 
 /// The parts of a preface after their cut to the budget, before their layout.
@@ -232,6 +267,7 @@ struct PrefaceParts<'text> {
     field_name: Option<String>,
     name: Option<String>,
     place: Option<String>,
+    previous_screen: Option<String>,
     examples: Vec<(&'text str, Option<u64>)>,
     clipboard: Option<&'text str>,
     below: String,
@@ -247,6 +283,7 @@ fn budgeted_parts<'text>(
     surroundings: &'text Surroundings,
     clipboard: Option<&'text str>,
     screen: Option<ScreenPart<'_>>,
+    previous_screen: Option<&PreviousScreen>,
 ) -> PrefaceParts<'text> {
     let mut budget = Budget(PREFACE_TOKENS);
     budget.spend(FRAME);
@@ -262,6 +299,9 @@ fn budgeted_parts<'text>(
         .as_ref()
         .map(|field_text| budget.take_start(field_text.after_caret.trim(), after_caret_tokens(surroundings)));
     let place = place_line(surroundings).map(|line| budget.take_start(&line, PREFACE_TOKENS).to_owned());
+    let previous_screen = previous_screen
+        .and_then(previous_line)
+        .filter(|line| budget.take_whole(line).is_some());
     let placeholder = shown_label(
         surroundings,
         surroundings.field_labels.placeholder.as_deref(),
@@ -301,6 +341,7 @@ fn budgeted_parts<'text>(
         field_name,
         name,
         place,
+        previous_screen,
         examples,
         clipboard,
         below,
@@ -353,6 +394,11 @@ fn preface_of(parts: PrefaceParts<'_>) -> Preface {
                 .filter(|line| !line.is_empty())
                 .map(|line| (PLACE_LABEL.to_owned(), format!(" {line}"))),
         )
+        .chain(
+            parts
+                .previous_screen
+                .map(|line| (PREVIOUS_APP_LABEL.to_owned(), line)),
+        )
         .chain((!parts.examples.is_empty()).then(|| (EARLIER_WRITING_LABEL.to_owned(), String::new())))
         .chain(examples)
         .chain(
@@ -388,7 +434,18 @@ fn preface_of(parts: PrefaceParts<'_>) -> Preface {
         text,
         frame_lines,
         field_name: parts.field_name,
+        previous_screen: None,
     }
+}
+
+/// Returns the text after the [`PREVIOUS_APP_LABEL`]: the name of the app, then the lines of
+/// `previous` in quotes, with the closing quote on its own line as after an earlier text. `None`
+/// when it has no lines.
+fn previous_line(previous: &PreviousScreen) -> Option<String> {
+    let lines = non_empty(previous.lines.trim())?;
+    let app_name = budgeted_line(previous.app_name.as_deref(), WINDOW_TITLE_TOKENS)
+        .map_or_else(String::new, |name| format!(" {name}"));
+    Some(format!("{app_name}\n“{lines}\n”"))
 }
 
 /// Returns the frame of an earlier text of `days_ago` days before the text: its age in brackets and

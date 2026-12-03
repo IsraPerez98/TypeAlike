@@ -13,6 +13,7 @@ The prompt is in the first person. It has these sections:
   - When the notes are the text of an example in any language of the UI, such as the default notes, the writer did not write them. Thus they are also a frame line, which a suggestion must not copy (`NotesOrigin`, `docs/core/suggestions.md`). The engine finds where the notes come from once for each change of the notes.
 - The name of the writer.
 - The place line.
+- The screen of the previous app ("Screen of the previous app").
 - The text around the caret.
 - The clipboard.
 - The screen text.
@@ -25,6 +26,7 @@ Each section has a budget of estimated tokens. The whole preface has at most 200
 - The name: 20.
 - The text after the caret: 300 in an email app or web mail, 100 in other places. In an email reply, the quoted message that the user answers is in the field after the caret. A platform reads at most 900 characters after the caret (`MAX_CHARS_AFTER_CARET`).
 - The place line: 40 for the window title, 40 for the name of the field and 40 for its hint.
+- The screen of the previous app: all of it or none of it. Its lines are at most 300 when TypeAlike keeps them.
 - The screen text: 800 on a graphics card (`Settings::screen_tokens`). On the CPU, 500 when TypeAlike prepares the prompt before the first key (the switch "Prepare suggestions early" on), else 300. More screen text is too slow to decode on the CPU at the first key. In a chat or an email app, the lines of the last prompt can use 25 percent more ("Order of the lines").
 - The last line above the field that holds a letter one more time, only when the whole line fits and the prompt knows the row of the caret ("Field that hides its text").
 - The earlier writing: 320.
@@ -46,7 +48,7 @@ These changes of the prompt did not ship:
 
 ### Quotes
 
-- The notes, the earlier writing, the clipboard and the text after the caret are in curly quotes after their labels. Each earlier text has a line break before its closing quote (`docs/core/earlier-writing.md`).
+- The notes, the screen of the previous app, the earlier writing, the clipboard and the text after the caret are in curly quotes after their labels. Each earlier text has a line break before its closing quote (`docs/core/earlier-writing.md`).
 - The screen text has no quotes. Each of its parts (below the field, above the field, the last line above the field) starts on the line after its label.
 - The reason: the screen text is often the last part before the heading. With quotes, the model often ended the typed text with the closing quote of that part, and the quote then showed at the end of the suggestion.
 - A closing quote at the end of a suggestion without an opening quote on its line also goes (`docs/core/suggestions.md`, "Closing quote at the end").
@@ -60,6 +62,20 @@ These changes of the prompt did not ship:
   - `chat.jsonl`: 7 helped and 0 harmed (p = 0.016), and the log probability of the next word went up by 0.69. With the default length and stop: 5 helped and 0 harmed. A closing quote showed in 1 case before and in none after.
   - The `use` cases of `recall.jsonl` gave 1 helped and 1 harmed, 28 `joined` cases of `message_times.jsonl` none, and 41 cases of `conversation.jsonl` 1 helped and 0 harmed.
   - The 45 cases of `leaks.jsonl` with screen lines showed no leak of a label before and after, also with the first key as the start of the session and the word replay.
+
+## Screen of the previous app
+
+- While "Use screen text from the previous app" is on, a session can show the screen text of the app that the user used just before (`engine/previous_app.rs`). The user often copies a fact from one app into the next, as a cell of a spreadsheet into a chat.
+- Each screen read that the engine keeps also keeps its lines near the field of its app, with the app id, the app name and the time of the read (`Desktop::now`). The engine keeps the newest read of the last app and the newest read of the app before it. A focus change in the same app, such as a click, keeps them.
+  - It keeps the lines nearest to the field or the caret, up to 300 estimated tokens, as for the screen text ("Budget of the lines"). The lines of the field stay, because the prompt of the other app does not show that field. In a terminal, they hold the newest output at the bottom.
+  - It keeps nothing without a clock, from an app without an id, from a field that gets no suggestions (`Field::Excluded`, a search box, a field of a browser, an address or a subject) or from a private window.
+  - It keeps nothing from an app where the screen text of the previous app is off: the main switch or the switch of the previous app is off, the app is off in the list of the screen text, or the app is a password manager, also when the user turned it on in the list (`ScreenTextSettings::allows_previous_app`).
+  - When the user types a character that is not a space in a field that gets no suggestions, such as a password field of a sign-in window, the engine forgets the kept read of that app.
+  - When the switch turns off, the engine forgets the kept reads.
+- A session that starts in an app gets the newest kept read of another app when it is at most 10 minutes old (`MAX_PREVIOUS_SCREEN_AGE`), its app still passes the checks above, and it has lines. A session in the same app gets none.
+- The part comes right after the place line: the label "The screen of the app that I used just before:" with the app name, then the lines in curly quotes, with the closing quote on its own line as after an earlier text.
+- The session keeps the part that it got at its start, also when its own screen read answers late or its examples change. The part comes before these parts, and it takes its budget before them. Thus the model runner can reuse the decode of the start of the prompt.
+- The part never goes into the reply words, the pick of the examples, the word bias or `history.bin`. They use only the screen text of the field.
 
 ## Text before the caret
 
