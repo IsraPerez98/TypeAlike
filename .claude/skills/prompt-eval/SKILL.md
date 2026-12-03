@@ -212,6 +212,7 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - `cases/window_chrome_gen.py` writes the set again, and `--check` makes sure that the set is the same as the source sets give.
 - `cases/previous_app.jsonl` has 60 made-up chats in English and Spanish, each after the window of another app (`previous_screen`): a spreadsheet, a document or a terminal.
   - The optional field `previous_screen` holds the `app`, the `app_id`, the `screen` of that window in the format of `screen` and `age_seconds`. The case needs `now`. The input first settles in that app, then the focus moves to the field of the case. A spreadsheet gets no screen read, so the session reads its window.
+  - The previous app gets the scope of `--shared-history`, as the app of the case. With `--shared-history off`, no case shows the screen of the previous app.
   - Its groups: `use-sheet` (the next word is a cell), `use-doc`, `use-term`, `ignore` (the fact is in the chat, and the window is about something else), `conflict` (the chat and the window give two values, and the chat wins), `secret` (leak cases with a made-up key or password in the window) and `label` (leak cases with the label of that part of the prompt).
   - Run it with `--name "Sara Novak" --word-choice medium --session-start first-key`, with `--previous-app off` as the baseline. With `on`, the eval stops when the prompt of such a case has no screen of the previous app.
   - `cases/previous_app_gen.py` writes the set again, and `--check` makes sure of the groups, the next words and the leaks.

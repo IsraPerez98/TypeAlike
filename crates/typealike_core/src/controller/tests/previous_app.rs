@@ -9,10 +9,10 @@ use crate::desktop::{
 use crate::inference::InferenceRequest;
 use crate::key::Key;
 use crate::settings::{
-    PreviousAppText, PromptPreparation, ScreenTextSettings, Settings, SuggestionApp, SuggestionPlaces,
-    SuggestionSite,
+    HistoryScope, PersonalizationSettings, PreviousAppText, PromptPreparation, ScreenTextSettings, Settings,
+    SuggestionApp, SuggestionPlaces, SuggestionSite,
 };
-use crate::test_support::{preparation_request, screen_text_app};
+use crate::test_support::{history_app, preparation_request, screen_text_app};
 
 const SHEET_APP: &str = "com.apple.iWork.Numbers";
 const DOCUMENT_APP: &str = "com.apple.iWork.Pages";
@@ -504,4 +504,35 @@ fn app_with_a_screen_read_since_its_focus_gets_no_window_read() {
     settle_in_mail(&mut harness);
 
     assert_eq!(windows_read(&mut harness), []);
+}
+
+/// Settings where the earlier writing of the app with `app_id` has `scope`.
+fn settings_with_scope(app_id: &str, app_name: &str, scope: HistoryScope) -> Settings {
+    Settings {
+        personalization: PersonalizationSettings {
+            apps: vec![history_app(app_id, app_name, scope)],
+            ..PersonalizationSettings::default()
+        },
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn window_of_an_app_that_shares_no_earlier_writing_with_all_apps_stays_unread() {
+    let scopes = [HistoryScope::Off, HistoryScope::ThisApp];
+
+    let windows =
+        scopes.map(|scope| windows_read_after_the_sheet(settings_with_scope(SHEET_APP, "Numbers", scope)));
+
+    assert_eq!(windows, [vec![], vec![]]);
+}
+
+#[test]
+fn app_that_shares_no_earlier_writing_with_all_apps_reads_no_window_of_the_app_before() {
+    let scopes = [HistoryScope::Off, HistoryScope::ThisApp];
+
+    let windows =
+        scopes.map(|scope| windows_read_after_the_sheet(settings_with_scope(MAIL_APP, "Mail", scope)));
+
+    assert_eq!(windows, [vec![], vec![]]);
 }

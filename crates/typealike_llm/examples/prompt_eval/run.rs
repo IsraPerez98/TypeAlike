@@ -327,9 +327,11 @@ impl Typing<'_> {
         Ok((app, KeyRun { answer, millis }))
     }
 
-    /// Whether the case has a previous app and its screen text is on.
+    /// Whether the case has a previous app, both apps share their earlier writing with all apps,
+    /// and the screen text of the previous app is on.
     fn uses_previous_app(&self) -> bool {
-        self.case.previous_window().is_some() && self.settings.screen_text.previous_app == PreviousAppText::On
+        self.case.shares_with_previous_app(self.settings)
+            && self.settings.screen_text.previous_app == PreviousAppText::On
     }
 
     /// Lets the input settle in the field of the previous app of the case, at the time of its read,
