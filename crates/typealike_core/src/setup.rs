@@ -715,8 +715,8 @@ fn about(context: &SetupContext<'_>) -> StepContent {
 }
 
 /// The step of what suggestions can use: the switches of the earlier writing, the copied text and
-/// the screen text, and the switch of the screen text of the previous app while the screen text is
-/// on. Each switch tells what it gives, so the step has no body.
+/// the screen text, and the switch of the screen text of the previous app while the screen text and
+/// the earlier writing are on. Each switch tells what it gives, so the step has no body.
 fn sources(context: &SetupContext<'_>) -> StepContent {
     let translations = context.translations;
     let switch = |id: &'static str, icon, (label, description): (&str, &str), is_on| {
@@ -747,7 +747,11 @@ fn sources(context: &SetupContext<'_>) -> StepContent {
             ),
         ]
         .into_iter()
-        .chain(screen_text_rows(context.screen_text, translations))
+        .chain(screen_text_rows(
+            context.screen_text,
+            context.personalization.history,
+            translations,
+        ))
         .collect(),
         footer: Some(translations.text("setup-sources-footer")),
     };
