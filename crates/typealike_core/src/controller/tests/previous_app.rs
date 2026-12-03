@@ -8,7 +8,10 @@ use crate::desktop::{
 };
 use crate::inference::InferenceRequest;
 use crate::key::Key;
-use crate::settings::{PreviousAppText, PromptPreparation, ScreenTextSettings, Settings};
+use crate::settings::{
+    PreviousAppText, PromptPreparation, ScreenTextSettings, Settings, SuggestionApp, SuggestionPlaces,
+    SuggestionSite,
+};
 use crate::test_support::{preparation_request, screen_text_app};
 
 const SHEET_APP: &str = "com.apple.iWork.Numbers";
@@ -16,6 +19,7 @@ const DOCUMENT_APP: &str = "com.apple.iWork.Pages";
 const MAIL_APP: &str = "com.apple.mail";
 const PASSWORD_MANAGER: &str = "com.1password.1password";
 const BROWSER: &str = "com.apple.Safari";
+const BANK_SITE: &str = "bank.example";
 const START: Timestamp = Timestamp(1_793_890_800);
 const MINUTE: u64 = 60;
 const BLOCK: &str = "The screen of the app that I used just before: Numbers\n“Order 1042 total: 3,150.00\nOrder 1043 total: 980.00\n”";
@@ -391,6 +395,76 @@ fn private_window_stays_unread() {
     settle_in_mail(&mut harness);
 
     assert_eq!(windows_read(&mut harness), []);
+}
+
+/// A harness where `places` sets where suggestions show, after the input settled on a website in
+/// the browser.
+fn harness_after_a_website(places: SuggestionPlaces) -> Harness {
+    let mut harness = harness(Settings {
+        suggestion_places: places,
+        ..Settings::default()
+    });
+    harness.focus_text_field_of(BROWSER, "Safari");
+    harness.shell.surroundings.domain = Some(BANK_SITE.to_owned());
+    harness.settle_input();
+    harness
+}
+
+/// The places where suggestions show, with the bank website off.
+fn bank_site_off() -> SuggestionPlaces {
+    SuggestionPlaces {
+        sites: vec![SuggestionSite {
+            host: BANK_SITE.to_owned(),
+            is_on: false,
+        }],
+        ..SuggestionPlaces::default()
+    }
+}
+
+#[test]
+fn window_of_a_website_where_suggestions_are_off_stays_unread() {
+    let mut harness = harness_after_a_website(bank_site_off());
+
+    settle_in_mail(&mut harness);
+
+    assert_eq!(windows_read(&mut harness), []);
+}
+
+#[test]
+fn window_of_a_website_where_suggestions_are_off_stays_unread_after_a_settle_in_the_address_bar() {
+    let mut harness = harness_after_a_website(bank_site_off());
+    harness.shell.surroundings.domain = None;
+    harness.shell.surroundings.is_outside_web_pages = true;
+    harness.settle_input();
+
+    settle_in_mail(&mut harness);
+
+    assert_eq!(windows_read(&mut harness), []);
+}
+
+#[test]
+fn window_of_a_browser_where_suggestions_are_off_stays_readable() {
+    let places = SuggestionPlaces {
+        apps: vec![SuggestionApp {
+            app_id: BROWSER.to_owned(),
+            app_name: "Safari".to_owned(),
+            app_path: None,
+            is_on: false,
+        }],
+        ..SuggestionPlaces::default()
+    };
+
+    let mut harness = harness_after_a_website(places);
+
+    settle_in_mail(&mut harness);
+
+    assert_eq!(
+        windows_read(&mut harness),
+        [AppWindow {
+            app_id: BROWSER.to_owned(),
+            ocr: None,
+        }]
+    );
 }
 
 #[test]

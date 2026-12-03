@@ -36,6 +36,9 @@ struct FocusedApp {
     since: Timestamp,
     /// Whether the focused window of the app was a private window at the last settle.
     is_private_window: bool,
+    /// The domain of the web page of the last settle in a web page of the app. A settle outside
+    /// each web page, as in the address bar, keeps it.
+    domain: Option<String>,
     /// Whether the user typed a secret in the app, as in a sign-in window.
     has_secret: bool,
     /// Whether a session in the next app asked for a read of the window of the app.
@@ -62,27 +65,20 @@ pub(super) struct AppScreens {
 }
 
 impl AppScreens {
-    /// Notes that `app_id` has the focus at `now`. Another app before it becomes the app that the
-    /// user left.
-    fn note_focus(
-        &mut self,
-        app_id: String,
-        app_name: Option<String>,
-        now: Timestamp,
-        is_private_window: bool,
-    ) {
-        if let Some(focused) = self.focused.as_mut().filter(|focused| focused.app_id == app_id) {
-            focused.is_private_window = is_private_window;
+    /// Notes that `app` has the focus. Another app before it becomes the app that the user left.
+    fn note_focus(&mut self, app: FocusedApp) {
+        if let Some(focused) = self
+            .focused
+            .as_mut()
+            .filter(|focused| focused.app_id == app.app_id)
+        {
+            focused.is_private_window = app.is_private_window;
+            if app.domain.is_some() {
+                focused.domain = app.domain;
+            }
             return;
         }
-        self.left = self.focused.replace(FocusedApp {
-            app_id,
-            app_name,
-            since: now,
-            is_private_window,
-            has_secret: false,
-            is_read_asked: false,
-        });
+        self.left = self.focused.replace(app);
     }
 
     /// Whether a kept read of `app` came after the focus came to it.
@@ -163,9 +159,15 @@ impl Engine {
         let (Some(app_id), Some(now)) = (surroundings.app_id.clone(), desktop.now()) else {
             return;
         };
-        let is_private_window = private_window::is_private_window(&surroundings);
-        self.app_screens
-            .note_focus(app_id, surroundings.app_name, now, is_private_window);
+        self.app_screens.note_focus(FocusedApp {
+            app_id,
+            since: now,
+            is_private_window: private_window::is_private_window(&surroundings),
+            app_name: surroundings.app_name,
+            domain: surroundings.domain,
+            has_secret: false,
+            is_read_asked: false,
+        });
     }
 
     /// Forgets the screen of the focused app of `desktop`, for when the user types a secret there,
@@ -182,8 +184,9 @@ impl Engine {
     /// for the session that starts there, and returns its id and its window. It starts one for
     /// each move to another app, and only when the user left that app at most
     /// [`MAX_PREVIOUS_SCREEN_AGE`] ago, the screen text of the previous app is on there, its window
-    /// was not private, the user typed no secret there, and no read of it came after the focus
-    /// came to it. The read can use `ocr` after the read of the tree ([`AppWindow::ocr_after`]).
+    /// was not private, its last web page is not on a website where suggestions are off, the user
+    /// typed no secret there, and no read of it came after the focus came to it. The read can use
+    /// `ocr` after the read of the tree ([`AppWindow::ocr_after`]).
     pub(crate) fn start_app_window_read(
         &mut self,
         desktop: &dyn Desktop,
@@ -198,9 +201,14 @@ impl Engine {
             .filter(|focused| focused.app_id == app_id)?;
         let age = Duration::from_secs(now.0.saturating_sub(focused.since.0));
         let left = screens.left.as_ref()?;
+        let is_off_site = left
+            .domain
+            .as_deref()
+            .is_some_and(|domain| !self.suggestion_places.allows(None, Some(domain)));
         let is_readable = !left.is_read_asked
             && !left.has_secret
             && !left.is_private_window
+            && !is_off_site
             && age <= MAX_PREVIOUS_SCREEN_AGE
             && self.screen_text.allows_previous_app(&left.app_id)
             && !screens.has_read_since_focus(left);
