@@ -254,6 +254,8 @@ fn word_count(text: &ScreenText) -> usize {
 /// Reads the text of the front window of the app of `target` ([`front_window_of_app`]), and tells
 /// its source: the text elements of its UIA tree, then the OCR of the window when they hold too
 /// few words ([`AppWindow::ocr_after`]). When the OCR gives no text, the text of the tree stays.
+/// No text and no OCR without UIA, or for a window that can hold a password field
+/// ([`Uia::can_hold_password_field`]).
 fn read_app_window(
     target: &AppWindow,
     uia: Option<&Uia>,
@@ -265,7 +267,10 @@ fn read_app_window(
     let Ok(frame) = window_bounds(window) else {
         return (None, WINDOW_TREE_READ);
     };
-    let tree = uia.and_then(|uia| uia.window_text(window, frame));
+    let Some(uia) = uia.filter(|uia| !uia.can_hold_password_field(window)) else {
+        return (None, WINDOW_TREE_READ);
+    };
+    let tree = uia.window_text(window, frame);
     let Some(ocr_read) = target.ocr_after(tree.as_ref()) else {
         return (tree, WINDOW_TREE_READ);
     };

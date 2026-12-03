@@ -325,7 +325,8 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The shell looks for the running app with that bundle identifier (`NSRunningApplication`, `process_of_app`) on the main thread. When the app does not run, or it is TypeAlike, the shell answers at once with no text. Else it answers later, from the queue of the screen reads.
 - The read takes the focused window of the app element, else its main window (`front_window`). It gives no text when the window is minimized, or when the focused element of the app is a password field.
 - The field of the answer is the part of the frame of the focused element of the app in that window, else the window frame. Thus core keeps the lines nearest to the place where the user looked.
-- The read first walks the tree from the focused element outward, as a read of the focused field does. Without a focused element in the window, it walks the whole window.
+- The read first walks the focused element and its children, then the tree outward from that element, as a read of the focused field does. The focused element can be a part of the window that holds fields, such as a web page, so the walk reads it first. Without a focused element in the window, the read walks the whole window.
+- When the walk finds a password field (`AXSecureTextField`, `is_password_field`), the read gives no text and does no OCR. Thus a sign-in window gives no text, also when the user left it without a key. The walk finds only the password fields among the visible elements that it looks at (at most 2000).
 - When core allows an OCR (`AppWindow::ocr`) and the lines of the tree hold too few words (`AppWindow::ocr_after`), the read then does an OCR of the window:
   - It reads a band from 600 pt above the field to 600 pt below it, in the window.
   - The filter of one window (`initWithDesktopIndependentWindow`) also captures the parts of the window that other windows cover.

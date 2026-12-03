@@ -369,7 +369,8 @@ pub(crate) struct FrontWindow {
     pub(crate) window: CFRetained<AXUIElement>,
     pub(crate) frame: CGRect,
     pub(crate) title: Option<String>,
-    /// The element of the window that has the focus of the app, when the app gives one there.
+    /// The element in the window, not the window itself, that has the focus of the app, when the
+    /// app gives one there.
     pub(crate) focused: Option<CFRetained<AXUIElement>>,
     /// The part of the frame of the focused element in the window, else the frame of the window.
     pub(crate) field: CGRect,
@@ -391,7 +392,9 @@ pub(crate) fn front_window(process: i32) -> Option<FrontWindow> {
     }
     let window_frame = frame(&window).filter(is_finite_frame)?;
     let focused = focused.filter(|element| {
-        copy_element(element, WINDOW_ATTRIBUTE).is_some_and(|parent_window| is_same(&parent_window, &window))
+        !is_same(element, &window)
+            && copy_element(element, WINDOW_ATTRIBUTE)
+                .is_some_and(|parent_window| is_same(&parent_window, &window))
     });
     let field = focused
         .as_deref()
