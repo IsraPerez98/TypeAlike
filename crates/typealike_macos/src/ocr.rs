@@ -27,7 +27,7 @@ use objc2_screen_capture_kit::{
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
 use typealike_core::controller::{Delivery, DeliverySink};
 use typealike_core::desktop::{
-    Confidence, CursorLook, EnergySaver, OcrArea, OcrAvailability, OcrRead, PixelColor, ScreenLine,
+    Confidence, CursorLook, EnergySaver, OcrAvailability, OcrRead, PixelColor, ReadArea, ScreenLine,
     ScreenPixels, ScreenRect, ScreenText,
 };
 
@@ -219,7 +219,7 @@ impl Ocr {
 pub(crate) fn look_at_cursor(process: i32) -> Option<CursorLook> {
     let field = focus::focused_field(process)?;
     let started = Instant::now();
-    let capture = capture_band(process, FieldWindow::of(&field, OcrArea::Window));
+    let capture = capture_band(process, FieldWindow::of(&field, ReadArea::Window));
     tracing::debug!(capture = ?started.elapsed(), "captured the field for its cursor");
     cursor_look(&capture?, &field)
 }
@@ -257,7 +257,7 @@ struct OcrRun {
 impl OcrRun {
     /// Writes the run of an OCR of `area` to the log and, with the `suggestion-log` feature, to the
     /// suggestion log.
-    fn log(&self, area: OcrArea) {
+    fn log(&self, area: ReadArea) {
         tracing::debug!(?area, run = ?self, "OCR read");
         #[cfg(feature = "suggestion-log")]
         tracing::info!(
@@ -482,13 +482,13 @@ struct FieldWindow {
     visible_part: CGRect,
     /// The title of the window. Two windows of one app can have the same frame.
     title: Option<String>,
-    /// The frame of the content that holds the field for an OCR of [`OcrArea::Content`], or of the
-    /// field for an OCR of [`OcrArea::Field`].
+    /// The frame of the content that holds the field for an OCR of [`ReadArea::Content`], or of the
+    /// field for an OCR of [`ReadArea::Field`].
     content: Option<CGRect>,
 }
 
 impl FieldWindow {
-    fn of(field: &FocusedField, area: OcrArea) -> Self {
+    fn of(field: &FocusedField, area: ReadArea) -> Self {
         Self {
             visible_part: field
                 .window
@@ -498,9 +498,9 @@ impl FieldWindow {
                 .unwrap_or(field.frame),
             title: field.window_title.clone(),
             content: match area {
-                OcrArea::Window => None,
-                OcrArea::Content => content_frame(field),
-                OcrArea::Field => Some(field.frame),
+                ReadArea::Window => None,
+                ReadArea::Content => content_frame(field),
+                ReadArea::Field => Some(field.frame),
             },
         }
     }

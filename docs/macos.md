@@ -65,8 +65,8 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The OCR captures the window of the app that holds the middle of the visible part. It reads a band from 600 pt above the visible part to 600 pt below it (`BAND_POINTS`).
 - Two windows of one app can have the same frame. Of the windows that hold that point, the OCR captures the window with the longest title that starts the window title, else the first one (`picked_window`). Chrome gives its name after the title of the page only in the AX title.
 - When the frame of the AX window is unknown, or the field has no part in it, the OCR uses the full frame of the field.
-- An OCR of the field (`OcrArea::Field`) reads only the visible part of the field: the focused pane of a split of Ghostty, or the whole window of Herdr.
-- An OCR of the content (`OcrArea::Content`) reads only the part of the window that holds the content of the field (`content_frame`, `content_position`). The read looks at 64 elements at most on the way up from the field to its window (`MAX_CONTENT_DEPTH`).
+- An OCR of the field (`ReadArea::Field`) reads only the visible part of the field: the focused pane of a split of Ghostty, or the whole window of Herdr.
+- An OCR of the content (`ReadArea::Content`) reads only the part of the window that holds the content of the field (`content_frame`, `content_position`). The read looks at 64 elements at most on the way up from the field to its window (`MAX_CONTENT_DEPTH`).
   - The content is the outermost web area above the field: the page of a browser tab, without the tabs, the address bar and the bookmarks bar. A field in a frame of the page gets the whole page.
   - Else it is the nearest pane of a split group above the field, such as the editor of Notes without its toolbar, its sidebar and its list of notes.
   - A field that is itself a web area, such as the body of an email in Mail, gets no content. A field without such an element above it, such as the in-cell editor of Excel, which has no parent in the tree, also gets none. The OCR then reads the window.

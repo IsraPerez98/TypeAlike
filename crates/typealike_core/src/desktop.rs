@@ -256,12 +256,12 @@ pub enum ScreenSource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OcrRead {
     /// The part of the window that the OCR reads.
-    pub area: OcrArea,
+    pub area: ReadArea,
 }
 
 /// The part of the window around the focused field that an OCR reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OcrArea {
+pub enum ReadArea {
     /// The whole window.
     Window,
     /// The content that holds the field when the platform can find it, such as the web page in a

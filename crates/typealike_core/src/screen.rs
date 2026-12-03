@@ -9,7 +9,7 @@ pub(crate) use conversation::ConversationLines;
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
-use crate::desktop::{Confidence, FieldText, OcrArea, ScreenLine, ScreenRect, ScreenText, Surroundings};
+use crate::desktop::{Confidence, FieldText, ReadArea, ScreenLine, ScreenRect, ScreenText, Surroundings};
 use crate::excerpt::{
     estimated_tokens, first_tokens, from_word, icons_as_spaces, last_tokens, one_line, start_at_word,
 };
@@ -213,14 +213,14 @@ pub(crate) fn in_field_pane(mut screen: ScreenText, cursor: Option<ScreenRect>) 
 /// name in the header of a chat or the address of an email can be outside of that content. A
 /// field that shows its text only on the screen, as a terminal, holds all of its text, so the OCR
 /// reads only the field. Text recognition joins the rows of two panes of a split into one line.
-pub(crate) fn ocr_area(surroundings: &Surroundings) -> OcrArea {
+pub(crate) fn read_area(surroundings: &Surroundings) -> ReadArea {
     let is_browser = Format::of_place(surroundings.app_id.as_deref(), None) == Some(Format::WebPage);
     if surroundings.shows_text_only_on_screen {
-        OcrArea::Field
+        ReadArea::Field
     } else if is_browser || LineScope::of(surroundings) == LineScope::Window {
-        OcrArea::Content
+        ReadArea::Content
     } else {
-        OcrArea::Window
+        ReadArea::Window
     }
 }
 
@@ -1772,7 +1772,7 @@ mod tests {
     #[test]
     fn ocr_of_a_field_that_shows_its_text_only_on_the_screen_reads_only_the_field() {
         let areas = [true, false].map(|shows_text_only_on_screen| {
-            ocr_area(&Surroundings {
+            read_area(&Surroundings {
                 app_id: Some("com.mitchellh.ghostty".to_owned()),
                 has_unreadable_text: true,
                 shows_text_only_on_screen,
@@ -1780,7 +1780,7 @@ mod tests {
             })
         });
 
-        assert_eq!(areas, [OcrArea::Field, OcrArea::Content]);
+        assert_eq!(areas, [ReadArea::Field, ReadArea::Content]);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use super::fixtures::{FakeDesktop, MAIL, TextField, app_preparing_on_first_key, app_preparing_on_focus};
 use crate::app::{App, SettledWork, TrayCommand};
 use crate::desktop::{
-    Confidence, Field, OcrArea, OcrAvailability, OcrRead, OcrStart, ScreenLine, ScreenRead, ScreenReadId,
+    Confidence, Field, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenLine, ScreenRead, ScreenReadId,
     ScreenRect, ScreenSource, ScreenText,
 };
 use crate::engine::Reaction;
@@ -94,7 +94,9 @@ fn source_of(work: Option<&SettledWork>) -> Option<ScreenSource> {
     }
 }
 
-const FIELD_OCR: ScreenSource = ScreenSource::Ocr(OcrRead { area: OcrArea::Field });
+const FIELD_OCR: ScreenSource = ScreenSource::Ocr(OcrRead {
+    area: ReadArea::Field,
+});
 
 #[test]
 fn settled_field_that_shows_its_text_only_on_the_screen_reads_the_screen() {
@@ -656,7 +658,7 @@ fn ocr_warm_up_starts_once_after_an_answer_that_needs_an_ocr() {
 }
 
 /// Returns the area of the OCR read that an answer without lines starts in `place`.
-fn ocr_area_in(place: &TextField) -> Option<OcrArea> {
+fn ocr_area_in(place: &TextField) -> Option<ReadArea> {
     let mut app = App::new();
     let Some(SettledWork::ReadScreen { read, .. }) = app.on_input_settled(place) else {
         return None;
@@ -699,11 +701,11 @@ fn ocr_read_covers_the_whole_window_only_in_a_chat_or_an_email_app() {
     assert_eq!(
         areas,
         [
-            Some(OcrArea::Window),
-            Some(OcrArea::Window),
-            Some(OcrArea::Content),
-            Some(OcrArea::Content),
-            Some(OcrArea::Content),
+            Some(ReadArea::Window),
+            Some(ReadArea::Window),
+            Some(ReadArea::Content),
+            Some(ReadArea::Content),
+            Some(ReadArea::Content),
         ]
     );
 }
