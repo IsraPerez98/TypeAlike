@@ -89,9 +89,15 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The warm-up starts when the controller asks for it (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR"). It runs once in each process. The log shows its time at the debug level.
 - When it ends, the warm-up tells core (`Delivery::OcrWarmUpEnded`), also when it fails or gives no lines. Such a warm-up can leave the model unloaded, so the next read can load it.
 - Vision makes each other recognition of the process wait for the load of the accurate model. Measured on 2026-11-28 on an Apple M5 with a test program and made-up captures:
-  - The first accurate load of a new program took 23.7 to 27.9 s, also for a rebuilt test program at the same path. Thus each new build and each update of TypeAlike likely pays it once. During it, a fast read on another queue waited 27.5 s. `ANECompilerService` used 20 to 24 s of CPU for that load, and the program 3.2 s.
+  - The first accurate load of a new program took 23.7 to 27.9 s. A rebuilt test program at the same path paid it again in one run, but not in a run on 2026-12-03. Thus each new build and each update of TypeAlike likely pays it once. During it, a fast read on another queue waited 27.5 s. `ANECompilerService` used 20 to 24 s of CPU for that load, and the program 3.2 s.
   - In a later process, the warm-up image took 77 to 80 ms (median of 5 processes, quiet computer), and 247 ms with `taskpolicy -b`. This is the time without OCR after the first answer that needs one, also for a capture of a Herdr window of 1512 x 882 pt.
   - The footprint of a test process with 5 captures was 132 MB after 50 fast reads and 181 MB after 50 more accurate reads. Thus the accurate model adds about 50 MB.
+- Some captures load a second model after the warm-up. Measured on 2026-12-03 on an Apple M5, one run of each, each run in a new program at a new path, with made-up images of 3024 x 1750 pixels in the format of a capture (BGRA):
+  - A warm-up with an image of the size and the format of a capture gave no gain. After the small warm-up and after the large one, the first read of 6 drawn lines took 0.09 s. Thus the warm-up keeps its small image.
+  - The same was true for 76 drawn lines in two columns (0.23 s and 0.21 s) and for 30 lines across the whole width (0.58 s and 0.32 s). Spanish lines also took 0.09 s after the small warm-up.
+  - An image of 2400 "HI" glyphs in a grid loaded a second model after each warm-up: 31.6 s in the Rust test, and 42.5 s and 34.0 s in Swift. The next read of it took 0.6 s.
+  - Thus the content of a capture, not its size, can start a second load. Drawn English and Spanish text started none.
+  - A first read that waits for a second load ends at the deadline of the recognition. The OCR then stays busy until the load ends, and the reads of the tree go on.
 
 ## Fields
 
