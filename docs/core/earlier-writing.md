@@ -22,6 +22,7 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
   - When a later read of the same app shows a field with text, the session takes that field, and the store keeps the text that the user typed there (`docs/core/typing.md`, "Field without text at the start").
 - The store keeps the text of each field apart. When a read shows that the newest keys went to another field, such as the next cell of a spreadsheet, the session ends without them.
 - The store also keeps no text of a terminal panel in an app, such as the terminal of VS Code. A terminal can ask for a password that it does not show, and the keys still get to TypeAlike.
+- When a session starts with the text that the input line of a terminal already holds (`docs/core/prompt.md`, "Field that hides its text"), the store keeps only the text that the user typed after it. The OCR of that line can be wrong, and the user did not write it in the session.
 - The place of a text is its web page in any browser, else its app.
 - A text that the user typed in full is a new text, also when an older text is the same, so a repeated message counts each time.
 - Each text keeps the time when the user started to write it (`HistoryEntry::written_at`, from `Desktop::now`).

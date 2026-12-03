@@ -146,6 +146,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - Its field frame is the frame of the focused element, also without a text selection. In Herdr, that is the frame of the window. The OCR, the mirror and the badge use it.
   - In a split of Ghostty, the focused element is the `AXTextArea` of the focused pane, with the frame of that pane. No `AXSplitGroup` is above it (checked with Ghostty 1.4.1 on 2026-11-28).
   - When such an app gives a caret, its field text counts again.
+  - When a session starts, the text left of that cursor on its row starts the typed text of the session, so the words on the input line before the first key count (`docs/core/prompt.md`, "Field that hides its text").
   - Herdr is in the terminals of the settings (`known_apps`), so its earlier writing is Off by default (`docs/core/earlier-writing.md`).
 - The hidden input box of a terminal of xterm.js (the terminal of VS Code) never holds the text of the terminal. Thus it also gives no field text and has unreadable text, and core reads the terminal from the OCR.
   - For a screen read, its field frame is the frame of the terminal screen (`xterm-screen`), so that the lines of the terminal are the lines of the field.

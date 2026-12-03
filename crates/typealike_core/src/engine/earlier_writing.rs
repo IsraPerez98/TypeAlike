@@ -81,7 +81,7 @@ impl Engine {
         }
         let domain = session.field.domain.as_deref();
         let finished = history::FinishedText {
-            text: &session.text_before,
+            text: session.text_without_screen_text(),
             field_chars: session.field_chars,
             app_id: &app.app_id,
             domain,

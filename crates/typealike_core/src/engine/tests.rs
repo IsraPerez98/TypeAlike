@@ -6,6 +6,7 @@ mod completion;
 mod dictionary_fix;
 mod earlier_writing;
 mod field_pause;
+mod input_line;
 mod kept_completion;
 mod key_repeat;
 mod new_line;

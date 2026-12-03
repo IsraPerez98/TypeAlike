@@ -142,8 +142,9 @@ impl Engine {
     /// dictionary does not check such letters or knows them, and the runner gives so few letters
     /// no fix.
     fn typo_check_at_caret(&mut self) -> TypoCheck {
+        let typo_check = self.typo_check_now();
         let (Some(dictionary), Some(session)) = (self.dictionary.as_mut(), self.session.as_ref()) else {
-            return self.typo_check;
+            return typo_check;
         };
         let typed = session
             .text_before
@@ -152,6 +153,20 @@ impl Engine {
             .unwrap_or_default();
         let is_too_short = (1..MIN_FIXED_CHARACTERS).contains(&typed.chars().count());
         if is_too_short || dictionary.needs_no_typo_check(&session.text_before) {
+            TypoCheck::Off
+        } else {
+            typo_check
+        }
+    }
+
+    /// The typo check of the settings, or no check while the last words before the caret hold
+    /// screen text, which text recognition can misread ([`Session::has_screen_text_in_last_words`]).
+    pub(super) fn typo_check_now(&self) -> TypoCheck {
+        let has_screen_text = self
+            .session
+            .as_ref()
+            .is_some_and(Session::has_screen_text_in_last_words);
+        if has_screen_text {
             TypoCheck::Off
         } else {
             self.typo_check
@@ -165,7 +180,7 @@ impl Engine {
     /// often types the next word before the request after the space completes, and then no
     /// request checked it. Core shows no fix of a known word there.
     fn finished_word_fix_at_caret(&mut self) -> Option<LogProbability> {
-        let TypoCheck::Fix(min) = self.typo_check else {
+        let TypoCheck::Fix(min) = self.typo_check_now() else {
             return None;
         };
         let session = self.session.as_ref()?;
@@ -304,7 +319,10 @@ impl Engine {
     /// session.
     fn session_next_word_bias(&self) -> NextWordBias {
         self.session_pool()
-            .map(|(session, pool, place)| self.tables.next_word_bias(&pool, place, &session.text_before))
+            .map(|(session, pool, place)| {
+                self.tables
+                    .next_word_bias(&pool, place, session.text_without_screen_text())
+            })
             .unwrap_or_default()
     }
 
@@ -332,7 +350,7 @@ impl Engine {
             return None;
         }
         self.tables
-            .continuation_of(&pool, place, &session.text_before)
+            .continuation_of(&pool, place, session.text_without_screen_text())
             .map(str::to_owned)
     }
 

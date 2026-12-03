@@ -7,7 +7,7 @@ use crate::desktop::{CursorLook, ScreenRead, ScreenReadId, ScreenRect, ScreenTex
 use crate::screen;
 
 use super::Engine;
-use super::session::FieldTextAccess;
+use super::session::{FieldTextAccess, InputLineText, Session};
 
 /// The characters that the user can type after a look at the cursor before the next look, because
 /// the typed line can wrap onto the next row.
@@ -74,9 +74,10 @@ impl FoundCursor {
     }
 }
 
-/// How far the user typed: the characters of the text before the caret. Enter ends the session in
-/// a field that shows its text only on the screen, so the next session looks again from its own
-/// read of the screen.
+/// How far the user typed: the characters that the user typed in the session
+/// ([`Session::typed_text`]), without the text that the session took from the input line. Enter
+/// ends the session in a field that shows its text only on the screen, so the next session looks
+/// again from its own read of the screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct TypedSpot {
     chars: usize,
@@ -99,9 +100,9 @@ impl CursorLooks {
     /// Keeps `look`, a look after the user typed `typed`. A look that finds the cursor
     /// ([`CursorLooks::cursor_of`]) on another row moves the anchor to that cursor. On the row of
     /// the anchor, the anchor stays, so that the mirror does not move sideways while the user
-    /// types. A look without pixels counts as a look that found no block.
-    fn keep(&mut self, look: Option<&CursorLook>, typed: &str) {
-        let spot = TypedSpot::of(typed);
+    /// types. A look without pixels counts as a look that found no block. Returns the cursor that
+    /// the look found.
+    fn keep(&mut self, look: Option<&CursorLook>, spot: TypedSpot) -> Option<ScreenRect> {
         self.typed_at_look = Some(spot);
         let cursor = look.and_then(|look| {
             self.cursor_of(look, spot).map(|block| FoundCursor {
@@ -119,6 +120,7 @@ impl CursorLooks {
         if cursor.is_some_and(|found| self.found.is_none_or(|kept| !kept.is_on_the_row_of(found))) {
             self.found = cursor;
         }
+        cursor.map(|found| found.block)
     }
 
     /// The block cursor of `look`, a look after the user typed up to `spot`: its only block, else
@@ -178,6 +180,25 @@ impl CursorLooks {
     }
 }
 
+/// Starts the text of `session` with the text before `cursor` on the input line of `read`
+/// ([`screen::text_before_cursor`]), when `read` is the read of the screen of the session and
+/// `cursor` is the block cursor of its capture. The user can start a session on an input line that
+/// holds text from before, and the field gives only its keys. The session takes that text once,
+/// and never from a read that ran when it started ([`InputLineText::Closed`]).
+fn take_input_line_text(session: &mut Session, read: &ScreenRead, cursor: ScreenRect) {
+    let is_open = !session.has_screen_read && session.input_line == InputLineText::Open;
+    if !is_open || session.field.text != FieldTextAccess::OnlyOnScreen {
+        return;
+    }
+    if let Some(text) = read
+        .text
+        .as_ref()
+        .and_then(|text| screen::text_before_cursor(text, cursor))
+    {
+        session.start_with_screen_text(&text);
+    }
+}
+
 impl Engine {
     /// The anchor of the mirror in `field`, the frame of the field now, when the field of the
     /// session shows its text only on the screen: the block cursor that a look of the session
@@ -207,12 +228,14 @@ impl Engine {
     /// Keeps the look at the cursor of `read` for the session, when `read` answers the look that
     /// runs or the newest read of the screen. Returns whether the found block moved. The newest
     /// read of the screen also ends a look that runs, because the platform answers only the
-    /// newest of the reads that wait together.
+    /// newest of the reads that wait together. The read of the screen of the session also gives
+    /// the session the text before the cursor on the input line ([`take_input_line_text`]).
     pub(crate) fn on_cursor_look(&mut self, read: &ScreenRead) -> bool {
         let is_newest_read = self.screen_reads.is_newest_reading(read.id);
         let Some(session) = &mut self.session else {
             return false;
         };
+        let spot = TypedSpot::of(session.typed_text());
         let looks = &mut session.cursor_looks;
         let is_look = looks.running == Some(read.id);
         if is_look || is_newest_read {
@@ -223,8 +246,12 @@ impl Engine {
             return false;
         }
         let found_before = looks.found;
-        looks.keep(read.cursor.as_ref(), &session.text_before);
-        looks.found != found_before
+        let cursor = looks.keep(read.cursor.as_ref(), spot);
+        let is_moved = looks.found != found_before;
+        if let Some(cursor) = cursor {
+            take_input_line_text(session, read, cursor);
+        }
+        is_moved
     }
 
     /// Returns `read` without the screen lines beside the pane of its field, when the read looked
@@ -261,7 +288,7 @@ impl Engine {
         !self.screen_reads.is_reading()
             && self.session.as_ref().is_some_and(|session| {
                 session.field.text == FieldTextAccess::OnlyOnScreen
-                    && session.cursor_looks.is_due(&session.text_before)
+                    && session.cursor_looks.is_due(session.typed_text())
             })
     }
 
@@ -317,7 +344,7 @@ mod tests {
     fn anchor_after(looks: &[(CursorLook, &str)], field: ScreenRect) -> Option<ScreenRect> {
         let mut cursor_looks = CursorLooks::default();
         for (look, typed) in looks {
-            cursor_looks.keep(Some(look), typed);
+            cursor_looks.keep(Some(look), TypedSpot::of(typed));
         }
         cursor_looks.anchor(field).map(|anchor| anchor.frame)
     }

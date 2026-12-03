@@ -56,6 +56,11 @@ pub struct Case {
     /// session takes the typed text from the keys.
     #[serde(default)]
     shows_text_only_on_screen: bool,
+    /// The start of `before` that a field that shows its text only on the screen held before the
+    /// session, as the input line of `screen` shows it. With the first key as the start of the
+    /// session, the eval types only the rest of `before`.
+    #[serde(default)]
+    typed_before_session: Option<String>,
     #[serde(default)]
     writer: Option<String>,
     #[serde(default)]
@@ -156,6 +161,11 @@ impl Case {
             now: self.now.or(newest.map(|written_at| written_at.0)),
             ..self.clone()
         }
+    }
+
+    /// Returns the text that the field held before the session, empty when it held none.
+    pub fn typed_before_session(&self) -> &str {
+        self.typed_before_session.as_deref().unwrap_or_default()
     }
 
     /// Returns the text before the caret before the last key, and the last key.

@@ -1,7 +1,7 @@
 //! Holds the text of a typing session and keeps it in the token budget of the prompt.
 
 use crate::desktop::{AfterCaret, LinesBelow, Surroundings, Timestamp, line_after_caret};
-use crate::excerpt::{estimated_tokens, last_chars, last_tokens};
+use crate::excerpt::{estimated_tokens, from_word, last_chars, last_tokens};
 use crate::inference::TokenCount;
 use crate::place;
 use crate::private_window;
@@ -104,6 +104,37 @@ impl SessionField {
     }
 }
 
+/// The text that the input line of a field that shows its text only on the screen held before the
+/// block cursor when the session started. Text recognition can misread it, so it stays out of the
+/// earlier writing, the word bias and the typo checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum InputLineText {
+    /// The session can take the text from its read of the screen.
+    Open,
+    /// The session took the text: these characters at the start of `text_before`.
+    Taken(usize),
+    /// A read of the screen ran when the session started. Its capture can show the input line of
+    /// the session before, so the session takes no text.
+    Closed,
+}
+
+impl InputLineText {
+    /// The characters at the start of `text_before` that the session took from the input line.
+    pub(super) fn chars(self) -> usize {
+        match self {
+            Self::Taken(chars) => chars,
+            Self::Open | Self::Closed => 0,
+        }
+    }
+
+    fn with_chars(self, change: impl FnOnce(usize) -> usize) -> Self {
+        match self {
+            Self::Taken(chars) => Self::Taken(change(chars)),
+            Self::Open | Self::Closed => self,
+        }
+    }
+}
+
 /// The typing in one place: what the model reads before the text, and the text before the caret.
 /// It starts at the first key after a reset, when the key has not reached the app yet, or at a
 /// preparation.
@@ -149,6 +180,8 @@ pub(super) struct Session {
     /// What the looks at the block cursor of the field found, in a field that shows its text only
     /// on the screen.
     pub(super) cursor_looks: CursorLooks,
+    /// The text that the input line held before the block cursor when the session started.
+    pub(super) input_line: InputLineText,
 }
 
 impl Session {
@@ -191,6 +224,7 @@ impl Session {
             example_step: 0,
             checked_word: String::new(),
             cursor_looks: CursorLooks::default(),
+            input_line: InputLineText::Open,
         };
         session.example_step = session.example_step_now();
         session
@@ -257,6 +291,60 @@ impl Session {
             .count();
         self.field_chars = self.field_chars.saturating_sub(dropped_chars);
         self.read_chars = self.read_chars.saturating_sub(dropped_chars);
+        self.input_line = self
+            .input_line
+            .with_chars(|chars| chars.saturating_sub(dropped_chars));
+    }
+
+    /// Starts the text before the caret with `screen_text`, the text before the block cursor on
+    /// the input line at the read of the screen of the session ([`Session::input_line`]). The
+    /// read can come after the field showed the first typed keys, so the end of `screen_text` that
+    /// the text before the caret starts with goes.
+    pub(super) fn start_with_screen_text(&mut self, screen_text: &str) {
+        let shown_typed_len = self
+            .text_before
+            .char_indices()
+            .rev()
+            .map(|(index, character)| index + character.len_utf8())
+            .find(|&end| screen_text.ends_with(&self.text_before[..end]))
+            .unwrap_or(0);
+        let held = &screen_text[..screen_text.len() - shown_typed_len];
+        self.text_before.insert_str(0, held);
+        self.input_line = InputLineText::Taken(held.chars().count());
+        self.keep_recent_text();
+    }
+
+    /// The text before the caret without the screen text at its start ([`Session::input_line`])
+    /// and without the rest of the word that the screen text ends in.
+    pub(super) fn text_without_screen_text(&self) -> &str {
+        if self.input_line.chars() == 0 {
+            return &self.text_before;
+        }
+        from_word(&self.text_before, self.typed_text())
+    }
+
+    /// The text before the caret after the screen text at its start ([`Session::input_line`]): the
+    /// text that the user typed in the session.
+    pub(super) fn typed_text(&self) -> &str {
+        let typed_start = self
+            .text_before
+            .char_indices()
+            .nth(self.input_line.chars())
+            .map_or(self.text_before.len(), |(index, _)| index);
+        &self.text_before[typed_start..]
+    }
+
+    /// Whether the last two words of the text before the caret, the word at the caret and the
+    /// finished word before it that the typo checks read, hold screen text
+    /// ([`Session::input_line`]).
+    pub(super) fn has_screen_text_in_last_words(&self) -> bool {
+        let is_word_character = |character: char| !character.is_whitespace();
+        let before_last_words = self
+            .text_before
+            .trim_end_matches(is_word_character)
+            .trim_end()
+            .trim_end_matches(is_word_character);
+        before_last_words.chars().count() < self.input_line.chars()
     }
 
     pub(super) fn delete_last_character(&mut self) {
@@ -304,6 +392,7 @@ impl Session {
     /// the oldest text before the caret that does not fit.
     pub(super) fn use_read_text(&mut self, text_before: String) {
         self.read_chars = finished_chars(&text_before);
+        self.input_line = self.input_line.with_chars(|_| 0);
         self.text_before = text_before;
         self.keep_counts_inside_text();
         self.keep_recent_text();
@@ -313,6 +402,7 @@ impl Session {
         let chars = self.text_before.chars().count();
         self.field_chars = self.field_chars.min(chars);
         self.read_chars = self.read_chars.min(chars);
+        self.input_line = self.input_line.with_chars(|held| held.min(chars));
     }
 }
 
