@@ -183,6 +183,7 @@ impl CompletionLog {
             stop = stop.map(|stop| tracing::field::debug(stop.reason)),
             chosen_tokens = stop.map(|stop| stop.chosen_tokens),
             dropped_text = stop.map(|stop| stop.dropped_text.as_str()),
+            cut_text = stop.map(|stop| stop.cut_text.as_str()),
             fix_candidate = fix_candidate.map(|fix| fix.letters.as_str()),
             fix_candidate_log_probability = fix_candidate.map(|fix| fix.log_probability.0),
             error = result.err().map(tracing::field::debug),
