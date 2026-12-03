@@ -47,6 +47,15 @@ pub(super) struct CursorLooks {
     typed_at_look: Option<TypedSpot>,
     /// The look that runs, if any.
     running: Option<ScreenReadId>,
+    /// The blocks of the newest look of the session with pixels.
+    newest_blocks: Option<LookedBlocks>,
+}
+
+/// The blocks that a look found, and how far the user typed at the look.
+#[derive(Debug)]
+struct LookedBlocks {
+    look: CursorLook,
+    typed: TypedSpot,
 }
 
 /// The block cursor that a look found, and the frame of the field of that look.
@@ -87,22 +96,51 @@ impl TypedSpot {
 }
 
 impl CursorLooks {
-    /// Keeps `look`, a look after the user typed `typed`. A look with exactly one block on another
-    /// row moves the anchor to that block. On the row of the anchor, the anchor stays, so that the
-    /// mirror does not move sideways while the user types. A look without pixels counts as a look
-    /// that found no block.
+    /// Keeps `look`, a look after the user typed `typed`. A look that finds the cursor
+    /// ([`CursorLooks::cursor_of`]) on another row moves the anchor to that cursor. On the row of
+    /// the anchor, the anchor stays, so that the mirror does not move sideways while the user
+    /// types. A look without pixels counts as a look that found no block.
     fn keep(&mut self, look: Option<&CursorLook>, typed: &str) {
-        self.typed_at_look = Some(TypedSpot::of(typed));
-        let single_block = look.and_then(|look| match look.blocks[..] {
-            [block] => Some(FoundCursor {
+        let spot = TypedSpot::of(typed);
+        self.typed_at_look = Some(spot);
+        let cursor = look.and_then(|look| {
+            self.cursor_of(look, spot).map(|block| FoundCursor {
                 block,
                 field: look.field,
-            }),
-            _ => None,
+            })
         });
-        self.is_newest_found = single_block.is_some();
-        if single_block.is_some_and(|found| self.found.is_none_or(|kept| !kept.is_on_the_row_of(found))) {
-            self.found = single_block;
+        if let Some(look) = look {
+            self.newest_blocks = Some(LookedBlocks {
+                look: look.clone(),
+                typed: spot,
+            });
+        }
+        self.is_newest_found = cursor.is_some();
+        if cursor.is_some_and(|found| self.found.is_none_or(|kept| !kept.is_on_the_row_of(found))) {
+            self.found = cursor;
+        }
+    }
+
+    /// The block cursor of `look`, a look after the user typed up to `spot`: its only block, else
+    /// its only block that moved since the newest look of the session in a field with the same
+    /// frame, when the user typed since that look. A block that keeps its frame, such as a mark of
+    /// a sidebar or the cursor of another pane, is not the cursor. A block that moves while the
+    /// user types nothing, such as a spinner, is not the cursor either.
+    fn cursor_of(&self, look: &CursorLook, spot: TypedSpot) -> Option<ScreenRect> {
+        if let [block] = look.blocks[..] {
+            return Some(block);
+        }
+        let earlier = self
+            .newest_blocks
+            .as_ref()
+            .filter(|earlier| earlier.look.field == look.field && earlier.typed != spot)?;
+        let mut moved = look
+            .blocks
+            .iter()
+            .filter(|block| !earlier.look.blocks.contains(block));
+        match (moved.next(), moved.next()) {
+            (Some(&block), None) => Some(block),
+            _ => None,
         }
     }
 
@@ -235,5 +273,111 @@ impl Engine {
         let read = self.screen_reads.next_id();
         self.session.as_mut()?.cursor_looks.running = Some(read);
         Some(read)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FIELD: ScreenRect = rect(0, 33, 1512, 908);
+    /// Marks of a sidebar that keep their frames: two pairs of small blocks on one row.
+    const MARKS: [ScreenRect; 4] = [
+        rect(20, 600, 24, 610),
+        rect(28, 600, 32, 610),
+        rect(40, 600, 44, 610),
+        rect(48, 600, 52, 610),
+    ];
+    const CURSOR: ScreenRect = rect(276, 713, 285, 733);
+    const CURSOR_AFTER_TYPING: ScreenRect = rect(456, 713, 465, 733);
+    const SPINNER: ScreenRect = rect(30, 120, 39, 140);
+    const SPINNER_MOVED: ScreenRect = rect(39, 120, 48, 140);
+    const FIRST_KEY: &str = "D";
+    const TYPED: &str = "Deploy the staging server";
+
+    const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> ScreenRect {
+        ScreenRect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
+    /// A look in `field` that found `blocks` and the [`MARKS`].
+    fn look_in(field: ScreenRect, blocks: &[ScreenRect]) -> CursorLook {
+        CursorLook {
+            field,
+            blocks: [MARKS.as_slice(), blocks].concat(),
+        }
+    }
+
+    /// Returns the frame of the anchor in `field` after each look of `looks`, with how far the
+    /// user typed at that look.
+    fn anchor_after(looks: &[(CursorLook, &str)], field: ScreenRect) -> Option<ScreenRect> {
+        let mut cursor_looks = CursorLooks::default();
+        for (look, typed) in looks {
+            cursor_looks.keep(Some(look), typed);
+        }
+        cursor_looks.anchor(field).map(|anchor| anchor.frame)
+    }
+
+    #[test]
+    fn cursor_that_moved_among_blocks_that_stayed_is_the_anchor() {
+        let looks = [
+            (look_in(FIELD, &[CURSOR]), FIRST_KEY),
+            (look_in(FIELD, &[CURSOR_AFTER_TYPING]), TYPED),
+        ];
+
+        assert_eq!(anchor_after(&looks, FIELD), Some(CURSOR_AFTER_TYPING));
+    }
+
+    #[test]
+    fn first_look_of_a_session_with_several_blocks_finds_no_cursor() {
+        let looks = [(look_in(FIELD, &[CURSOR]), FIRST_KEY)];
+
+        assert_eq!(anchor_after(&looks, FIELD), None);
+    }
+
+    #[test]
+    fn block_that_moved_without_a_typed_key_is_not_the_cursor() {
+        let looks = [
+            (look_in(FIELD, &[SPINNER]), FIRST_KEY),
+            (look_in(FIELD, &[SPINNER_MOVED]), FIRST_KEY),
+        ];
+
+        assert_eq!(anchor_after(&looks, FIELD), None);
+    }
+
+    #[test]
+    fn spinner_that_moved_with_the_cursor_leaves_no_cursor() {
+        let looks = [
+            (look_in(FIELD, &[SPINNER, CURSOR]), FIRST_KEY),
+            (look_in(FIELD, &[SPINNER_MOVED, CURSOR_AFTER_TYPING]), TYPED),
+        ];
+
+        assert_eq!(anchor_after(&looks, FIELD), None);
+    }
+
+    #[test]
+    fn cursor_of_another_pane_that_stayed_is_not_the_cursor() {
+        let other_pane_cursor = rect(1100, 400, 1109, 420);
+        let looks = [
+            (look_in(FIELD, &[other_pane_cursor, CURSOR]), FIRST_KEY),
+            (look_in(FIELD, &[other_pane_cursor, CURSOR_AFTER_TYPING]), TYPED),
+        ];
+
+        assert_eq!(anchor_after(&looks, FIELD), Some(CURSOR_AFTER_TYPING));
+    }
+
+    #[test]
+    fn look_in_a_field_with_another_frame_does_not_count_as_the_earlier_look() {
+        let other_pane = rect(756, 33, 1512, 908);
+        let looks = [
+            (look_in(FIELD, &[CURSOR]), FIRST_KEY),
+            (look_in(other_pane, &[CURSOR_AFTER_TYPING]), TYPED),
+        ];
+
+        assert_eq!(anchor_after(&looks, other_pane), None);
     }
 }
