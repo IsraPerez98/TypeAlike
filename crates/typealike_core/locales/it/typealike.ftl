@@ -195,13 +195,16 @@ suggestion-places-websites-footer = Quando un suggerimento compare per la prima 
 suggestion-places-private-windows = Interrompi nelle finestre private
 suggestion-places-private-windows-description = In una finestra privata o in incognito di un browser web, TypeAlike non mostra suggerimenti, non legge il testo dello schermo e non salva nulla di ciò che scrivi.
 
-## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the screen text switch with its description.
+## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the two screen text switches with their descriptions.
 
 screen-text-title = Testo copiato e dello schermo
 screen-text-clipboard = Usa il testo copiato
 screen-text-clipboard-description = I suggerimenti possono usare il testo che copi. TypeAlike lo legge solo mentre usi un campo di testo e non lo salva.
 screen-text-switch = Usa il testo dello schermo
 screen-text-switch-description = I suggerimenti possono usare il testo vicino al campo dove scrivi, come gli ultimi messaggi di una chat. Insieme ai tuoi testi precedenti, TypeAlike salva anche alcune parole dei messaggi a cui rispondi.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
+screen-text-previous-app = Usa il testo dello schermo dell’app precedente
+screen-text-previous-app-description = Quando cambi app, i suggerimenti possono usare per qualche minuto il testo della finestra dell’app precedente. TypeAlike non lo salva e non legge mai gestori di password, finestre private né finestre di accesso.
 screen-text-permission = Alcune app non danno il loro testo a TypeAlike. Per leggerlo da un’immagine della finestra, TypeAlike ha bisogno del permesso Registrazione schermo e audio di sistema.
 screen-text-open-system-settings = Apri Impostazioni di Sistema
 screen-text-footer = TypeAlike legge il testo copiato e il testo dello schermo solo su questo computer.

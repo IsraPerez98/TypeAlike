@@ -21,7 +21,7 @@ pub use notes_example::NotesExample;
 pub use personalization::{
     HistoryAccess, HistoryApp, HistoryScope, KeptTexts, PersonalizationSettings, ReplyWords, WordChoice,
 };
-pub use screen_text::{ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
+pub use screen_text::{PreviousAppText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
 pub use spelling::SpellingSettings;
 pub use suggestion_places::{PrivateWindowRule, SuggestionApp, SuggestionPlaces, SuggestionSite};
 

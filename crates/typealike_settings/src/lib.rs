@@ -120,10 +120,10 @@ mod tests {
     use typealike_core::localization::UiLanguage;
     use typealike_core::settings::{
         ClipboardAccess, EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, HistoryAccess,
-        HistoryApp, HistoryScope, IdleTimeout, KeptTexts, PersonalizationSettings, PrivateWindowRule,
-        PromptPreparation, ReplyWords, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Setup,
-        SpellingSettings, SuggestionDisplay, SuggestionLength, SuggestionPlaces, SuggestionSite, TypoFix,
-        TypoRule, Updates, WordChoice, WriterName, WriterNotes,
+        HistoryApp, HistoryScope, IdleTimeout, KeptTexts, PersonalizationSettings, PreviousAppText,
+        PrivateWindowRule, PromptPreparation, ReplyWords, ScreenTextAccess, ScreenTextApp,
+        ScreenTextSettings, Setup, SpellingSettings, SuggestionDisplay, SuggestionLength, SuggestionPlaces,
+        SuggestionSite, TypoFix, TypoRule, Updates, WordChoice, WriterName, WriterNotes,
     };
 
     fn model_file() -> ModelFile {
@@ -166,6 +166,7 @@ mod tests {
                     app_path: Some("C:\\Slack\\slack.exe".to_owned()),
                     is_on: false,
                 }],
+                previous_app: PreviousAppText::Off,
             },
             personalization: PersonalizationSettings {
                 history: HistoryAccess::Off,

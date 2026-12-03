@@ -19,7 +19,11 @@ fn pane_with(apps: Vec<SuggestionApp>, sites: Vec<SuggestionSite>) -> Suggestion
 }
 
 fn screen_text(access: ScreenTextAccess, apps: Vec<ScreenTextApp>) -> ScreenTextSettings {
-    ScreenTextSettings { access, apps }
+    ScreenTextSettings {
+        access,
+        apps,
+        ..ScreenTextSettings::default()
+    }
 }
 
 fn list_page(pane: &SuggestionPlacesPane) -> Page {

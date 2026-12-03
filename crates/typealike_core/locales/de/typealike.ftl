@@ -195,13 +195,16 @@ suggestion-places-websites-footer = Wenn auf einer Website zum ersten Mal ein Vo
 suggestion-places-private-windows = In privaten Fenstern stoppen
 suggestion-places-private-windows-description = In einem privaten Fenster oder Inkognito-Fenster eines Webbrowsers zeigt TypeAlike keine Vorschläge, liest keinen Bildschirmtext und speichert nichts, was du tippst.
 
-## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the screen text switch with its description.
+## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the two screen text switches with their descriptions.
 
 screen-text-title = Kopierter Text und Bildschirmtext
 screen-text-clipboard = Kopierten Text verwenden
 screen-text-clipboard-description = Vorschläge können den Text verwenden, den du kopierst. TypeAlike liest ihn nur, während du ein Textfeld verwendest, und speichert ihn nicht.
 screen-text-switch = Bildschirmtext verwenden
 screen-text-switch-description = Vorschläge können den Text in der Nähe des Felds verwenden, in dem du tippst, etwa die letzten Nachrichten eines Chats. Mit deinen früheren Texten speichert TypeAlike auch einige Wörter der Nachrichten, auf die du antwortest.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
+screen-text-previous-app = Bildschirmtext der vorherigen App verwenden
+screen-text-previous-app-description = Wenn du die App wechselst, können Vorschläge einige Minuten lang den Text im Fenster der vorherigen App verwenden. TypeAlike speichert ihn nicht und liest nie Passwort-Manager, private Fenster oder Anmeldefenster.
 screen-text-permission = Manche Apps geben ihren Text nicht an TypeAlike weiter. Um ihren Text aus einem Bild des Fensters zu lesen, braucht TypeAlike die Berechtigung „Aufnahme von Bildschirm & Systemaudio“.
 screen-text-open-system-settings = Systemeinstellungen öffnen
 screen-text-footer = TypeAlike liest den kopierten Text und den Bildschirmtext nur auf diesem Computer.

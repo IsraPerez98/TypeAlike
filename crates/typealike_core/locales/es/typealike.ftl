@@ -195,13 +195,16 @@ suggestion-places-websites-footer = Cuando una sugerencia aparece por primera ve
 suggestion-places-private-windows = Detener en ventanas privadas
 suggestion-places-private-windows-description = En una ventana privada o de incógnito de un navegador web, TypeAlike no muestra sugerencias, no lee el texto de la pantalla y no guarda nada de lo que escribes.
 
-## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the screen text switch with its description.
+## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the two screen text switches with their descriptions.
 
 screen-text-title = Texto copiado y de la pantalla
 screen-text-clipboard = Usar el texto copiado
 screen-text-clipboard-description = Las sugerencias pueden usar el texto que copias. TypeAlike lo lee solo mientras usas un campo de texto y no lo guarda.
 screen-text-switch = Usar el texto de la pantalla
 screen-text-switch-description = Las sugerencias pueden usar el texto cerca del campo donde escribes, como los últimos mensajes de un chat. Junto con tu escritura anterior, TypeAlike también guarda algunas palabras de los mensajes que respondes.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
+screen-text-previous-app = Usar el texto de la pantalla de la app anterior
+screen-text-previous-app-description = Cuando cambias de app, las sugerencias pueden usar durante unos minutos el texto de la ventana de la app anterior. TypeAlike no lo guarda y nunca lee gestores de contraseñas, ventanas privadas ni ventanas de inicio de sesión.
 screen-text-permission = Algunas apps no dan su texto a TypeAlike. Para leerlo de una imagen de la ventana, TypeAlike necesita el permiso de Grabación de pantalla y del audio del sistema.
 screen-text-open-system-settings = Abrir Ajustes del Sistema
 screen-text-footer = TypeAlike lee el texto copiado y el texto de la pantalla solo en este equipo.

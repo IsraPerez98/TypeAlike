@@ -13,6 +13,18 @@ pub enum ScreenTextAccess {
     Denied,
 }
 
+/// Whether suggestions may also use the screen text of the app that the user used just before the
+/// app where they type now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PreviousAppText {
+    /// Suggestions use only the screen text of the app where the user types.
+    Off,
+    /// For a few minutes after the user goes to another app, suggestions also use the text in the
+    /// window of the app before it.
+    #[default]
+    On,
+}
+
 /// An app of the Copied and screen text pane, and whether TypeAlike reads the screen text in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreenTextApp {
@@ -47,6 +59,9 @@ pub struct ScreenTextSettings {
     pub access: ScreenTextAccess,
     /// The apps where the user typed, in alphabetical order of their names.
     pub apps: Vec<ScreenTextApp>,
+    /// Whether suggestions also use the screen text of the previous app. It counts only while
+    /// [`access`](Self::access) allows the screen text ([`uses_previous_app`](Self::uses_previous_app)).
+    pub previous_app: PreviousAppText,
 }
 
 impl ScreenTextSettings {
@@ -66,6 +81,24 @@ impl ScreenTextSettings {
         let entry = self.apps.iter().find(|app| app.app_id == app_id);
         self.access == ScreenTextAccess::Allowed
             && entry.map_or_else(|| !is_password_manager(app_id), |app| app.is_on)
+    }
+
+    /// Whether suggestions also use the screen text of the previous app: the main switch and the
+    /// switch of the previous app are on. While the main switch is off, the switch of the previous
+    /// app counts as off and keeps its value.
+    ///
+    /// ```
+    /// use typealike_core::settings::{PreviousAppText, ScreenTextAccess, ScreenTextSettings};
+    ///
+    /// let off = ScreenTextSettings { access: ScreenTextAccess::Denied, ..ScreenTextSettings::default() };
+    ///
+    /// assert!(ScreenTextSettings::default().uses_previous_app());
+    /// assert!(!off.uses_previous_app());
+    /// assert_eq!(off.previous_app, PreviousAppText::On);
+    /// ```
+    #[must_use]
+    pub fn uses_previous_app(&self) -> bool {
+        self.access == ScreenTextAccess::Allowed && self.previous_app == PreviousAppText::On
     }
 
     /// Adds `app` to the list in its alphabetical place, unless the list has an app with its id.
@@ -146,6 +179,7 @@ mod tests {
                 screen_text_app("com.apple.mail", "Mail", false),
                 screen_text_app("com.1password.1password", "1Password", true),
             ],
+            ..ScreenTextSettings::default()
         };
 
         let allowed = ["com.apple.mail", "com.1password.1password", "com.apple.notes"]
@@ -159,11 +193,40 @@ mod tests {
         let settings = ScreenTextSettings {
             access: ScreenTextAccess::Denied,
             apps: vec![screen_text_app("com.apple.mail", "Mail", true)],
+            ..ScreenTextSettings::default()
         };
 
         let allowed = ["com.apple.mail", "com.apple.notes"].map(|app_id| settings.allows(app_id));
 
         assert_eq!(allowed, [false, false]);
+    }
+
+    #[test]
+    fn previous_app_text_counts_only_while_the_main_switch_is_on() {
+        let cases = [
+            (ScreenTextAccess::Allowed, PreviousAppText::On, true),
+            (ScreenTextAccess::Allowed, PreviousAppText::Off, false),
+            (ScreenTextAccess::Denied, PreviousAppText::On, false),
+            (ScreenTextAccess::Denied, PreviousAppText::Off, false),
+        ];
+
+        let uses = cases.map(|(access, previous_app, _)| {
+            ScreenTextSettings {
+                access,
+                apps: Vec::new(),
+                previous_app,
+            }
+            .uses_previous_app()
+        });
+
+        assert_eq!(uses, cases.map(|(.., expected)| expected));
+    }
+
+    #[test]
+    fn previous_app_text_is_on_by_default() {
+        let settings = ScreenTextSettings::default();
+
+        assert_eq!(settings.previous_app, PreviousAppText::On);
     }
 
     #[test]
@@ -193,6 +256,7 @@ mod tests {
         let mut settings = ScreenTextSettings {
             access: ScreenTextAccess::Allowed,
             apps: vec![screen_text_app("com.apple.mail", "Mail", false)],
+            ..ScreenTextSettings::default()
         };
 
         let added = settings.add(&screen_text_app("com.apple.mail", "Mail", true));

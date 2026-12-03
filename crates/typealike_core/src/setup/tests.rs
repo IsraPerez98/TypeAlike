@@ -7,6 +7,7 @@ use crate::settings::{Autostart, Settings, SpellingSettings, TypoFix, TypoRule};
 use crate::settings_window::general::TYPO_FIX;
 use crate::settings_window::languages::{LanguageChoice, OsLanguages};
 use crate::settings_window::models::ModelsAction;
+use crate::settings_window::screen_text::{PREVIOUS_APP, SCREEN_TEXT};
 use crate::settings_window::view::{Accessory, Item, PermissionRow};
 use crate::test_support::{english, model_file, toggled, writing_rule_breaks};
 
@@ -1202,9 +1203,31 @@ fn sources_step_shows_what_suggestions_can_use() {
         (
             "Choose what suggestions can use",
             None,
-            vec![(HISTORY, false), (CLIPBOARD, true), (SCREEN_TEXT, true)]
+            vec![
+                (HISTORY, false),
+                (CLIPBOARD, true),
+                (SCREEN_TEXT, true),
+                (PREVIOUS_APP, true)
+            ]
         )
     );
+}
+
+#[test]
+fn sources_step_hides_the_previous_app_switch_while_the_screen_text_is_off() {
+    let mut fixture = Fixture::new();
+    fixture.screen_text.access = ScreenTextAccess::Denied;
+
+    let view = fixture.view(&flow_at(SetupStep::Sources));
+
+    let switch_ids: Vec<&str> = rows(&view)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Switch(switch) => Some(switch.id.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(switch_ids, vec![HISTORY, CLIPBOARD, SCREEN_TEXT]);
 }
 
 #[test]

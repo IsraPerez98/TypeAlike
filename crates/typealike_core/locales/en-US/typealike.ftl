@@ -191,13 +191,16 @@ suggestion-places-websites-footer = When a suggestion shows on a website for the
 suggestion-places-private-windows = Stop in private windows
 suggestion-places-private-windows-description = In a private or incognito window of a web browser, TypeAlike shows no suggestions, reads no screen text and saves nothing that you type.
 
-## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the screen text switch with its description.
+## The Copied and screen text pane of the settings window. The setup step “Choose what suggestions can use” also shows the two screen text switches with their descriptions.
 
 screen-text-title = Copied and screen text
 screen-text-clipboard = Use copied text
 screen-text-clipboard-description = Suggestions can use the text that you copy. TypeAlike reads it only while you use a text field, and does not save it.
 screen-text-switch = Use screen text
 screen-text-switch-description = Suggestions can use the text near the field where you type, such as the last messages of a chat. With your earlier writing, TypeAlike also saves some words of the messages that you answer.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
+screen-text-previous-app = Use screen text from the previous app
+screen-text-previous-app-description = When you go to another app, suggestions can use the text in the window of the previous app for a few minutes. TypeAlike does not save this text, and never reads password managers, private windows or sign-in windows.
 screen-text-permission = Some apps do not give their text to TypeAlike. To read their text from an image of the window, TypeAlike needs the Screen & System Audio Recording permission.
 screen-text-open-system-settings = Open System Settings
 screen-text-footer = TypeAlike reads the copied text and the screen text only on this computer.

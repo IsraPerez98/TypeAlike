@@ -4,7 +4,7 @@
 
 use crate::desktop::OcrAvailability;
 use crate::localization::Translations;
-use crate::settings::{ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
+use crate::settings::{PreviousAppText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
 use crate::settings_window::controls::replace_if_changed;
 use crate::settings_window::suggestion_places::app_list_link;
 use crate::settings_window::view::{
@@ -23,11 +23,14 @@ pub enum ScreenTextAction {
         /// Whether the switch is on now.
         is_on: bool,
     },
+    /// Turned on or off the screen text of the previous app.
+    SwitchPreviousApp(PreviousAppText),
     /// Asked for the permission that the OCR needs.
     AskForOcrPermission,
 }
 
 pub(crate) const SCREEN_TEXT: &str = "screen-text";
+pub(crate) const PREVIOUS_APP: &str = "screen-text-previous-app";
 /// The start of the id of the switch of an app, before the id of the app.
 pub(crate) const APP_SWITCH_PREFIX: &str = "screen-text-app:";
 /// The button that turns the main switch on.
@@ -77,6 +80,9 @@ impl ScreenTextPane {
             ScreenTextAction::SwitchScreenText(access) => {
                 replace_if_changed(&mut self.settings.access, access)
             }
+            ScreenTextAction::SwitchPreviousApp(previous_app) => {
+                replace_if_changed(&mut self.settings.previous_app, previous_app)
+            }
             ScreenTextAction::SwitchApp { app_id, is_on } => {
                 let Some(app) = self.settings.apps.iter_mut().find(|app| app.app_id == app_id) else {
                     return false;
@@ -104,6 +110,13 @@ impl ScreenTextPane {
                     ScreenTextAccess::Denied
                 }))
             }
+            SettingsInput::Toggled { id, is_on } if id.as_str() == PREVIOUS_APP => {
+                Some(ScreenTextAction::SwitchPreviousApp(if *is_on {
+                    PreviousAppText::On
+                } else {
+                    PreviousAppText::Off
+                }))
+            }
             SettingsInput::Toggled { id, is_on } => {
                 let app_id = id.as_str().strip_prefix(APP_SWITCH_PREFIX)?;
                 Some(ScreenTextAction::SwitchApp {
@@ -116,19 +129,11 @@ impl ScreenTextPane {
     }
 
     /// Returns the page that the pane shows now, with the texts of `translations`: the main
-    /// switch, a note that tells how to give the permission when `ocr` needs it, and the link to the
-    /// list of the apps.
+    /// switch, the switch of the previous app while the main switch is on, a note that tells how to
+    /// give the permission when `ocr` needs it, and the link to the list of the apps.
     #[must_use]
     pub fn page(&self, ocr: OcrAvailability, translations: &Translations) -> Page {
         let is_allowed = self.settings.access == ScreenTextAccess::Allowed;
-        let main_switch = Row::Switch(Switch {
-            id: ControlId::new(SCREEN_TEXT),
-            icon: RowIcon::Monitor,
-            label: translations.text("screen-text-switch"),
-            description: translations.text("screen-text-switch-description"),
-            is_on: is_allowed,
-            note: None,
-        });
         let needs_permission = is_allowed && ocr == OcrAvailability::NotPermitted;
         let permission_note = needs_permission.then(|| {
             Section::new(vec![Row::Message(Message {
@@ -147,12 +152,41 @@ impl ScreenTextPane {
         Page {
             title: translations.text("screen-text-title"),
             icon: PageIcon::TextViewfinder,
-            sections: [Some(Section::new(vec![main_switch])), permission_note, Some(link)]
-                .into_iter()
-                .flatten()
-                .collect(),
+            sections: [
+                Some(Section::new(screen_text_rows(&self.settings, translations))),
+                permission_note,
+                Some(link),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
         }
     }
+}
+
+/// Returns the switch of the screen text and, while it is on, the switch of the screen text of the
+/// previous app below it, with the texts of `translations`, for the pane and the setup.
+pub(crate) fn screen_text_rows(settings: &ScreenTextSettings, translations: &Translations) -> Vec<Row> {
+    let is_allowed = settings.access == ScreenTextAccess::Allowed;
+    let main_switch = Row::Switch(Switch {
+        id: ControlId::new(SCREEN_TEXT),
+        icon: RowIcon::Monitor,
+        label: translations.text("screen-text-switch"),
+        description: translations.text("screen-text-switch-description"),
+        is_on: is_allowed,
+        note: None,
+    });
+    let previous_app = is_allowed.then(|| {
+        Row::Switch(Switch {
+            id: ControlId::new(PREVIOUS_APP),
+            icon: RowIcon::TwoWindows,
+            label: translations.text("screen-text-previous-app"),
+            description: translations.text("screen-text-previous-app-description"),
+            is_on: settings.previous_app == PreviousAppText::On,
+            note: None,
+        })
+    });
+    [Some(main_switch), previous_app].into_iter().flatten().collect()
 }
 
 #[cfg(test)]
@@ -161,7 +195,11 @@ mod tests {
     use crate::test_support::{english, screen_text_app, toggled, writing_rule_breaks};
 
     fn pane_with(access: ScreenTextAccess, apps: Vec<ScreenTextApp>) -> ScreenTextPane {
-        ScreenTextPane::new(ScreenTextSettings { access, apps })
+        ScreenTextPane::new(ScreenTextSettings {
+            access,
+            apps,
+            ..ScreenTextSettings::default()
+        })
     }
 
     #[test]
@@ -179,14 +217,24 @@ mod tests {
                 title: "Copied and screen text".to_owned(),
                 icon: PageIcon::TextViewfinder,
                 sections: vec![
-                    Section::new(vec![Row::Switch(Switch {
-                        id: ControlId::new(SCREEN_TEXT),
-                        icon: RowIcon::Monitor,
-                        label: "Use screen text".to_owned(),
-                        description: "Suggestions can use the text near the field where you type, such as the last messages of a chat. With your earlier writing, TypeAlike also saves some words of the messages that you answer.".to_owned(),
-                        is_on: true,
-                        note: None,
-                    })]),
+                    Section::new(vec![
+                        Row::Switch(Switch {
+                            id: ControlId::new(SCREEN_TEXT),
+                            icon: RowIcon::Monitor,
+                            label: "Use screen text".to_owned(),
+                            description: "Suggestions can use the text near the field where you type, such as the last messages of a chat. With your earlier writing, TypeAlike also saves some words of the messages that you answer.".to_owned(),
+                            is_on: true,
+                            note: None,
+                        }),
+                        Row::Switch(Switch {
+                            id: ControlId::new(PREVIOUS_APP),
+                            icon: RowIcon::TwoWindows,
+                            label: "Use screen text from the previous app".to_owned(),
+                            description: "When you go to another app, suggestions can use the text in the window of the previous app for a few minutes. TypeAlike does not save this text, and never reads password managers, private windows or sign-in windows.".to_owned(),
+                            is_on: true,
+                            note: None,
+                        }),
+                    ]),
                     Section {
                         footer: Some(
                             "TypeAlike reads the copied text and the screen text only on this computer."
@@ -197,6 +245,39 @@ mod tests {
                 ],
             }
         );
+    }
+
+    #[test]
+    fn previous_app_switch_hides_while_the_screen_text_is_off() {
+        let pane = pane_with(ScreenTextAccess::Denied, Vec::new());
+
+        let shown = pane.page(OcrAvailability::Ready, &english());
+
+        assert_eq!(shown.row(PREVIOUS_APP), None);
+    }
+
+    #[test]
+    fn previous_app_switch_shows_its_saved_value() {
+        let pane = ScreenTextPane::new(ScreenTextSettings {
+            previous_app: PreviousAppText::Off,
+            ..ScreenTextSettings::default()
+        });
+
+        let shown = pane.page(OcrAvailability::Ready, &english());
+
+        assert!(matches!(
+            shown.row(PREVIOUS_APP),
+            Some(Row::Switch(Switch { is_on: false, .. }))
+        ));
+    }
+
+    #[test]
+    fn previous_app_switch_keeps_its_value_while_the_screen_text_is_off() {
+        let mut pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
+
+        pane.on_action(ScreenTextAction::SwitchScreenText(ScreenTextAccess::Denied));
+
+        assert_eq!(pane.settings().previous_app, PreviousAppText::On);
     }
 
     #[test]
@@ -290,6 +371,7 @@ mod tests {
             toggled(SCREEN_TEXT, true),
             toggled(SCREEN_TEXT, false),
             toggled("screen-text-app:com.apple.mail", false),
+            toggled(PREVIOUS_APP, false),
             toggled("clipboard", true),
         ];
 
@@ -304,6 +386,7 @@ mod tests {
                     app_id: "com.apple.mail".to_owned(),
                     is_on: false,
                 }),
+                Some(ScreenTextAction::SwitchPreviousApp(PreviousAppText::Off)),
                 None,
             ]
         );
@@ -352,11 +435,12 @@ mod tests {
                 app_id: "unknown.exe".to_owned(),
                 is_on: false,
             },
+            ScreenTextAction::SwitchPreviousApp(PreviousAppText::On),
         ];
 
         let changes = actions.map(|action| pane.on_action(action));
 
-        assert_eq!(changes, [false; 3]);
+        assert_eq!(changes, [false; 4]);
     }
 
     #[test]

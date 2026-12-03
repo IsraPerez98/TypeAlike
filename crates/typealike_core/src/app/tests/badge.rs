@@ -71,6 +71,7 @@ fn mail_screen_text(access: ScreenTextAccess, is_on: bool) -> ScreenTextSettings
     ScreenTextSettings {
         access,
         apps: vec![mail_app(is_on)],
+        ..ScreenTextSettings::default()
     }
 }
 
