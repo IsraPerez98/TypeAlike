@@ -148,6 +148,33 @@ fn window_with_panes() -> ScreenText {
     }
 }
 
+const INPUT_MARK: &str = "❯";
+const STATUS_LINE: &str = "main • 2 agents running";
+
+/// The lines of a terminal pane with an answer, the input line of [`CURSOR`] and a status line
+/// below that row, all in the field of the read.
+fn pane_with_a_status_line() -> ScreenText {
+    let line = |text: &str, top: i32, right: i32| ScreenLine {
+        text: text.to_owned(),
+        frame: ScreenRect {
+            left: 260,
+            top,
+            right,
+            bottom: top + 15,
+        },
+        confidence: Confidence::CERTAIN,
+    };
+    ScreenText {
+        lines: vec![
+            line(PANE_LINE, 300, 1157),
+            line(INPUT_MARK, 715, 270),
+            line(STATUS_LINE, 860, 600),
+        ],
+        caret: None,
+        field: WINDOW,
+    }
+}
+
 /// Types "D" in `harness`, answers the OCR read of the key with `text` and a look that found
 /// `blocks`, and returns the prompt of the newest request.
 fn prompt_after_a_session_read(
@@ -389,6 +416,19 @@ fn found_cursor_keeps_only_the_screen_lines_of_its_pane() {
     let shown = prompts.map(|prompt| [SIDEBAR_LINE, PANE_LINE, PANEL_LINE].map(|line| prompt.contains(line)));
 
     assert_eq!(shown, [[true, true, true], [false, true, false]]);
+}
+
+#[test]
+fn found_cursor_puts_the_lines_under_its_row_below_the_field() {
+    let prompts = [None, Some(vec![CURSOR])].map(|blocks| {
+        let mut harness = harness_in(terminal());
+        prompt_after_a_session_read(&mut harness, pane_with_a_status_line(), blocks)
+    });
+
+    let below =
+        prompts.map(|prompt| prompt.contains(&format!("Below the field on my screen:\n{STATUS_LINE}")));
+
+    assert_eq!(below, [false, true]);
 }
 
 #[test]

@@ -8,8 +8,8 @@ use std::time::Duration;
 use anyhow::Context;
 use serde::Deserialize;
 use typealike_core::desktop::{
-    Confidence, CopiedText, Desktop, Field, FieldLabels, FieldText, ScreenLine, ScreenRect, ScreenText,
-    Surroundings, Timestamp,
+    Confidence, CopiedText, CursorLook, Desktop, Field, FieldLabels, FieldText, ScreenLine, ScreenRect,
+    ScreenText, Surroundings, Timestamp,
 };
 use typealike_core::history::{HistoryEntry, reply_words_of, typing_context};
 use typealike_core::key::Key;
@@ -373,6 +373,10 @@ pub struct CaseScreen {
     field: CaseFrame,
     caret: Option<CaseFrame>,
     lines: Vec<CaseLine>,
+    /// The blocks that a look at the pixels of the field finds, such as the block cursor of a
+    /// terminal. `None` when the read does not look at the pixels.
+    #[serde(default)]
+    cursor: Option<Vec<CaseFrame>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -397,6 +401,13 @@ impl CaseScreen {
             caret: self.caret.map(screen_rect),
             field: screen_rect(self.field),
         }
+    }
+
+    pub fn to_cursor_look(&self) -> Option<CursorLook> {
+        self.cursor.as_ref().map(|blocks| CursorLook {
+            field: screen_rect(self.field),
+            blocks: blocks.iter().copied().map(screen_rect).collect(),
+        })
     }
 }
 

@@ -1,9 +1,9 @@
 //! The anchor of the mirror in a field that shows its text only on the screen and gives no caret,
 //! as a terminal: the block cursor that a look at the pixels of the field finds, else the bottom
-//! edge of the field. The cursor never goes into the screen text, but it tells which screen lines
-//! are in the pane of the field.
+//! edge of the field. The cursor is not a line of the screen text, but it tells which screen lines
+//! are in the pane of the field, and it is the caret of the screen text.
 
-use crate::desktop::{CursorLook, ScreenRead, ScreenReadId, ScreenRect};
+use crate::desktop::{CursorLook, ScreenRead, ScreenReadId, ScreenRect, ScreenText};
 use crate::screen;
 
 use super::Engine;
@@ -192,7 +192,9 @@ impl Engine {
     /// Returns `read` without the screen lines beside the pane of its field, when the read looked
     /// at the cursor: its field shows its text only on the screen and gives no caret
     /// ([`screen::in_field_pane`]). The pane is the column of the cursor that the session found in
-    /// a field with the frame of the look, else of the single block of the look.
+    /// a field with the frame of the look, else of the single block of the look. That cursor is
+    /// also the caret of the read, so the lines under its row are below the field, also before
+    /// the terminal shows the typed key.
     pub(crate) fn in_field_pane(&self, mut read: ScreenRead) -> ScreenRead {
         let Some(look) = &read.cursor else {
             return read;
@@ -207,7 +209,10 @@ impl Engine {
             .and_then(|session| session.cursor_looks.anchor(look.field))
             .map(|anchor| anchor.frame)
             .or(single_block);
-        read.text = read.text.map(|text| screen::in_field_pane(text, cursor));
+        read.text = read.text.map(|text| ScreenText {
+            caret: text.caret.or(cursor),
+            ..screen::in_field_pane(text, cursor)
+        });
         read
     }
 

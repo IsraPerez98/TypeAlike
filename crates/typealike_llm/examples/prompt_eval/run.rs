@@ -441,15 +441,13 @@ impl Typing<'_> {
             work = match next {
                 SettledWork::ReadScreen { read, .. } => {
                     settled.has_read_screen = true;
-                    let text = screen.map(CaseScreen::to_screen_text);
-                    app.on_screen_read(
-                        ScreenRead {
-                            id: read,
-                            text,
-                            cursor: None,
-                        },
-                        field,
-                    )
+                    let screen_read = ScreenRead {
+                        id: read,
+                        text: screen.map(CaseScreen::to_screen_text),
+                        cursor: screen.and_then(CaseScreen::to_cursor_look),
+                    };
+                    app.on_cursor_look(&screen_read);
+                    app.on_screen_read(screen_read, field)
                 }
                 SettledWork::Prepare(request) => {
                     app.on_completion(preparation.complete(model, request)?);
