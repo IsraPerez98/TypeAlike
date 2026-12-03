@@ -27,7 +27,7 @@ use crate::key::{Key, Press};
 use crate::prompt::NotesOrigin;
 use crate::settings::{
     ClipboardAccess, PersonalizationSettings, ScreenTextApp, ScreenTextSettings, Settings, SuggestionLength,
-    TextLimits, TypoFix, WriterName, WriterNotes,
+    SuggestionPlaces, TextLimits, TypoFix, WriterName, WriterNotes,
 };
 
 use earlier_writing::needs_new_tables;
@@ -74,6 +74,9 @@ pub(crate) struct Engine {
     /// Where TypeAlike reads the screen text, and whether a session uses the screen text of the
     /// previous app.
     screen_text: ScreenTextSettings,
+    /// The apps and the websites where suggestions show, for the websites whose window a session
+    /// in another app must not read.
+    suggestion_places: SuggestionPlaces,
     personalization: PersonalizationSettings,
     /// The earlier writing of the user, oldest first.
     history: Vec<HistoryEntry>,
@@ -129,6 +132,7 @@ impl Default for Engine {
             screen_reads: ScreenReads::default(),
             app_screens: AppScreens::default(),
             screen_text: ScreenTextSettings::default(),
+            suggestion_places: SuggestionPlaces::default(),
             personalization: PersonalizationSettings::default(),
             history: Vec::new(),
             has_unsaved_history: false,
@@ -184,6 +188,7 @@ impl Engine {
         if !self.screen_text.uses_previous_app() {
             self.app_screens.forget();
         }
+        self.suggestion_places = settings.suggestion_places.clone();
         self.text_limits = settings.text_limits();
         self.drop_reply_words_when_off();
         if needs_new_tables {
