@@ -4,6 +4,7 @@
 //! caret are.
 
 use typealike_core::desktop::{Confidence, ScreenLine, ScreenRect, ScreenText};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
     IUIAutomationCondition, IUIAutomationElement, TreeScope_Descendants, UIA_BoundingRectanglePropertyId,
@@ -29,6 +30,19 @@ impl Uia {
             lines: self.visible_texts(&window)?,
             caret: field.caret,
             field: field.frame,
+        })
+    }
+
+    /// Reads the visible text elements of `window`, a top-level window that can be without the
+    /// focus. UIA gives no focused element in a window without the focus, so the field of the
+    /// text is `frame`, the frame of the window.
+    pub(crate) fn window_text(&self, window: HWND, frame: ScreenRect) -> Option<ScreenText> {
+        // SAFETY: plain call. UIA reads the window of another process without messages to it.
+        let element = unsafe { self.automation.ElementFromHandle(window) }.ok()?;
+        Some(ScreenText {
+            lines: self.visible_texts(&element)?,
+            caret: None,
+            field: frame,
         })
     }
 

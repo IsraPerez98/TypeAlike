@@ -172,7 +172,21 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - Checked on 2026-11-26 with Herdr 0.1.18 at a scale of 100 %, in a window of 2560 x 1392 pixels (`window_of_herdr_in_front_gives_one_cursor_block`): 9 of 9 looks found one block, the cursor of the input line of Claude Code (9 x 20 pixels). A screenshot showed the cursor at that place. In a release build, a look took about 35 ms after the capture: 11 ms for the colors of the field and 24 ms for the search of the blocks.
 - It stops while energy saver is on.
 - When it cannot connect to UIA, it tries again at each later read.
-- The read of the window of an app without the focus (`Shell::read_app_window`, `docs/core/prompt.md`, "Screen of the previous app") is not built yet. The shell answers at once with no text, so the session gets no screen of that app.
+
+### Window of the previous app
+
+- Core can ask for one read of the front window of the app that the user left (`Shell::read_app_window`, `docs/core/prompt.md`, "Screen of the previous app"). The shell gives the read to the screen text reader and answers later, because the search for the window must not run on the main thread.
+- The window is the first top-level window in the Z order (`EnumWindows`) whose program has the file name of the app id, in any case (`front_window_of_app`). The window must be visible and not minimized. It must not be cloaked (`DWMWA_CLOAKED`, as a window on another virtual desktop), and it must not be a tool window (`WS_EX_TOOLWINDOW`).
+- TypeAlike never reads its own windows, and it reads the window of an elevated program only when it runs elevated too. Without such a window, the read gives no text.
+- UIA gives no focused element in a window without the focus. Thus the field of the answer is the frame of the window (`DWMWA_EXTENDED_FRAME_BOUNDS`), and core keeps the lines of the whole window up to its budget.
+- The read first takes the visible text elements of the UIA tree of that window (`Uia::window_text`), as the read of the foreground window does. These are labels, never the values of fields, so the read gets no text of a password field.
+- When core allows an OCR (`AppWindow::ocr`) and the lines of the tree hold too few words (`AppWindow::ocr_after`), the read then does an OCR of the window:
+  - `Windows.Graphics.Capture` captures the window, also the parts that other windows cover.
+  - It reads the band of the window around its frame, at most as large as the OCR engine takes (`OcrEngine::MaxImageDimension`), with the pixels of the field (`FieldPixels::Read`).
+  - When the OCR gives no text, the lines of the tree stay.
+- Of the reads that wait together, the newest read of the focused field and the newest read of a window of another app get an answer, the read of the field first (`newest_of_each_target`).
+- The log gets the record `app window read answered` at the debug level: the source, the counts of the lines and the words, and the times. It never gets the text.
+- Not checked on Windows yet. The checks that remain are in the pull request.
 
 ## Clipboard reader
 
@@ -269,6 +283,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
 
 - With the `suggestion-log` feature, `suggestion_log` writes these records:
   - `read the screen`: the id, the source and the lines of each screen read, with the time that it waited for the reader (`waited_ms`) and the time of the read (`duration_ms`). `cursor_blocks` is the count of the blocks that the look at the cursor of the read found, when the read looked.
+  - `read the window of the previous app`: the id and the source of each read of the window of the app that the user left, with `waited_ms`, `duration_ms`, and the counts of its `lines` and `words`. It holds no text.
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret or in the mirror, with its wrapped lines, and the kind and the frame of the anchor of the mirror.
   - `redrew the ghost text` and `redrew a fix`: the text of each redraw of a ghost text that stays after the keys (`redraw_ghost`), with the part that the user typed or Tab took (`taken_part`), drawn clear.
   - `Tab inserted text`: the text that Tab types, and the number of characters that it deletes first.

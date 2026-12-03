@@ -151,6 +151,20 @@ impl Ocr {
         cursor_look(&capture.band, &capture.field, field_pixels)
     }
 
+    /// Reads the text of `window`, a top-level window that can be without the focus, from a
+    /// capture of the window. The capture also holds the parts of the window that other windows
+    /// cover. The OCR reads the band around `field`, the frame of the window, with its pixels.
+    /// `None` when the capture or the OCR fails.
+    pub(crate) fn read_window(&mut self, window: HWND, field: ScreenRect) -> Option<ScreenText> {
+        let field = FocusedField {
+            frame: field,
+            visible_frame: None,
+            caret: None,
+        };
+        let capture = self.capture_band_of(window, field)?;
+        self.recognize_band(capture, FieldPixels::Read)
+    }
+
     /// Captures the band of the foreground window around its focused field. `None` for a password
     /// field, for a field that the band of the window cannot hold, or when the capture fails.
     fn capture(&mut self, uia: &Uia) -> Option<FieldCapture> {
@@ -159,6 +173,11 @@ impl Ocr {
         if self.misses_window(window, field.frame) {
             return None;
         }
+        self.capture_band_of(window, field)
+    }
+
+    /// Captures the band of `window` around `field`. `None` when the capture fails.
+    fn capture_band_of(&mut self, window: HWND, field: FocusedField) -> Option<FieldCapture> {
         if self.tools.is_none() {
             self.tools = OcrTools::create()
                 .inspect_err(|error| tracing::warn!(%error, "failed to start the OCR"))

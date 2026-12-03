@@ -321,9 +321,10 @@ impl Shell for Win32Shell {
         self.screen_text.read(read, source, field_pixels);
     }
 
-    /// The read of the window of an app without the focus is not built yet.
-    fn read_app_window(&mut self, _read: ScreenReadId, _window: &AppWindow) -> AppWindowRead {
-        AppWindowRead::Now(None)
+    /// The reader looks for the window off the main thread, so the answer always comes later.
+    fn read_app_window(&mut self, read: ScreenReadId, window: &AppWindow) -> AppWindowRead {
+        self.screen_text.read_app_window(read, window.clone());
+        AppWindowRead::Later
     }
 
     /// Windows asks for no permission, so core never asks for one.
