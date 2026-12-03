@@ -50,6 +50,10 @@ const CONTROL_ROLES: [&str; 10] = [
     "AXRow",
     "AXSlider",
 ];
+/// The roles of the elements that take no typed text when they give no text range: a list, as
+/// the icons of Finder, a heading and a stepper. Chromium gives a text range to such an element
+/// that gives text, as a list in an editor.
+const TEXT_RANGE_CONTROL_ROLES: [&str; 3] = ["AXHeading", "AXIncrementor", "AXList"];
 
 /// Returns whether TypeAlike may use Accessibility, without a prompt.
 pub(crate) fn is_trusted() -> bool {
@@ -86,16 +90,23 @@ pub(crate) fn is_search_field(element: &AXUIElement) -> bool {
     copy_string(element, SUBROLE_ATTRIBUTE).is_some_and(|subrole| subrole == SEARCH_FIELD_SUBROLE)
 }
 
-/// Whether the focused element of `system_wide` is a control that takes no typed text, as a button
-/// or a link.
+/// Whether the focused element of `system_wide` is a control that takes no typed text, as a button,
+/// a link or a list of files.
 pub(crate) fn is_focused_control(system_wide: &AXUIElement) -> bool {
-    copy_element(system_wide, FOCUSED_ELEMENT_ATTRIBUTE)
-        .and_then(|element| copy_string(&element, ROLE_ATTRIBUTE))
-        .is_some_and(|role| is_control_role(&role))
+    copy_element(system_wide, FOCUSED_ELEMENT_ATTRIBUTE).is_some_and(|element| {
+        is_control(copy_string(&element, ROLE_ATTRIBUTE).as_deref(), || {
+            selected_range(&element).is_some()
+        })
+    })
 }
 
-fn is_control_role(role: &str) -> bool {
-    CONTROL_ROLES.contains(&role)
+/// Whether an element with `role` takes no typed text: a role of [`CONTROL_ROLES`], or a role of
+/// [`TEXT_RANGE_CONTROL_ROLES`] without a text range. The read of `has_text_range` runs only for
+/// these roles.
+fn is_control(role: Option<&str>, has_text_range: impl FnOnce() -> bool) -> bool {
+    role.is_some_and(|role| {
+        CONTROL_ROLES.contains(&role) || (TEXT_RANGE_CONTROL_ROLES.contains(&role) && !has_text_range())
+    })
 }
 
 /// Whether the focused element of `system_wide` can hide its text: a password field, or an
@@ -340,14 +351,33 @@ mod tests {
     fn slider_outline_button_and_row_take_no_typed_text() {
         let roles = ["AXSlider", "AXOutline", "AXButton", "AXRow"];
 
-        assert_eq!(roles.map(is_control_role), [true; 4]);
+        assert_eq!(roles.map(|role| is_control(Some(role), || true)), [true; 4]);
     }
 
     #[test]
     fn text_area_web_area_and_cell_can_take_typed_text() {
         let roles = ["AXTextArea", "AXTextField", "AXWebArea", "AXCell"];
 
-        assert_eq!(roles.map(is_control_role), [false; 4]);
+        assert_eq!(roles.map(|role| is_control(Some(role), || false)), [false; 4]);
+    }
+
+    #[test]
+    fn list_heading_and_stepper_without_a_text_range_take_no_typed_text() {
+        let roles = ["AXList", "AXHeading", "AXIncrementor"];
+
+        assert_eq!(roles.map(|role| is_control(Some(role), || false)), [true; 3]);
+    }
+
+    #[test]
+    fn list_heading_and_stepper_with_a_text_range_can_take_typed_text() {
+        let roles = ["AXList", "AXHeading", "AXIncrementor"];
+
+        assert_eq!(roles.map(|role| is_control(Some(role), || true)), [false; 3]);
+    }
+
+    #[test]
+    fn element_without_a_role_can_take_typed_text() {
+        assert!(!is_control(None, || false));
     }
 
     #[test]
