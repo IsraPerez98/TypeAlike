@@ -127,6 +127,7 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
             scroll_timer: None,
             update_check_timer: None,
             after_key_timer: None,
+            screen_read_timer: None,
             pending_injections: VecDeque::new(),
             settings: None,
             setup: None,
@@ -330,6 +331,12 @@ impl Runtime {
         self.controller.on_timer(Timer::AfterKey, &mut self.shell);
     }
 
+    fn on_screen_read_deadline(&mut self) {
+        self.shell.screen_read_timer = None;
+        self.controller
+            .on_timer(Timer::ScreenReadDeadline, &mut self.shell);
+    }
+
     fn on_energy_saver(&mut self, energy_saver: EnergySaver) {
         tracing::info!(?energy_saver, "Low Power Mode changed");
         self.controller.on_energy_saver(energy_saver, &mut self.shell);
@@ -514,6 +521,7 @@ struct AppKitShell {
     scroll_timer: Option<Retained<NSTimer>>,
     update_check_timer: Option<Retained<NSTimer>>,
     after_key_timer: Option<Retained<NSTimer>>,
+    screen_read_timer: Option<Retained<NSTimer>>,
     /// The replacements that Tab accepted, oldest first. Each scheduled inject pass types one.
     pending_injections: VecDeque<Replacement>,
     settings: Option<SettingsWindow>,
@@ -599,6 +607,7 @@ impl AppKitShell {
             Timer::ScrollSettle => &mut self.scroll_timer,
             Timer::UpdateCheck => &mut self.update_check_timer,
             Timer::AfterKey => &mut self.after_key_timer,
+            Timer::ScreenReadDeadline => &mut self.screen_read_timer,
         }
     }
 }
@@ -726,6 +735,16 @@ impl Shell for AppKitShell {
         self.records.passed_tab(ghost);
     }
 
+    fn record_unanswered_screen_read(&mut self, source: ScreenSource) {
+        tracing::warn!(?source, "a screen read got no answer in time");
+        #[cfg(feature = "suggestion-log")]
+        tracing::info!(
+            target: typealike_core::SUGGESTION_LOG_TARGET,
+            ?source,
+            "screen read got no answer"
+        );
+    }
+
     fn hide_badge(&mut self) {
         self.badge.hide();
     }
@@ -749,6 +768,7 @@ impl Shell for AppKitShell {
             Timer::ScrollSettle => sel!(scrollDidSettle:),
             Timer::UpdateCheck => sel!(updateCheckDidCome:),
             Timer::AfterKey => sel!(keyDidFinish:),
+            Timer::ScreenReadDeadline => sel!(screenReadDeadlineDidCome:),
         };
         let scheduled = self.schedule(delay.as_secs_f64(), action);
         *self.timer_slot(timer) = Some(scheduled);

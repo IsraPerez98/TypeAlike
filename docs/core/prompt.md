@@ -168,6 +168,15 @@ These changes of the prompt did not ship:
 - A session first uses the stored screen text. The answer of its own read replaces that text one time, when the text changed. A new pick of the examples also takes the newest screen text (`docs/core/earlier-writing.md`, "Examples of the prompt").
 - When that answer changes the prompt of the suggestion that runs or shows, and the user pressed no key after its request, TypeAlike asks for the suggestion again with the new prompt. Thus the first suggestion of a reply also uses a chat message that came while the field was idle. When no suggestion runs or shows, TypeAlike asks for none.
 - A scroll moves the text on the screen, so the next key of the session reads the screen again, and its answer replaces the text of the session one more time.
+- Each read has a deadline: 5 s after the start of the newest read (`SCREEN_READ_DEADLINE`, `Timer::ScreenReadDeadline`). A read that gets no answer by then ends as an answer without text (`App::end_unanswered_screen_reads`):
+  - On macOS, one read that did not answer stopped each later screen read, OCR, prepared prompt and look at the cursor for 7 h, while the user typed.
+  - An OCR read keeps the lines of the read of the tree before it. A read of the tree leaves no screen text.
+  - The end starts no OCR, and the late answer of the read drops.
+  - The session reads the screen again at its next key or settled input, because it got no answer.
+  - As after an answer, TypeAlike then prepares the prompt, or asks for the suggestion again when the prompt changed.
+  - A look at the cursor that gets no answer also ends, so that a later look can start ("Pane of a terminal").
+  - The shell notes each ended read with its source (`Shell::record_unanswered_screen_read`). The logs of macOS and Windows get a warning, and the suggestion log of macOS gets the record `screen read got no answer`.
+  - The platform also stops a slow step by itself, before the deadline of core (`docs/macos.md`, "Screen text").
 - In a text field of a chat or an email app where the screen text is on, the stop of a scroll also reads the screen:
   - A scroll stops 300 ms after its last scroll event (`Timer::ScrollSettle`, `SCROLL_SETTLE_DELAY`). Each stop starts at most one read.
   - The read uses the accessibility tree, and an OCR only when the tree gives too few words, as at a key.

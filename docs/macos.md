@@ -78,7 +78,13 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The look takes one pixel for each point of the field: the top left pixel of the point (`field_pixels`). It reads the order of the color bytes from the alpha and the byte order of the image (`ChannelOffsets`).
   - The pixels and the search for the blocks took about 14 ms for each capture of a Herdr window of 1512 x 882 pt in a release build, on the queue of the screen reads.
 - The OCR reads at the accurate level of Vision, because the fast level reads only 6 languages (`recognize`, `docs/core/prompt.md`, "Level of the OCR").
-- Vision loads the model of the accurate level at its first recognition in a process. In a new program, such as a new build, the first load took 24 to 53 s. Each later process of that program took about 75 ms. Each screen read waits for the load.
+- Vision loads the model of the accurate level at its first recognition in a process. In a new program, such as a new build, the first load took 24 to 53 s. Each later process of that program took about 75 ms. Each screen read waits for the load, at most for the deadline of a recognition.
+- Vision has no time limit for a recognition. Thus the recognitions run one at a time on a thread of their own (`Recognizer`), and the read waits at most 4 s for each (`RECOGNITION_DEADLINE`).
+  - The deadline is shorter than the deadline of a screen read in core (5 s, `docs/core/prompt.md`, "Screen reads"). Thus the read answers without lines, and core keeps the lines of the tree.
+  - While a recognition past its deadline runs, the OCR starts no other recognition (`RecognitionStop::Busy`), because Vision runs the recognitions of a process one after the other. Each OCR read then answers without lines at once. A capture and a look at the block cursor still run.
+  - When the late recognition ends, the next OCR read uses Vision again. A recognition that never ends keeps the OCR off until TypeAlike quits, but the reads of the tree go on.
+  - The log gets a warning for each recognition past its deadline, and a line when it ends.
+  - The recognizer does not call `VNRequest::cancel`, because a stuck recognition can ignore it.
 - Thus the accurate level gets a warm-up (`AccurateWarmUp`): a recognition of the letters "HI", drawn as black bars in a small image, on a dispatch queue with a low priority. A blank image does not load the model that reads the letters.
 - The warm-up starts when the controller asks for it (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR"). It runs once in each process. The log shows its time at the debug level.
 - When it ends, the warm-up tells core (`Delivery::OcrWarmUpEnded`), also when it fails or gives no lines. Such a warm-up can leave the model unloaded, so the next read can load it.
@@ -301,6 +307,8 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - `capture_ms` is the time of the capture by ScreenCaptureKit, also when it failed. `width` and `height` give the size of the image in pixels. Without them, the capture failed, for example after its limit of 3 s.
     - `hash_ms` is the time of the hash of the pixels. `is_unchanged` tells that the last OCR had the same pixels, so that Vision did not run.
     - `vision_ms` is the time of the recognition by Vision, also when it failed. `lines` counts the lines that the OCR gives. Without it, the OCR gave no text.
+    - `vision_stop` tells why the recognition gave no lines: `Failed`, `PastDeadline` (Vision gave no answer within 4 s) or `Busy` (a recognition past its deadline still ran, so Vision did not run).
+  - `screen read got no answer`: core ended a read of the screen at its deadline, with the `source` of the read (`docs/core/prompt.md`, "Screen reads").
   - `warmed up OCR`: the time (`duration_ms`) and the lines of the warm-up of the Accurate level, which loads the model of Vision once.
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret, with its wrapped lines and its placement. Each record comes after the draw:
     - `drawn` tells where the text shows: `Overlay`, `Mirror` (also the card below the caret), or `Nothing` when the field gave no caret and no frame.

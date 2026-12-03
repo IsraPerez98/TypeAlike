@@ -1,7 +1,7 @@
 //! Tests of the screen reads that the controller starts.
 
 use super::harness::{Call, Harness};
-use crate::controller::{Delivery, SCROLL_SETTLE_DELAY, Timer};
+use crate::controller::{Delivery, SCREEN_READ_DEADLINE, SCROLL_SETTLE_DELAY, Timer};
 use crate::desktop::{
     FieldLabels, FieldText, OcrAvailability, OcrStart, ScreenRead, ScreenReadId, ScreenSource, ScreenText,
     Surroundings,
@@ -18,7 +18,13 @@ fn settled_input_in_a_text_field_reads_the_screen() {
 
     harness.settle_input();
 
-    assert!(matches!(harness.take_calls()[..], [Call::ReadScreen(..)]));
+    assert!(matches!(
+        harness.take_calls()[..],
+        [
+            Call::StartTimer(Timer::ScreenReadDeadline, _),
+            Call::ReadScreen(..)
+        ]
+    ));
 }
 
 #[test]
@@ -66,7 +72,13 @@ fn screen_answer_without_lines_reads_the_screen_with_ocr() {
     let calls = calls_after_an_empty_screen_answer(OcrStart::Immediate);
 
     assert!(
-        matches!(calls[..], [Call::ReadScreen(_, ScreenSource::Ocr(_))]),
+        matches!(
+            calls[..],
+            [
+                Call::StartTimer(Timer::ScreenReadDeadline, _),
+                Call::ReadScreen(_, ScreenSource::Ocr(_))
+            ]
+        ),
         "{calls:?}"
     );
 }
@@ -367,4 +379,104 @@ fn stop_of_a_scroll_reads_no_screen_in_a_field_without_suggestions() {
     });
 
     assert_eq!(reads, [Vec::new(), Vec::new()]);
+}
+
+#[test]
+fn each_screen_read_starts_its_deadline() {
+    let mut harness = Harness::new(Settings::default());
+    harness.focus_text_field_of("com.apple.mail", "Mail");
+
+    harness.settle_input();
+
+    assert_eq!(
+        harness.take_calls().first(),
+        Some(&Call::StartTimer(Timer::ScreenReadDeadline, SCREEN_READ_DEADLINE))
+    );
+}
+
+/// A harness in Mail that prepares the prompt on focus, where the first key started a read of the
+/// screen that the shell never answers.
+fn harness_with_an_unanswered_session_read() -> Harness {
+    let mut harness = Harness::new(Settings {
+        prompt_preparation: PromptPreparation::OnFocus,
+        ..Settings::default()
+    });
+    harness.focus_text_field_of("com.apple.mail", "Mail");
+    key_read(&mut harness, Key::Char('H')).expect("the first key reads the screen");
+    harness
+}
+
+#[test]
+fn deadline_of_an_unanswered_read_notes_the_read() {
+    let mut harness = harness_with_an_unanswered_session_read();
+
+    harness.run_out_screen_read_deadline();
+
+    assert!(
+        harness
+            .take_calls()
+            .contains(&Call::UnansweredScreenRead(ScreenSource::Accessibility))
+    );
+}
+
+/// Settles the input, and returns how many reads of the screen the controller started.
+fn settled_input_reads(harness: &mut Harness) -> usize {
+    harness.settle_input();
+    harness
+        .take_calls()
+        .into_iter()
+        .filter(|call| matches!(call, Call::ReadScreen(..)))
+        .count()
+}
+
+#[test]
+fn settled_input_after_the_deadline_of_an_unanswered_read_reads_the_screen_again() {
+    let mut harness = harness_with_an_unanswered_session_read();
+    let reads_while_waiting = settled_input_reads(&mut harness);
+    harness.run_out_screen_read_deadline();
+    harness.take_calls();
+
+    let reads_after_the_deadline = settled_input_reads(&mut harness);
+
+    assert_eq!([reads_while_waiting, reads_after_the_deadline], [0, 1]);
+}
+
+#[test]
+fn deadline_of_an_unanswered_read_prepares_the_prompt() {
+    let mut harness = Harness::new(Settings {
+        prompt_preparation: PromptPreparation::OnFocus,
+        ..Settings::default()
+    });
+    harness.focus_text_field_of("com.apple.mail", "Mail");
+    harness.settle_input_to_read_screen();
+
+    harness.run_out_screen_read_deadline();
+
+    assert_eq!(
+        harness.last_request(),
+        Some(preparation_request(
+            &["Where I am typing: Format: email; App: Mail"],
+            ""
+        ))
+    );
+}
+
+#[test]
+fn deadline_after_the_answer_does_nothing() {
+    let mut harness = Harness::new(Settings::default());
+    harness.focus_text_field_of("com.apple.mail", "Mail");
+    let read = harness.settle_input_to_read_screen();
+    harness.controller.on_delivery(
+        Delivery::Screen(ScreenRead {
+            id: read,
+            text: Some(ScreenText::default()),
+            cursor: None,
+        }),
+        &mut harness.shell,
+    );
+    harness.take_calls();
+
+    harness.run_out_screen_read_deadline();
+
+    assert_eq!(harness.take_calls(), Vec::new());
 }

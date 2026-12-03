@@ -5,13 +5,15 @@
 use std::cmp::Reverse;
 use std::hash::{DefaultHasher, Hasher};
 use std::ptr::{self, NonNull};
+use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, mpsc};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::AllocAnyThread;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::{CFData, CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
@@ -42,6 +44,10 @@ const MAX_CONTENT_DEPTH: usize = 64;
 const SPLIT_GROUP_ROLE: &str = "AXSplitGroup";
 /// `ScreenCaptureKit` answers in about 100 ms. A longer wait means that the capture failed.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
+/// The longest wait for one recognition by Vision, which itself has no time limit. A recognition
+/// takes about 200 ms. It is shorter than the deadline of a screen read in core (5 s), so that the
+/// read answers without lines, and core keeps the lines of the tree, before core ends the read.
+const RECOGNITION_DEADLINE: Duration = Duration::from_secs(4);
 const SCREEN_RECORDING_SETTINGS: &str =
     "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture";
 const WARM_UP_WIDTH: usize = 120;
@@ -109,9 +115,9 @@ pub(crate) fn ask_for_permission() {
 
 /// The OCR of the focused window. It keeps the lines of its last OCR, so that a capture with the
 /// same pixels needs no other OCR.
-#[derive(Default)]
 pub(crate) struct Ocr {
     last: Option<Recognition>,
+    recognizer: Recognizer,
 }
 
 /// The lines of one OCR of a window.
@@ -143,6 +149,14 @@ struct Capture {
 }
 
 impl Ocr {
+    /// Creates the OCR, with the thread that runs Vision.
+    pub(crate) fn new() -> Self {
+        Self {
+            last: None,
+            recognizer: Recognizer::new(recognize, RECOGNITION_DEADLINE),
+        }
+    }
+
     /// Reads the text near the focused field of the app of `process` from a capture of the area
     /// of `ocr` in its window. `None` for a password field, or when the
     /// capture or the OCR fails.
@@ -185,9 +199,13 @@ impl Ocr {
         run.is_unchanged = self.last.as_ref().is_some_and(|last| last.input == input);
         if !run.is_unchanged {
             let vision_started = Instant::now();
-            let lines = recognize(&capture.image, capture.band.size);
+            let lines = self.recognizer.recognize(&capture.image, capture.band.size);
             run.vision = Some(vision_started.elapsed());
-            self.last = Some(Recognition { lines: lines?, input });
+            run.vision_stop = lines.as_ref().err().copied();
+            self.last = Some(Recognition {
+                lines: lines.ok()?,
+                input,
+            });
         }
         let lines = &self.last.as_ref()?.lines;
         run.lines = Some(lines.len());
@@ -231,6 +249,8 @@ struct OcrRun {
     is_unchanged: bool,
     /// The time of the recognition by Vision, also when it failed.
     vision: Option<Duration>,
+    /// Why the recognition gave no lines, if it ran and gave none.
+    vision_stop: Option<RecognitionStop>,
     lines: Option<usize>,
 }
 
@@ -249,6 +269,7 @@ impl OcrRun {
             hash_ms = self.hash.map(milliseconds),
             is_unchanged = self.is_unchanged,
             vision_ms = self.vision.map(milliseconds),
+            vision_stop = self.vision_stop.map(|stop| format!("{stop:?}")),
             lines = self.lines,
             "ran OCR"
         );
@@ -258,6 +279,104 @@ impl OcrRun {
 #[cfg(feature = "suggestion-log")]
 fn milliseconds(duration: Duration) -> f64 {
     duration.as_secs_f64() * 1000.0
+}
+
+/// Why a recognition by Vision gave no lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecognitionStop {
+    /// Vision failed.
+    Failed,
+    /// Vision gave no answer within the deadline, and the recognition still runs.
+    PastDeadline,
+    /// A recognition past its deadline still runs, so no other recognition started.
+    Busy,
+}
+
+/// Runs the recognitions of Vision one at a time on a thread of its own, and waits for each at
+/// most for its deadline. A recognition that never returns thus stops no screen read. While a
+/// recognition past its deadline runs, the recognizer starts no other one: Vision runs the
+/// recognitions of a process one after the other, so a new one would wait behind it.
+struct Recognizer {
+    jobs: mpsc::Sender<RecognitionJob>,
+    deadline: Duration,
+    /// The answer of the recognition past its deadline, which comes when that recognition ends.
+    late: Option<mpsc::Receiver<Option<Vec<RecognizedLine>>>>,
+}
+
+/// One image for the thread of the recognizer, and where its lines go.
+struct RecognitionJob {
+    image: CFRetained<CGImage>,
+    size: CGSize,
+    answer: mpsc::Sender<Option<Vec<RecognizedLine>>>,
+}
+
+impl Recognizer {
+    /// Starts the thread that runs `recognize` for each image, and waits for each answer at most
+    /// for `deadline`.
+    fn new(
+        recognize: impl Fn(&CGImage, CGSize) -> Option<Vec<RecognizedLine>> + Send + 'static,
+        deadline: Duration,
+    ) -> Self {
+        let (jobs, received) = mpsc::channel::<RecognitionJob>();
+        let worker = thread::Builder::new().name("OCR".to_owned()).spawn(move || {
+            for job in received {
+                let lines = autoreleasepool(|_| recognize(&job.image, job.size));
+                if job.answer.send(lines).is_err() {
+                    tracing::debug!("a recognition ended after its read stopped to wait for it");
+                }
+            }
+        });
+        if let Err(error) = worker {
+            tracing::warn!(%error, "failed to start the thread of the OCR");
+        }
+        Self {
+            jobs,
+            deadline,
+            late: None,
+        }
+    }
+
+    /// Recognizes the lines of `image`, which shows `size` points of the screen.
+    fn recognize(
+        &mut self,
+        image: &CFRetained<CGImage>,
+        size: CGSize,
+    ) -> Result<Vec<RecognizedLine>, RecognitionStop> {
+        if self.is_late_recognition_running() {
+            return Err(RecognitionStop::Busy);
+        }
+        let (answer, answered) = mpsc::channel();
+        let job = RecognitionJob {
+            image: image.clone(),
+            size,
+            answer,
+        };
+        if self.jobs.send(job).is_err() {
+            tracing::debug!("the thread of the OCR stopped");
+            return Err(RecognitionStop::Failed);
+        }
+        match answered.recv_timeout(self.deadline) {
+            Ok(lines) => lines.ok_or(RecognitionStop::Failed),
+            Err(RecvTimeoutError::Timeout) => {
+                tracing::warn!(deadline = ?self.deadline, "a recognition of Vision ran past its deadline");
+                self.late = Some(answered);
+                Err(RecognitionStop::PastDeadline)
+            }
+            Err(RecvTimeoutError::Disconnected) => Err(RecognitionStop::Failed),
+        }
+    }
+
+    /// Whether the recognition past its deadline still runs. Forgets it when it ended.
+    fn is_late_recognition_running(&mut self) -> bool {
+        let is_running = self
+            .late
+            .as_ref()
+            .is_some_and(|late| matches!(late.try_recv(), Err(TryRecvError::Empty)));
+        if !is_running && self.late.take().is_some() {
+            tracing::info!("the recognition past its deadline ended");
+        }
+        is_running
+    }
 }
 
 /// The warm-up of the Accurate level, once in each process. Vision loads the model of that level
@@ -873,6 +992,39 @@ mod tests {
         let picks = cases.map(|(titles, title, _)| picked_window(titles, title));
 
         assert_eq!(picks, cases.map(|(_, _, pick)| pick));
+    }
+
+    #[test]
+    fn recognizer_gives_the_lines_of_a_recognition_within_its_deadline() {
+        let mut recognizer = Recognizer::new(|_, _| Some(Vec::new()), Duration::from_secs(60));
+        let image = warm_up_image().expect("the warm-up image");
+
+        let lines = recognizer.recognize(&image, CGSize::ZERO);
+
+        assert_eq!(lines.map(|lines| lines.len()), Ok(0));
+    }
+
+    #[test]
+    fn recognizer_starts_no_recognition_while_one_runs_past_its_deadline() {
+        let (_release, released) = mpsc::channel::<()>();
+        let mut recognizer = Recognizer::new(
+            move |_, _| {
+                let _ = released.recv(); // The end of the test also ends the wait.
+                Some(Vec::new())
+            },
+            Duration::from_millis(10),
+        );
+        let image = warm_up_image().expect("the warm-up image");
+
+        let stops = [
+            recognizer.recognize(&image, CGSize::ZERO).err(),
+            recognizer.recognize(&image, CGSize::ZERO).err(),
+        ];
+
+        assert_eq!(
+            stops,
+            [Some(RecognitionStop::PastDeadline), Some(RecognitionStop::Busy)]
+        );
     }
 
     /// An image of 4 × 3 pixels with 1 byte for each pixel and 2 bytes of padding in each row.

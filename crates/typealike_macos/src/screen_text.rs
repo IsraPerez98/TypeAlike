@@ -81,7 +81,7 @@ impl ScreenTextReader {
 /// gets an answer, because core uses only the newest. The queue block never returns, so each read
 /// drains its own autorelease pool.
 fn answer_reads(requests: &mpsc::Receiver<ScreenRequest>, deliver: &DeliverySink, clock: &OperationClock) {
-    let mut ocr = Ocr::default();
+    let mut ocr = Ocr::new();
     while let Ok(oldest) = requests.recv() {
         let newest = requests.try_iter().last().unwrap_or(oldest);
         let started = Instant::now();

@@ -64,7 +64,15 @@ pub(super) struct ScreenReads {
 
 impl ScreenReads {
     pub(super) fn is_reading(&self) -> bool {
-        matches!(self.screen, Screen::Reading { .. })
+        self.reading_source().is_some()
+    }
+
+    /// The source of the read that runs, if any.
+    fn reading_source(&self) -> Option<ScreenSource> {
+        match self.screen {
+            Screen::Reading { source, .. } => Some(source),
+            Screen::Unknown | Screen::Read(_) => None,
+        }
     }
 
     /// Whether `read` is the newest read, which runs.
@@ -131,6 +139,21 @@ impl ScreenReads {
         }
         self.screen = text.map_or(Screen::Unknown, Screen::Read);
         true
+    }
+
+    /// Ends the read that runs as an answer without text at `now`, and returns whether a read ran.
+    fn end_unanswered(&mut self, now: Option<Timestamp>) -> bool {
+        let Screen::Reading { id, .. } = self.screen else {
+            return false;
+        };
+        self.answer(
+            ScreenRead {
+                id,
+                text: None,
+                cursor: None,
+            },
+            now,
+        )
     }
 
     /// The text of the newest answer, if it has text.
@@ -217,6 +240,39 @@ impl Engine {
         if !self.screen_reads.answer(self.in_field_pane(read), desktop.now()) {
             return ScreenAnswer::Dropped;
         }
+        self.give_screen_to_session(desktop)
+    }
+
+    /// The source of the read of the screen that waits for its answer, else
+    /// [`ScreenSource::Cursor`] while only a look at the cursor waits. `None` while nothing waits.
+    pub(crate) fn waiting_screen_read(&self) -> Option<ScreenSource> {
+        let is_looking = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.cursor_looks.is_running());
+        self.screen_reads
+            .reading_source()
+            .or(is_looking.then_some(ScreenSource::Cursor))
+    }
+
+    /// Ends the read of the screen and the look at the cursor that wait for their answers, as
+    /// answers without text. An OCR read keeps the text of the read of the tree before it. The
+    /// session still reads the screen again, as if it had no answer, and the late answers drop.
+    pub(crate) fn end_unanswered_screen_reads(&mut self, desktop: &dyn Desktop) -> ScreenAnswer {
+        if let Some(session) = &mut self.session {
+            session.cursor_looks.end_unanswered();
+        }
+        if !self.screen_reads.end_unanswered(desktop.now()) {
+            return ScreenAnswer::Dropped;
+        }
+        let answer = self.give_screen_to_session(desktop);
+        self.read_screen_again();
+        answer
+    }
+
+    /// Gives the newest screen text to a session without its final screen text, and tells what
+    /// that did to the suggestion that runs or shows.
+    fn give_screen_to_session(&mut self, desktop: &dyn Desktop) -> ScreenAnswer {
         let is_preface_changed = self.add_screen_to_session(desktop);
         if is_preface_changed && self.has_untouched_offer() {
             ScreenAnswer::ChangedSuggestionPrompt

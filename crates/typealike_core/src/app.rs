@@ -584,7 +584,38 @@ impl App {
                 source: ScreenSource::Ocr(ocr),
             });
         }
-        match self.engine.on_screen_read(read, desktop) {
+        let answer = self.engine.on_screen_read(read, desktop);
+        self.work_after_answer(answer, is_active, desktop)
+    }
+
+    /// The source of the read of the screen that waits for its answer, else
+    /// [`ScreenSource::Cursor`] while only a look at the cursor waits. `None` while nothing waits.
+    #[must_use]
+    pub fn waiting_screen_read(&self) -> Option<ScreenSource> {
+        self.engine.waiting_screen_read()
+    }
+
+    /// Ends the read of the screen and the look at the cursor that got no answer in time, as
+    /// answers without text, so that one read that never answers does not stop the later reads.
+    /// An OCR read keeps the lines of the read of the tree before it. The ended reads start no OCR,
+    /// their late answers drop, and the session reads the screen again at its next key or settled
+    /// input. Then, as after an answer, it returns the request of the suggestion again or the
+    /// request that prepares the prompt ([`App::on_screen_read`]).
+    pub fn end_unanswered_screen_reads(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        let is_active = self.is_screen_read_active(desktop);
+        let answer = self.engine.end_unanswered_screen_reads(desktop);
+        self.work_after_answer(answer, is_active, desktop)
+    }
+
+    /// What TypeAlike does after `answer` kept or dropped the text of a read of the screen, in a
+    /// field where the read goes into a session that offers suggestions when `is_active`.
+    fn work_after_answer(
+        &mut self,
+        answer: ScreenAnswer,
+        is_active: bool,
+        desktop: &dyn Desktop,
+    ) -> Option<SettledWork> {
+        match answer {
             ScreenAnswer::Dropped => None,
             _ if !is_active => None,
             ScreenAnswer::ChangedSuggestionPrompt => Some(SettledWork::Suggest(self.engine.request_again())),

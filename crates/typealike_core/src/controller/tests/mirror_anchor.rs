@@ -316,6 +316,22 @@ fn look_that_finds_no_block_keeps_the_cursor_of_the_session() {
 }
 
 #[test]
+fn look_without_an_answer_ends_at_the_deadline_so_that_the_next_look_starts() {
+    let mut harness = harness_in(terminal());
+    anchor_after_a_session_read(&mut harness, Some(vec![CURSOR]));
+    harness.type_text("eploy the staging server");
+    shown_anchor(&mut harness);
+    harness.take_calls();
+    shown_anchor(&mut harness);
+    let looks_while_waiting = cursor_looks(&mut harness).len();
+    harness.run_out_screen_read_deadline();
+
+    shown_anchor(&mut harness);
+
+    assert_eq!([looks_while_waiting, cursor_looks(&mut harness).len()], [0, 1]);
+}
+
+#[test]
 fn look_moves_the_mirror_below_the_new_row_of_the_cursor() {
     let mut harness = harness_in(terminal());
     anchor_after_a_session_read(&mut harness, Some(vec![CURSOR]));
