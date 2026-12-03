@@ -191,9 +191,6 @@ pub(super) struct Generation<'text> {
     /// The text that the added tokens wrote after the healed text.
     written: Vec<u8>,
     words: WordLogProbabilities,
-    /// The log probability of the added text before the sentence that it writes now. The cut of
-    /// the tail applies to each sentence on its own.
-    log_probability_before_sentence: f32,
     typed: TypedLetters,
     /// The end of the added text where the model finds the added text and then the line after the
     /// caret most likely, if any.
@@ -230,7 +227,6 @@ impl<'text> Generation<'text> {
             tokens: Vec::new(),
             written: Vec::new(),
             words: WordLogProbabilities::default(),
-            log_probability_before_sentence: 0.0,
             typed: TypedLetters::default(),
             best_end: None,
             phrase_end: None,
@@ -531,7 +527,7 @@ impl<'text> Generation<'text> {
     /// Adds `token`, with `piece` as text and `log_probability`, unless it starts the line after
     /// the caret, a placeholder before that line, or the next sentence when the `limits` stop at
     /// the end of a sentence, or the minimum probability of the `limits` cuts it. The minimum
-    /// applies to each sentence on its own. A cut inside a word leaves out that word. Stops after
+    /// applies to all the added text. A cut inside a word leaves out that word. Stops after
     /// a line break, and at the token limit, where it leaves out the last word unless that word
     /// ends a sentence. It never leaves out the only word.
     ///
@@ -564,9 +560,6 @@ impl<'text> Generation<'text> {
         let ends_phrase_here = limits.line_after.is_empty() && self.note_word_end(text, logits);
         if self.pending_stop.is_some() && ends_phrase_here {
             return Step::Stop;
-        }
-        if starts_sentence {
-            self.log_probability_before_sentence = self.words.total();
         }
         if self.is_cut(text, log_probability, limits) && self.stop_at_cut(text, limits) == Step::Stop {
             return Step::Stop;
@@ -601,10 +594,9 @@ impl<'text> Generation<'text> {
     /// `log_probability`. No cut applies while a stop waits for the end of a phrase.
     fn is_cut(&self, text: &[u8], log_probability: f32, limits: Limits<'_>) -> bool {
         self.pending_stop.is_none()
-            && limits.min_log_probability.is_some_and(|cut| {
-                let sentence_cut = LogProbability(cut.0 + self.log_probability_before_sentence);
-                !self.words.keeps(text, log_probability, sentence_cut)
-            })
+            && limits
+                .min_log_probability
+                .is_some_and(|cut| !self.words.keeps(text, log_probability, cut))
     }
 
     /// Stops before a token that adds `text`, which the cut of the tail cuts, as
@@ -1387,26 +1379,13 @@ mod tests {
     }
 
     #[test]
-    fn next_sentence_gets_its_own_tail_cut_without_the_sentence_stop() {
+    fn tail_cut_applies_to_the_whole_text_past_the_end_of_a_sentence() {
         let added = add_tokens(
             &[("Sure.", -1.0), (" Then", -2.5), (" we", -0.5)],
             limits(16, Some(-3.0)),
         );
 
-        assert_eq!(
-            added,
-            (Step::Continue, vec![LlamaToken(1), LlamaToken(2), LlamaToken(3)])
-        );
-    }
-
-    #[test]
-    fn tail_cut_still_ends_the_next_sentence_without_the_sentence_stop() {
-        let added = add_tokens(
-            &[("Sure.", -1.0), (" Then", -2.5), (" we", -1.0)],
-            limits(16, Some(-3.0)),
-        );
-
-        assert_eq!(added, (Step::Stop, vec![LlamaToken(1), LlamaToken(2)]));
+        assert_eq!(added, (Step::Stop, vec![LlamaToken(1)]));
     }
 
     #[test]
