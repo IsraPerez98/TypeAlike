@@ -44,7 +44,7 @@ The UI uses these facts to tell the user what to expect (`.claude/rules/ui-text.
 - The language model runs on the user's computer (llama.cpp, GGUF models, on the CPU or a GPU). The text that the user types never leaves the computer.
 - Suggestions learn from the user's earlier writing. TypeAlike keeps it encrypted on the computer, and only while the user allows it.
 - TypeAlike does not save screen text, except some words of the messages that the user answers in a chat or an email. It keeps these words with the earlier writing.
-- For a few minutes after the user goes to another app, suggestions can use the screen text of the previous app. TypeAlike never reads password managers, private windows or sign-in windows.
+- For a few minutes after the user goes to another app, suggestions can use the screen text of the previous app, when both apps have earlier writing set to "All apps". TypeAlike never reads password managers, private windows or sign-in windows.
 - TypeAlike does not save the text of a field that the app marks as a password field.
 - It is open source and free.
 
@@ -78,7 +78,7 @@ Use one term for one thing. The writing-rules test rejects the words in the "Not
 |---|---|---|---|---|---|---|---|
 | suggestion | sugerencia | sugestão | suggestion | Vorschlag | suggerimento | The text that TypeAlike offers at the caret. | completion, prediction, autocomplete |
 | earlier writing | escritura anterior | textos anteriores | textes précédents | frühere Texte | testi precedenti | The texts that the user wrote before, which TypeAlike keeps to learn from. | history |
-| screen text | texto de la pantalla | texto da tela | texte de l’écran | Bildschirmtext | testo dello schermo | The text near the field that TypeAlike reads on the screen. For a few minutes after the user goes to another app, it also covers the text in the window of the previous app. | |
+| screen text | texto de la pantalla | texto da tela | texte de l’écran | Bildschirmtext | testo dello schermo | The text near the field that TypeAlike reads on the screen. For a few minutes after the user goes to another app, it also covers the text in the window of the previous app, when both apps have earlier writing set to "All apps". | |
 | model | modelo | modelo | modèle | Modell | modello | The language model that writes the suggestions. | LLM |
 | pause, resume | pausar, reanudar | pausar, retomar | suspendre, reprendre | pausieren, fortsetzen | sospendere, riprendere | The user stops or starts suggestions in all apps. | |
 | typo fix | corrección de erratas | correção de erros de digitação | correction des fautes de frappe | Tippfehlerkorrektur | correzione degli errori di battitura | A suggestion that replaces a word with a typo. | |

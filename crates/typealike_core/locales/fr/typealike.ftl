@@ -208,7 +208,7 @@ screen-text-switch = Utiliser le texte de l’écran
 screen-text-switch-description = Les suggestions peuvent utiliser le texte près du champ où vous tapez, comme les derniers messages d’une discussion. Avec vos textes précédents, TypeAlike enregistre aussi quelques mots des messages auxquels vous répondez.
 # A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
 screen-text-previous-app = Utiliser le texte de l’écran de l’app précédente
-screen-text-previous-app-description = Quand vous changez d’app, les suggestions peuvent utiliser pendant quelques minutes le texte de la fenêtre précédente. TypeAlike ne l’enregistre pas et ne lit jamais les fenêtres de navigation privée, de connexion ni de gestionnaire de mots de passe.
+screen-text-previous-app-description = Cela ne fonctionne que si les deux apps sont réglées sur « Toutes les apps » pour les textes précédents. TypeAlike n’enregistre pas ce texte et ne lit jamais les fenêtres de navigation privée, de connexion ni de gestionnaire de mots de passe.
 screen-text-permission = Certaines apps ne donnent pas leur texte à TypeAlike. Pour lire leur texte dans une image de la fenêtre, TypeAlike a besoin de l’autorisation Enregistrement de l’écran et des sons du système.
 screen-text-open-system-settings = Ouvrir Réglages Système
 screen-text-footer = TypeAlike lit le texte copié et le texte de l’écran uniquement sur cet ordinateur.

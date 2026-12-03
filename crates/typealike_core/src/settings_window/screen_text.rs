@@ -241,7 +241,7 @@ mod tests {
                             id: ControlId::new(PREVIOUS_APP),
                             icon: RowIcon::TwoWindows,
                             label: "Use screen text from the previous app".to_owned(),
-                            description: "When you go to another app, suggestions can use the text in the window of the previous app for a few minutes. TypeAlike does not save this text, and never reads password managers, private windows or sign-in windows.".to_owned(),
+                            description: "This works only if both apps have earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.".to_owned(),
                             is_on: true,
                             note: None,
                         }),
