@@ -6,7 +6,7 @@ mod edit_control;
 use typealike_core::controller::FocusChange;
 use typealike_core::desktop::{Field, Surroundings};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};
 use windows::Win32::System::Threading::{
@@ -14,10 +14,11 @@ use windows::Win32::System::Threading::{
     PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GUITHREADINFO, GetClassNameW, GetClientRect, GetForegroundWindow, GetGUIThreadInfo, GetWindowTextW,
-    GetWindowThreadProcessId, SMTO_ABORTIFHUNG, SendMessageTimeoutW,
+    EnumWindows, GUITHREADINFO, GWL_EXSTYLE, GetClassNameW, GetClientRect, GetForegroundWindow,
+    GetGUIThreadInfo, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    SMTO_ABORTIFHUNG, SendMessageTimeoutW, WS_EX_TOOLWINDOW,
 };
-use windows::core::{Owned, PWSTR, Result};
+use windows::core::{BOOL, Owned, PWSTR, Result};
 
 pub(crate) use self::edit_control::edit_field_text;
 use self::edit_control::is_password_focused;
@@ -100,14 +101,108 @@ impl FocusTracker {
     }
 
     fn is_eligible_process(&self, process_id: u32) -> bool {
-        // SAFETY: the call takes no argument and has no precondition.
-        let is_own_process = process_id == unsafe { GetCurrentProcessId() };
-        let has_owner = process_id != 0;
-        if !has_owner || is_own_process {
-            return false;
-        }
-        self.is_self_elevated || !is_process_elevated(process_id).unwrap_or(true)
+        is_eligible_process(process_id, self.is_self_elevated)
     }
+}
+
+/// Whether TypeAlike may observe the windows of the process `process_id`: a process that is not
+/// TypeAlike, and not elevated unless TypeAlike is elevated too (`is_self_elevated`).
+fn is_eligible_process(process_id: u32, is_self_elevated: bool) -> bool {
+    // SAFETY: the call takes no argument and has no precondition.
+    let is_own_process = process_id == unsafe { GetCurrentProcessId() };
+    let has_owner = process_id != 0;
+    if !has_owner || is_own_process {
+        return false;
+    }
+    is_self_elevated || !is_process_elevated(process_id).unwrap_or(true)
+}
+
+/// What the search of the front window of an app needs to know of a top-level window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct WindowState {
+    /// Whether the window is visible and not minimized.
+    is_visible: bool,
+    /// Whether the window is on another virtual desktop, or hidden as a suspended app.
+    is_cloaked: bool,
+    is_tool_window: bool,
+}
+
+impl WindowState {
+    fn of(window: HWND) -> Self {
+        let mut cloaked = 0_u32;
+        // SAFETY: `cloaked` is a local of the size that the call writes, and a window that closed
+        // only makes the call fail.
+        let is_cloaked = unsafe {
+            DwmGetWindowAttribute(
+                window,
+                DWMWA_CLOAKED,
+                (&raw mut cloaked).cast(),
+                struct_size::<u32>(),
+            )
+        }
+        .is_ok_and(|()| cloaked != 0);
+        // SAFETY: plain calls with the handle of a window. A window that closed gives false and 0.
+        let (is_visible, is_minimized, extended_style) = unsafe {
+            (
+                IsWindowVisible(window).as_bool(),
+                IsIconic(window).as_bool(),
+                GetWindowLongPtrW(window, GWL_EXSTYLE),
+            )
+        };
+        let tool_window_bit = isize::try_from(WS_EX_TOOLWINDOW.0).unwrap_or_default();
+        Self {
+            is_visible: is_visible && !is_minimized,
+            is_cloaked,
+            is_tool_window: extended_style & tool_window_bit != 0,
+        }
+    }
+
+    /// Whether the user can see a window in this state as a window of its app: it shows, on this
+    /// virtual desktop, and it is not a tool window such as a floating toolbar.
+    fn is_shown_app_window(self) -> bool {
+        self.is_visible && !self.is_cloaked && !self.is_tool_window
+    }
+}
+
+/// The front window of the app with `app_id`, the file name of its program: the first window of
+/// that program in the Z order of the top-level windows that shows ([`WindowState`]). `None` when
+/// the app has no such window, or TypeAlike may not observe it, as an elevated program.
+pub(crate) fn front_window_of_app(app_id: &str) -> Option<HWND> {
+    // SAFETY: plain call that returns a pseudo handle that needs no closing.
+    let is_self_elevated = is_elevated(unsafe { GetCurrentProcess() }).unwrap_or(false);
+    top_level_windows()
+        .into_iter()
+        .filter(|&window| WindowState::of(window).is_shown_app_window())
+        .find(|&window| {
+            let process_id = process_id(window);
+            let is_of_app = process_image_path(process_id)
+                .ok()
+                .as_deref()
+                .and_then(program_file_name)
+                .is_some_and(|program| program.eq_ignore_ascii_case(app_id));
+            is_of_app && is_eligible_process(process_id, is_self_elevated)
+        })
+}
+
+/// The top-level windows, in the Z order from the top.
+fn top_level_windows() -> Vec<HWND> {
+    let mut windows: Vec<HWND> = Vec::new();
+    let windows_pointer = LPARAM(std::ptr::from_mut(&mut windows).expose_provenance().cast_signed());
+    // SAFETY: the callback gets the pointer to `windows`, which lives during the call.
+    if let Err(error) = unsafe { EnumWindows(Some(collect_window), windows_pointer) } {
+        tracing::debug!(%error, "failed to list the top-level windows");
+    }
+    windows
+}
+
+/// Adds `window` to the list of [`top_level_windows`], which `windows` points to.
+unsafe extern "system" fn collect_window(window: HWND, windows: LPARAM) -> BOOL {
+    // SAFETY: `top_level_windows` gives the pointer to its vector, which lives during the
+    // enumeration, and nothing else uses the vector then.
+    let windows =
+        unsafe { &mut *std::ptr::with_exposed_provenance_mut::<Vec<HWND>>(windows.0.cast_unsigned()) };
+    windows.push(window);
+    BOOL::from(true)
 }
 
 /// The name, the id and the program path of an app, or `None` for each that TypeAlike cannot read.
@@ -414,6 +509,39 @@ mod tests {
         let ids = cases.map(|(path, _)| program_file_name(path));
 
         assert_eq!(ids, cases.map(|(_, id)| id));
+    }
+
+    const SHOWN: WindowState = WindowState {
+        is_visible: true,
+        is_cloaked: false,
+        is_tool_window: false,
+    };
+
+    #[test]
+    fn visible_window_on_this_desktop_is_a_shown_app_window() {
+        assert!(SHOWN.is_shown_app_window());
+    }
+
+    #[test]
+    fn hidden_cloaked_or_tool_window_is_not_a_shown_app_window() {
+        let states = [
+            WindowState {
+                is_visible: false,
+                ..SHOWN
+            },
+            WindowState {
+                is_cloaked: true,
+                ..SHOWN
+            },
+            WindowState {
+                is_tool_window: true,
+                ..SHOWN
+            },
+        ];
+
+        let answers = states.map(WindowState::is_shown_app_window);
+
+        assert_eq!(answers, [false; 3]);
     }
 
     #[test]
