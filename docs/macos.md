@@ -93,7 +93,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - Vision has no time limit for a recognition. Thus the recognitions run one at a time on a thread of their own (`Recognizer`), and the read waits at most 4 s for each (`RECOGNITION_DEADLINE`).
   - The deadline is shorter than the deadline of a screen read in core (5 s, `docs/core/prompt.md`, "Screen reads"). Thus the read answers without lines, and core keeps the lines of the tree.
   - While a recognition past its deadline runs, the OCR starts no other recognition (`RecognitionStop::Busy`), because Vision runs the recognitions of a process one after the other. Each OCR read then answers without lines at once. A capture and a look at the block cursor still run.
-  - When the late recognition ends, the next OCR read uses Vision again. A recognition that never ends keeps the OCR off until TypeAlike quits, but the reads of the tree go on.
+  - When the late recognition ends, the next OCR read uses Vision again (test `recognizer_runs_the_next_recognition_after_the_late_one_ended`). A recognition that never ends keeps the OCR off until TypeAlike quits, but the reads of the tree go on.
   - The log gets a warning for each recognition past its deadline, and a line when it ends.
   - The recognizer does not call `VNRequest::cancel`, because a stuck recognition can ignore it.
 - Thus the accurate level gets a warm-up (`AccurateWarmUp`): a recognition of the letters "HI", drawn as black bars in a small image, on a dispatch queue with a low priority. A blank image does not load the model that reads the letters.

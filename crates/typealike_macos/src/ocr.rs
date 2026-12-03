@@ -1081,6 +1081,36 @@ mod tests {
         );
     }
 
+    #[test]
+    fn recognizer_runs_the_next_recognition_after_the_late_one_ended() {
+        let (release, released) = mpsc::channel::<()>();
+        let mut recognizer = Recognizer::new(
+            move |_, _| {
+                let _ = released.recv(); // The drop of the sender ends each wait.
+                Some(Vec::new())
+            },
+            Duration::from_millis(200),
+        );
+        let image = warm_up_image().expect("the warm-up image");
+        let late = recognizer.recognize(&image, CGSize::ZERO).err();
+        drop(release);
+        let (answer, answered) = mpsc::channel();
+        let barrier = RecognitionJob {
+            image: image.clone(),
+            size: CGSize::ZERO,
+            answer,
+        };
+        recognizer.jobs.send(barrier).expect("the thread of the OCR runs");
+        answered.recv().expect("the thread runs the jobs in order");
+
+        let next = recognizer.recognize(&image, CGSize::ZERO);
+
+        assert_eq!(
+            (late, next.map(|lines| lines.len())),
+            (Some(RecognitionStop::PastDeadline), Ok(0))
+        );
+    }
+
     /// An image of 4 × 3 pixels with 1 byte for each pixel and 2 bytes of padding in each row.
     const LAYOUT: PixelLayout = PixelLayout {
         width: 4,
