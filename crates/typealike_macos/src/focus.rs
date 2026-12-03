@@ -12,8 +12,9 @@ use typealike_core::controller::FocusChange;
 use typealike_core::desktop::{Field, Surroundings};
 
 use crate::accessibility::{
-    FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, bound_queries, can_focused_element_hide_text,
-    copy_element, frame, is_focused_control, is_same, is_search_field, is_secure_text, selected_range,
+    FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, bound_queries,
+    can_focused_element_hide_text, copy_element, copy_string, frame, is_focused_control, is_same,
+    is_search_field, is_secure_text, selected_range,
 };
 pub(crate) use crate::focus::caret::{FontFace, TextStyle};
 use crate::focus::caret::{caret_bounds, is_terminal_input, terminal_screen_frame, text_style};
@@ -39,6 +40,9 @@ const CHROMIUM_BROWSER_BUNDLE_PREFIXES: [&str; 7] = [
 /// bundle identifier in lowercase. The terminal of Ghostty gives its mouse selection as its
 /// selection. Herdr draws its whole window itself and gives no element with text.
 const NO_CARET_BUNDLE_PREFIXES: [&str; 2] = ["com.mitchellh.ghostty", "dev.herdr."];
+const SHEET_ROLE: &str = "AXSheet";
+/// The subroles of a dialog window, as a confirm dialog of Herdr or a settings dialog of Ghostty.
+const DIALOG_SUBROLES: [&str; 2] = ["AXDialog", "AXSystemDialog"];
 
 /// Follows the frontmost app and classifies whether TypeAlike may observe and type into it.
 #[derive(Debug)]
@@ -144,7 +148,7 @@ impl FocusTracker {
     pub(crate) fn field_frame(&self) -> Option<CGRect> {
         let element = self.focused_element()?;
         let app_id = self.frontmost.as_ref().and_then(|app| app.app_id.as_deref());
-        if selected_range(&element).is_none() && !gives_no_caret(app_id) {
+        if selected_range(&element).is_none() && !is_surface_without_caret(&element, app_id) {
             return None;
         }
         frame(&element).filter(is_finite_frame)
@@ -269,7 +273,24 @@ fn web_accessibility_attribute(bundle_identifier: Option<&str>) -> &'static str 
 /// input box of a terminal of xterm.js never holds the text of the terminal, and the text of a
 /// field of an app that gives no caret does not tell where the caret is.
 fn shows_text_only_on_screen(element: &AXUIElement, app_id: Option<&str>) -> bool {
-    is_terminal_input(element) || (gives_no_caret(app_id) && caret_bounds(element).is_none())
+    is_terminal_input(element)
+        || (is_surface_without_caret(element, app_id) && caret_bounds(element).is_none())
+}
+
+/// Whether `element`, the focused element of the app `app_id`, is the surface of an app that gives
+/// no caret ([`gives_no_caret`]), which shows its text only on the screen. A sheet or a dialog of
+/// such an app is not that surface: it shows no terminal.
+fn is_surface_without_caret(element: &AXUIElement, app_id: Option<&str>) -> bool {
+    gives_no_caret(app_id)
+        && !is_dialog(
+            copy_string(element, ROLE_ATTRIBUTE).as_deref(),
+            copy_string(element, SUBROLE_ATTRIBUTE).as_deref(),
+        )
+}
+
+/// Whether an element with `role` and `subrole` is a sheet or a dialog window.
+fn is_dialog(role: Option<&str>, subrole: Option<&str>) -> bool {
+    role == Some(SHEET_ROLE) || subrole.is_some_and(|subrole| DIALOG_SUBROLES.contains(&subrole))
 }
 
 /// Whether the app with `bundle_identifier` gives no caret through Accessibility
@@ -385,6 +406,33 @@ mod tests {
         ];
 
         let answers = bundle_identifiers.map(gives_no_caret);
+
+        assert_eq!(answers, [false; 4]);
+    }
+
+    #[test]
+    fn sheet_and_dialog_windows_are_dialogs() {
+        let elements = [
+            (Some("AXSheet"), None),
+            (Some("AXWindow"), Some("AXDialog")),
+            (Some("AXWindow"), Some("AXSystemDialog")),
+        ];
+
+        let answers = elements.map(|(role, subrole)| is_dialog(role, subrole));
+
+        assert_eq!(answers, [true; 3]);
+    }
+
+    #[test]
+    fn terminal_surfaces_are_not_dialogs() {
+        let elements = [
+            (Some("AXTextArea"), None),
+            (Some("AXWindow"), Some("AXStandardWindow")),
+            (Some("AXGroup"), None),
+            (None, None),
+        ];
+
+        let answers = elements.map(|(role, subrole)| is_dialog(role, subrole));
 
         assert_eq!(answers, [false; 4]);
     }
