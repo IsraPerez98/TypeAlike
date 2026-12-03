@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use crate::app::{BadgeView, Status};
-use crate::desktop::Timestamp;
+use crate::desktop::{ReadArea, ScreenSource, Timestamp, TreeRead};
 use crate::history::HistoryEntry;
 use crate::hub::ModelFile;
 use crate::inference::{
@@ -23,6 +23,11 @@ mod writing_rules;
 pub(crate) use writing_rules::{UiText, writing_rule_breaks};
 
 /// The texts of the UI in English, the language of the source texts.
+/// A read of the accessibility tree that keeps the whole window.
+pub(crate) const WINDOW_TREE_READ: ScreenSource = ScreenSource::Accessibility(TreeRead {
+    area: ReadArea::Window,
+});
+
 pub(crate) fn english() -> Translations {
     Translations::new(UiLanguage::English)
 }

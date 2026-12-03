@@ -207,9 +207,9 @@ pub(crate) fn in_field_pane(mut screen: ScreenText, cursor: Option<ScreenRect>) 
     screen
 }
 
-/// Returns the part of the window that an OCR reads for the field of `surroundings`. A browser
-/// shows its tabs, its address bar and its bookmarks around the page, so the OCR reads the content
-/// of the field there, and also outside of a chat or an email app. In a chat or an email app, the
+/// Returns the part of the window that a read of the tree or an OCR keeps for the field of
+/// `surroundings`. A browser shows its tabs, its address bar and its bookmarks around the page, so
+/// a read keeps the content of the field there, and also outside of a chat or an email app. In a chat or an email app, the
 /// name in the header of a chat or the address of an email can be outside of that content. A
 /// field that shows its text only on the screen, as a terminal, holds all of its text, so the OCR
 /// reads only the field. Text recognition joins the rows of two panes of a split into one line.

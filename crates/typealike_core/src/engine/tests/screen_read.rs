@@ -2,14 +2,14 @@
 
 use crate::desktop::{
     Confidence, MAX_CHARS_BEFORE_CARET, OcrRead, ReadArea, ScreenLine, ScreenRead, ScreenReadId, ScreenRect,
-    ScreenSource, ScreenText, Timestamp,
+    ScreenText, Timestamp,
 };
 use crate::engine::{Engine, Reaction, ScreenAnswer};
 use crate::excerpt::estimated_tokens;
 use crate::inference::{Backend, InferenceRequest};
 use crate::key::{Key, Press};
 use crate::settings::{PromptPreparation, Settings, SuggestionLength};
-use crate::test_support::completion;
+use crate::test_support::{WINDOW_TREE_READ, completion};
 
 use super::support::{FakeDesktop, engine_waiting_for, engine_with, press, request, request_with};
 
@@ -119,7 +119,7 @@ fn chat_at(seconds: u64) -> FakeDesktop {
 fn read_screens<const COUNT: usize>(engine: &mut Engine, reads: [(ScreenText, FakeDesktop); COUNT]) {
     for (text, desktop) in reads {
         let id = engine
-            .start_screen_read(ScreenSource::Accessibility)
+            .start_screen_read(WINDOW_TREE_READ)
             .expect("no session runs");
         engine.on_screen_read(
             ScreenRead {
@@ -211,7 +211,7 @@ fn prompt_of(reaction: Reaction) -> String {
 
 fn read_screen(engine: &mut Engine, desktop: &FakeDesktop, screen: ScreenText) {
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("the engine can read the screen");
     engine.on_screen_read(
         ScreenRead {
@@ -260,7 +260,7 @@ fn answer_read(engine: &mut Engine, id: ScreenReadId, text: Option<ScreenText>) 
 fn engine_that_read(line: &str) -> Engine {
     let mut engine = Engine::default();
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
     answer_read(&mut engine, id, Some(screen_with(line)));
     engine
@@ -302,7 +302,7 @@ fn long_screen_text_keeps_more_tokens_on_a_graphics_card_or_when_the_prompt_is_p
             ..Settings::default()
         });
         let id = engine
-            .start_screen_read(ScreenSource::Accessibility)
+            .start_screen_read(WINDOW_TREE_READ)
             .expect("no session runs");
         answer_read(&mut engine, id, Some(screen_with_lines(100)));
         screen_tokens_in(&press(&mut engine, Key::Char('S')))
@@ -314,7 +314,7 @@ fn long_screen_text_keeps_more_tokens_on_a_graphics_card_or_when_the_prompt_is_p
 #[test]
 fn session_that_starts_during_a_read_has_no_screen_text() {
     let mut engine = engine_that_read("Dinner at 7?");
-    engine.start_screen_read(ScreenSource::Accessibility);
+    engine.start_screen_read(WINDOW_TREE_READ);
 
     let reaction = press(&mut engine, Key::Char('S'));
 
@@ -325,7 +325,7 @@ fn session_that_starts_during_a_read_has_no_screen_text() {
 fn read_that_comes_during_a_session_goes_into_it() {
     let mut engine = Engine::default();
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
     press(&mut engine, Key::Char('S'));
     answer_read(&mut engine, id, Some(screen_with("Dinner at 7?")));
@@ -349,7 +349,7 @@ fn screen_text_that_comes_during_a_session_keeps_room_for_the_completion() {
     let mut engine = Engine::default();
     let desktop = FakeDesktop::with_field_text(&"字".repeat(MAX_CHARS_BEFORE_CARET - 1));
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
     engine.on_key(Key::Char('字'), Press::First, &desktop);
     engine.on_completion(completion(""));
@@ -375,9 +375,9 @@ fn screen_text_that_comes_during_a_session_keeps_room_for_the_completion() {
 fn answer_to_an_older_read_is_dropped() {
     let mut engine = Engine::default();
     let older = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
-    engine.start_screen_read(ScreenSource::Accessibility);
+    engine.start_screen_read(WINDOW_TREE_READ);
 
     let answer = answer_read(&mut engine, older, Some(screen_with("Dinner at 7?")));
 
@@ -389,7 +389,7 @@ fn read_starts_during_a_session_with_stored_screen_text() {
     let mut engine = engine_that_read("Dinner at 7?");
     press(&mut engine, Key::Char('S'));
 
-    let read = engine.start_screen_read(ScreenSource::Accessibility);
+    let read = engine.start_screen_read(WINDOW_TREE_READ);
 
     assert!(read.is_some());
 }
@@ -399,12 +399,12 @@ fn new_screen_text_replaces_the_stored_text_one_time() {
     let mut engine = engine_that_read("Dinner at 7?");
     press(&mut engine, Key::Char('S'));
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("the session uses stored screen text");
     answer_read(&mut engine, id, Some(screen_with("Lunch at 1?")));
 
     let reaction = press(&mut engine, Key::Char('u'));
-    let next_read = engine.start_screen_read(ScreenSource::Accessibility);
+    let next_read = engine.start_screen_read(WINDOW_TREE_READ);
 
     assert_eq!(
         (reaction, next_read),
@@ -426,7 +426,7 @@ fn same_screen_text_keeps_the_prompt() {
     let mut engine = engine_that_read("Dinner at 7?");
     press(&mut engine, Key::Char('S'));
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("the session uses stored screen text");
     answer_read(&mut engine, id, Some(screen_with("Dinner at 7?")));
 
@@ -449,7 +449,7 @@ fn failed_read_keeps_the_stored_screen_text() {
     let mut engine = engine_that_read("Dinner at 7?");
     press(&mut engine, Key::Char('S'));
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("the session uses stored screen text");
     answer_read(&mut engine, id, None);
 
@@ -471,7 +471,7 @@ fn failed_read_keeps_the_stored_screen_text() {
 fn read_starts_during_a_session_without_screen_text() {
     let mut engine = engine_waiting_for("S");
 
-    let read = engine.start_screen_read(ScreenSource::Accessibility);
+    let read = engine.start_screen_read(WINDOW_TREE_READ);
 
     assert!(read.is_some());
 }
@@ -479,9 +479,9 @@ fn read_starts_during_a_session_without_screen_text() {
 #[test]
 fn no_read_starts_while_a_read_of_the_session_runs() {
     let mut engine = engine_waiting_for("S");
-    engine.start_screen_read(ScreenSource::Accessibility);
+    engine.start_screen_read(WINDOW_TREE_READ);
 
-    let read = engine.start_screen_read(ScreenSource::Accessibility);
+    let read = engine.start_screen_read(WINDOW_TREE_READ);
 
     assert_eq!(read, None);
 }
@@ -490,7 +490,7 @@ fn no_read_starts_while_a_read_of_the_session_runs() {
 fn ocr_read_starts_after_the_newest_read() {
     let mut engine = Engine::default();
     let read = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
 
     let ocr = engine.start_ocr_after(read, None, WINDOW_OCR);
@@ -502,9 +502,9 @@ fn ocr_read_starts_after_the_newest_read() {
 fn no_ocr_read_starts_after_an_older_read() {
     let mut engine = Engine::default();
     let older = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
-    engine.start_screen_read(ScreenSource::Accessibility);
+    engine.start_screen_read(WINDOW_TREE_READ);
 
     let ocr = engine.start_ocr_after(older, None, WINDOW_OCR);
 
@@ -515,7 +515,7 @@ fn no_ocr_read_starts_after_an_older_read() {
 fn no_ocr_read_starts_after_an_ocr_read() {
     let mut engine = Engine::default();
     let read = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
     let ocr = engine
         .start_ocr_after(read, None, WINDOW_OCR)
@@ -530,7 +530,7 @@ fn no_ocr_read_starts_after_an_ocr_read() {
 fn answer_to_the_read_before_an_ocr_read_is_dropped() {
     let mut engine = Engine::default();
     let read = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
     engine.start_ocr_after(read, None, WINDOW_OCR);
 
@@ -543,11 +543,11 @@ fn answer_to_the_read_before_an_ocr_read_is_dropped() {
 fn session_that_got_an_answer_without_text_starts_no_other_read() {
     let mut engine = engine_waiting_for("S");
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("the session has no screen text");
     answer_read(&mut engine, id, None);
 
-    let read = engine.start_screen_read(ScreenSource::Accessibility);
+    let read = engine.start_screen_read(WINDOW_TREE_READ);
 
     assert_eq!(read, None);
 }
@@ -566,7 +566,7 @@ fn forgotten_screen_text_is_not_used() {
 fn answer_to_a_forgotten_read_is_dropped() {
     let mut engine = Engine::default();
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
     engine.forget_screen();
 
@@ -617,7 +617,7 @@ fn prompt_tokens_on(backend: Backend, line: &str, before_caret: &str) -> u32 {
         ..Settings::default()
     });
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session runs");
     answer_read(&mut engine, id, Some(screen_with(line)));
     let desktop = FakeDesktop::with_field_text(before_caret);

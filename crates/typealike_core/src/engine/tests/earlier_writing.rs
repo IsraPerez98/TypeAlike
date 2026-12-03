@@ -1,11 +1,11 @@
 //! Tests the earlier writing that a prompt shows and the texts that the history keeps.
 
-use crate::desktop::{Confidence, ScreenLine, ScreenRead, ScreenRect, ScreenSource, ScreenText, Timestamp};
+use crate::desktop::{Confidence, ScreenLine, ScreenRead, ScreenRect, ScreenText, Timestamp};
 use crate::engine::Engine;
 use crate::history::HistoryEntry;
 use crate::key::{Key, Press};
 use crate::settings::{HistoryAccess, HistoryScope, KeptTexts, ReplyWords, Settings};
-use crate::test_support::{MAIL_APP, mail_entry, mail_history_app};
+use crate::test_support::{MAIL_APP, WINDOW_TREE_READ, mail_entry, mail_history_app};
 
 use super::support::{
     FakeDesktop, GREETING, Suggestion, TYPED_TEXT, engine_with, engine_with_history, finish_typing,
@@ -149,7 +149,7 @@ fn screen_with(line: &str) -> ScreenText {
 
 fn read_screen(engine: &mut Engine, line: &str) {
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("no session waits for a read");
     engine.on_screen_read(
         ScreenRead {
@@ -193,7 +193,7 @@ fn kept_chat_text_answers_the_message_of_the_screen_read_of_its_session() {
     let desktop = FakeDesktop::with_field_text(GREETING).in_app(CHAT_APP);
     engine.on_key(Key::Char('S'), Press::First, &desktop);
     let id = engine
-        .start_screen_read(ScreenSource::Accessibility)
+        .start_screen_read(WINDOW_TREE_READ)
         .expect("the session has no read of its own");
     engine.on_screen_read(
         ScreenRead {

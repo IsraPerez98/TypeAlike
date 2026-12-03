@@ -244,12 +244,19 @@ impl Confidence {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ScreenSource {
     /// The accessibility tree of the window: the text that the app gives as text.
-    Accessibility,
+    Accessibility(TreeRead),
     /// Optical character recognition (OCR) of a capture of the window.
     Ocr(OcrRead),
     /// A capture of the focused field without OCR, which only looks for the block cursor in a
     /// field that shows its text only on the screen and gives no caret.
     Cursor,
+}
+
+/// How the platform reads the accessibility tree of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TreeRead {
+    /// The part of the window that the read keeps: the elements outside of it give no lines.
+    pub area: ReadArea,
 }
 
 /// How the platform reads the screen with OCR.
@@ -259,7 +266,7 @@ pub struct OcrRead {
     pub area: ReadArea,
 }
 
-/// The part of the window around the focused field that an OCR reads.
+/// The part of the window around the focused field that a read of the tree or an OCR reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReadArea {
     /// The whole window.

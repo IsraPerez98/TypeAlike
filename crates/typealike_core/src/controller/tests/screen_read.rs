@@ -9,7 +9,7 @@ use crate::desktop::{
 use crate::key::Key;
 use crate::settings::{PromptPreparation, ScreenTextSettings, Settings};
 use crate::settings_window::view::{ControlId, SettingsInput};
-use crate::test_support::{mail_app, preparation_request};
+use crate::test_support::{WINDOW_TREE_READ, mail_app, preparation_request};
 
 #[test]
 fn settled_input_in_a_text_field_reads_the_screen() {
@@ -38,7 +38,7 @@ fn first_key_in_a_text_field_reads_the_screen() {
     assert!(
         calls
             .iter()
-            .any(|call| matches!(call, Call::ReadScreen(_, ScreenSource::Accessibility))),
+            .any(|call| matches!(call, Call::ReadScreen(_, ScreenSource::Accessibility(_)))),
         "{calls:?}"
     );
 }
@@ -261,10 +261,7 @@ fn stop_of_a_scroll_in_a_chat_or_an_email_app_reads_the_tree_once() {
             .collect::<Vec<_>>()
     });
 
-    assert_eq!(
-        sources,
-        [[ScreenSource::Accessibility], [ScreenSource::Accessibility]]
-    );
+    assert_eq!(sources, [[WINDOW_TREE_READ], [WINDOW_TREE_READ]]);
 }
 
 #[test]
@@ -415,7 +412,8 @@ fn deadline_of_an_unanswered_read_notes_the_read() {
     assert!(
         harness
             .take_calls()
-            .contains(&Call::UnansweredScreenRead(ScreenSource::Accessibility))
+            .iter()
+            .any(|call| matches!(call, Call::UnansweredScreenRead(ScreenSource::Accessibility(_))))
     );
 }
 

@@ -197,7 +197,12 @@ These changes of the prompt did not ship:
   - The window of a browser also shows its tabs, its address bar and its bookmarks bar, and other apps show a toolbar, a sidebar or a list of other notes beside the content. These lines are noise for the model, and they put private names into the prompt.
   - In a chat or an email app, core keeps the column of the field itself ("Scope of the lines"). The name in the header of a chat or the address of an email can be outside of the content of the field there, for example in a toolbar.
   - The platform finds the content (`docs/macos.md`, "Screen text"). When it finds none, it reads the whole window.
-  - Thus the OCR of a native app leaves out the other panes of a split view, such as a sidebar, but a panel inside a web page stays.
+  - Thus the OCR of a native app leaves out the other panes of a split view, such as a sidebar, but a panel inside a web page stays. In an editor that is one web page, as VS Code or Notion, the platform takes the pane of the field inside that page.
+  - The read of the tree keeps the same area (`TreeRead`). Thus its lines also leave out the bars of a browser and the sidebar of an editor. When the lines in that area hold fewer than 40 words, the read gets an OCR, which a read of the whole window did not always need.
+  - The gain of the crop, measured on `cases/window_chrome.jsonl` with `window_chrome_gen.py --clean` (the same cases without the lines of the app), Gemma 4 E4B on Metal, `--name "Sara Novak"`, 2026-12-03:
+    - No case changed its match (0 helped, 0 harmed, 23 unchanged). The log probability of the next word changed by −0.054 (95% interval −0.190 to +0.082). The wrong words went from 31 to 24, and the right words stayed at 27.
+    - The prompts got 49 fewer tokens (220 to 171), and the median time of the first key went from 360 ms to 268 ms.
+    - The clean cases also drop the bar above a Notion page, which the crop keeps. Thus the cases show a little more than the crop removes.
 - A field that shows its text only on the screen, as a terminal, gets an OCR of the field only (`ReadArea::Field`, "Pane of a terminal").
   - Its tree gives none of its text, so each of its screen reads starts with the OCR, without the read of the tree first (`App::screen_source`). Thus the text of the terminal comes one read sooner.
   - On a platform whose OCR loads a model first, the reads use the tree until the warm-up of the OCR ends ("Level of the OCR"). The answer of the tree then starts the warm-up.

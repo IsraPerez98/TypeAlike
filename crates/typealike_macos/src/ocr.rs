@@ -42,6 +42,16 @@ const BAND_POINTS: f64 = 600.0;
 /// The most elements that the OCR reads on the way up from the focused field to its window.
 const MAX_CONTENT_DEPTH: usize = 64;
 const SPLIT_GROUP_ROLE: &str = "AXSplitGroup";
+/// The least width, in points, that a pane leaves for the other panes of a window that is one web
+/// page, such as a sidebar.
+const MIN_PANE_MARGIN: f64 = 40.0;
+/// The least share of the height of a web area that a pane in it covers. A pane beside a sidebar
+/// is tall, and a box around the field, such as the row of a composer, is not.
+const MIN_PANE_HEIGHT_SHARE: f64 = 0.5;
+/// The most points between the edges of a web area and of its window when it fills the window.
+const FILL_SLACK: f64 = 2.0;
+/// The most points above a web area that fills its window, for the title bar.
+const TITLE_BAR_HEIGHT: f64 = 32.0;
 /// `ScreenCaptureKit` answers in about 100 ms. A longer wait means that the capture failed.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(3);
 /// The longest wait for one recognition by Vision, which itself has no time limit. A recognition
@@ -489,26 +499,30 @@ struct FieldWindow {
 
 impl FieldWindow {
     fn of(field: &FocusedField, area: ReadArea) -> Self {
+        let window = field.window.as_deref().and_then(accessibility::frame);
         Self {
-            visible_part: field
-                .window
-                .as_deref()
-                .and_then(accessibility::frame)
+            visible_part: window
                 .and_then(|window| intersection(field.frame, window))
                 .unwrap_or(field.frame),
             title: field.window_title.clone(),
-            content: match area {
-                ReadArea::Window => None,
-                ReadArea::Content => content_frame(field),
-                ReadArea::Field => Some(field.frame),
-            },
+            content: area_frame(field, area, window),
         }
     }
 }
 
+/// Reads the frame of `area` around `field` in its `window`: `None` for the whole window.
+pub(crate) fn area_frame(field: &FocusedField, area: ReadArea, window: Option<CGRect>) -> Option<CGRect> {
+    match area {
+        ReadArea::Window => None,
+        ReadArea::Content => content_frame(field, window),
+        ReadArea::Field => Some(field.frame),
+    }
+}
+
 /// Reads the frame of the content that holds `field`: the element at [`content_position`] on the
-/// way up from the field to its window.
-fn content_frame(field: &FocusedField) -> Option<CGRect> {
+/// way up from the field to its window. A web area that fills `window` gives the pane in it that
+/// holds the field ([`pane_in_web_area`]).
+fn content_frame(field: &FocusedField, window: Option<CGRect>) -> Option<CGRect> {
     let mut elements = Vec::new();
     let mut roles = Vec::new();
     let mut next = Some(field.element.clone());
@@ -523,7 +537,47 @@ fn content_frame(field: &FocusedField) -> Option<CGRect> {
         elements.push(element);
         roles.push(role);
     }
-    accessibility::frame(&elements[content_position(&roles)?])
+    let position = content_position(&roles)?;
+    let content = accessibility::frame(&elements[position])?;
+    let is_web_area = roles[position].as_deref() == Some(WEB_AREA_ROLE);
+    let Some(window) = window.filter(|&window| is_web_area && fills(content, window)) else {
+        return Some(content);
+    };
+    let inner_frames: Vec<_> = elements[1..position]
+        .iter()
+        .map(|element| accessibility::frame(element))
+        .collect();
+    Some(pane_in_web_area(&inner_frames, content, window))
+}
+
+/// Returns the pane that holds the field in `web_area`, the frame of the outermost web area above
+/// the field. When that web area fills `window`, as in an editor that is one web page (VS Code,
+/// Notion), the pane is the outermost of `inner_frames` that is at least [`MIN_PANE_MARGIN`]
+/// narrower than the web area and at least half as tall ([`MIN_PANE_HEIGHT_SHARE`]), such as the
+/// page beside a sidebar. `inner_frames` are the frames of
+/// the elements between the field and the web area, from the field up. Else the pane is the web
+/// area, so that a field in a full page does not crop the page to the field.
+fn pane_in_web_area(inner_frames: &[Option<CGRect>], web_area: CGRect, window: CGRect) -> CGRect {
+    if !fills(web_area, window) {
+        return web_area;
+    }
+    inner_frames
+        .iter()
+        .rev()
+        .flatten()
+        .find(|frame| {
+            frame.size.width <= web_area.size.width - MIN_PANE_MARGIN
+                && frame.size.height >= web_area.size.height * MIN_PANE_HEIGHT_SHARE
+        })
+        .copied()
+        .unwrap_or(web_area)
+}
+
+/// Whether `area` fills `window`, except for the title bar of the window.
+fn fills(area: CGRect, window: CGRect) -> bool {
+    (area.origin.x - window.origin.x).abs() <= FILL_SLACK
+        && (area.size.width - window.size.width).abs() <= FILL_SLACK
+        && area.size.height >= window.size.height - TITLE_BAR_HEIGHT
 }
 
 /// Returns the position in `path`, the roles from the focused field up to its window, of the
@@ -543,9 +597,9 @@ fn content_position(path: &[Option<String>]) -> Option<usize> {
     })
 }
 
-/// Returns the part of `window` that the OCR reads: the part of `content` in it, else the whole
+/// Returns the part of `window` that a read keeps: the part of `content` in it, else the whole
 /// window.
-fn capture_area(window: CGRect, content: Option<CGRect>) -> CGRect {
+pub(crate) fn capture_area(window: CGRect, content: Option<CGRect>) -> CGRect {
     content
         .and_then(|content| intersection(content, window))
         .unwrap_or(window)
@@ -1157,6 +1211,87 @@ mod tests {
         let positions = paths.each_ref().map(|path| content_position(path));
 
         assert_eq!(positions, [None; 4]);
+    }
+
+    /// A window of 1500 x 900 pt below its title bar, as the web area of an editor fills it.
+    const EDITOR_WINDOW: CGRect = CGRect::new(CGPoint::new(0.0, 33.0), CGSize::new(1500.0, 900.0));
+
+    #[test]
+    fn pane_in_a_web_area_that_fills_the_window_is_the_outermost_narrower_element() {
+        let web_area = frame(0.0, 61.0, 1500.0, 872.0);
+        let field = Some(frame(380.0, 300.0, 700.0, 40.0));
+        let beside_sidebar = Some(frame(240.0, 61.0, 1260.0, 872.0));
+        let centered_column = Some(frame(300.0, 100.0, 900.0, 800.0));
+        let full_scroller = Some(frame(0.0, 61.0, 1500.0, 872.0));
+        let split_editor = Some(frame(240.0, 61.0, 630.0, 872.0));
+        let cases = [
+            (
+                vec![
+                    field,
+                    Some(frame(300.0, 100.0, 900.0, 800.0)),
+                    beside_sidebar,
+                    full_scroller,
+                ],
+                beside_sidebar,
+            ),
+            (vec![field, centered_column, full_scroller], centered_column),
+            (vec![field, split_editor, beside_sidebar], beside_sidebar),
+            (vec![Some(frame(0.0, 61.0, 1500.0, 40.0)), full_scroller], None),
+            (vec![field, None, beside_sidebar, None], beside_sidebar),
+        ];
+
+        let panes = cases
+            .each_ref()
+            .map(|(inner_frames, _)| pane_in_web_area(&inner_frames[1..], web_area, EDITOR_WINDOW));
+
+        assert_eq!(panes, cases.map(|(_, pane)| pane.unwrap_or(web_area)));
+    }
+
+    #[test]
+    fn short_box_around_the_field_is_not_a_pane() {
+        let web_area = frame(0.0, 61.0, 1500.0, 872.0);
+        let full_scroller = Some(frame(0.0, 61.0, 1500.0, 872.0));
+        let main_part = Some(frame(240.0, 61.0, 1260.0, 840.0));
+        let cases = [
+            (
+                vec![
+                    Some(frame(400.0, 800.0, 700.0, 40.0)),
+                    Some(frame(370.0, 760.0, 760.0, 120.0)),
+                    full_scroller,
+                ],
+                None,
+            ),
+            (
+                vec![Some(frame(240.0, 600.0, 1260.0, 300.0)), main_part],
+                main_part,
+            ),
+        ];
+
+        let panes = cases
+            .each_ref()
+            .map(|(inner_frames, _)| pane_in_web_area(inner_frames, web_area, EDITOR_WINDOW));
+
+        assert_eq!(panes, cases.map(|(_, pane)| pane.unwrap_or(web_area)));
+    }
+
+    #[test]
+    fn field_alone_in_a_web_area_that_fills_the_window_keeps_the_web_area() {
+        let web_area = frame(0.0, 33.0, 1500.0, 900.0);
+        let inner_frames = [Some(frame(0.0, 33.0, 1500.0, 900.0))];
+
+        let pane = pane_in_web_area(&inner_frames, web_area, EDITOR_WINDOW);
+
+        assert_eq!(pane, web_area);
+    }
+
+    #[test]
+    fn web_page_below_the_bars_of_a_browser_is_its_own_pane() {
+        let web_page = frame(0.0, 150.0, 1500.0, 783.0);
+        let inner_frames = [Some(frame(240.0, 150.0, 1260.0, 783.0))];
+
+        let pane = pane_in_web_area(&inner_frames, web_page, EDITOR_WINDOW);
+
+        assert_eq!(pane, web_page);
     }
 
     #[test]

@@ -107,7 +107,7 @@ fn answer_reads(requests: &mpsc::Receiver<ScreenRequest>, answers: &Mailbox<Scre
         let (text, cursor) = connection
             .connected()
             .map_or((None, None), |uia| match newest.source {
-                ScreenSource::Accessibility => (uia.screen_text(), None),
+                ScreenSource::Accessibility(_) => (uia.screen_text(), None),
                 ScreenSource::Ocr(_) => ocr.read(uia, newest.field_pixels),
                 ScreenSource::Cursor => (None, ocr.look_at_cursor(uia, newest.field_pixels)),
             });

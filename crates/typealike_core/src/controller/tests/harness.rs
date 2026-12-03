@@ -915,7 +915,7 @@ impl Harness {
     pub(super) fn settle_input_to_read_screen(&mut self) -> ScreenReadId {
         self.settle_input();
         match self.take_calls().pop() {
-            Some(Call::ReadScreen(read, ScreenSource::Accessibility)) => read,
+            Some(Call::ReadScreen(read, ScreenSource::Accessibility(_))) => read,
             other => panic!("the controller did not read the screen: {other:?}"),
         }
     }
