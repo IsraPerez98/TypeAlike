@@ -33,7 +33,7 @@ use typealike_core::desktop::{
 
 use crate::accessibility::{self, ROLE_ATTRIBUTE, WEB_AREA_ROLE, WINDOW_ROLE};
 use crate::energy_saver;
-use crate::focus::{self, FocusedField};
+use crate::focus::{self, FocusedField, FrontWindow};
 use crate::geometry::{contains, intersection, moved_by, screen_rect};
 
 /// The height of the window above and below the field that the OCR reads, in points. Core keeps
@@ -182,25 +182,61 @@ impl Ocr {
         let capture = capture_band(process, field_window);
         run.capture = Some(started.elapsed());
         let cursor = capture.as_ref().and_then(|capture| cursor_look(capture, &field));
-        let text = capture.and_then(|capture| self.recognize_capture(&capture, &field, &mut run));
+        let typing_area = (!field.shows_text_only_on_screen).then_some(field.frame);
+        let text = capture.and_then(|capture| {
+            let lines = self.recognize_capture(&capture, typing_area, &mut run)?;
+            Some(screen_text_of(
+                lines,
+                capture.band.origin,
+                field.caret,
+                field.frame,
+            ))
+        });
         run.log(ocr.area);
         (text, cursor)
     }
 
-    /// Recognizes the text of `capture` around `field` unless the last OCR had the same pixels.
-    /// Notes the time of each step in `run`.
+    /// Reads the text of `window`, the front window of the app of `process`, which can be without
+    /// the focus, from a capture of the band around its field. The capture also holds the parts of
+    /// the window that other windows cover. It reads the pixels of the field, because the text of
+    /// the field also counts. `None` when the capture or the OCR fails, as for a window on another
+    /// space.
+    pub(crate) fn read_window(
+        &mut self,
+        process: i32,
+        window: &FrontWindow,
+        ocr: OcrRead,
+    ) -> Option<ScreenText> {
+        let field_window = FieldWindow {
+            visible_part: window.field,
+            title: window.title.clone(),
+            content: None,
+        };
+        let mut run = OcrRun::default();
+        let started = Instant::now();
+        let capture = capture_band(process, field_window);
+        run.capture = Some(started.elapsed());
+        let text = capture.and_then(|capture| {
+            let lines = self.recognize_capture(&capture, None, &mut run)?;
+            Some(screen_text_of(lines, capture.band.origin, None, window.field))
+        });
+        run.log(ocr.area);
+        text
+    }
+
+    /// Recognizes the lines of `capture` unless the last OCR had the same pixels outside of
+    /// `typing_area` ([`pixels_hash`]). Notes the time of each step in `run`.
     fn recognize_capture(
         &mut self,
         capture: &Capture,
-        field: &FocusedField,
+        typing_area: Option<CGRect>,
         run: &mut OcrRun,
-    ) -> Option<ScreenText> {
+    ) -> Option<&[RecognizedLine]> {
         run.pixels = Some((
             CGImage::width(Some(&capture.image)),
             CGImage::height(Some(&capture.image)),
         ));
         let hash_started = Instant::now();
-        let typing_area = (!field.shows_text_only_on_screen).then_some(field.frame);
         let input = RecognitionInput {
             window: capture.window,
             pixels_hash: pixels_hash(capture, typing_area)?,
@@ -219,7 +255,7 @@ impl Ocr {
         }
         let lines = &self.last.as_ref()?.lines;
         run.lines = Some(lines.len());
-        Some(screen_text_of(lines.iter(), capture.band.origin, field))
+        Some(lines)
     }
 }
 
@@ -605,21 +641,25 @@ pub(crate) fn capture_area(window: CGRect, content: Option<CGRect>) -> CGRect {
         .unwrap_or(window)
 }
 
-fn screen_text_of<'a>(
-    lines: impl Iterator<Item = &'a RecognizedLine>,
+/// The screen text of `lines`, recognized in a band at `band_origin`, with the frames of the
+/// `caret` and the `field`.
+fn screen_text_of(
+    lines: &[RecognizedLine],
     band_origin: CGPoint,
-    field: &FocusedField,
+    caret: Option<CGRect>,
+    field: CGRect,
 ) -> ScreenText {
     ScreenText {
         lines: lines
+            .iter()
             .map(|line| ScreenLine {
                 text: line.text.clone(),
                 frame: screen_rect(moved_by(line.frame, band_origin)),
                 confidence: line.confidence,
             })
             .collect(),
-        caret: field.caret.map(screen_rect),
-        field: screen_rect(field.frame),
+        caret: caret.map(screen_rect),
+        field: screen_rect(field),
     }
 }
 

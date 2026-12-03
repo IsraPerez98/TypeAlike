@@ -40,7 +40,7 @@ use crate::badge_menu;
 use crate::clipboard::ClipboardWatch;
 use crate::energy_saver::{self, EnergySaverObserver};
 use crate::event_tap::EventTap;
-use crate::focus::{FocusTracker, TextStyle};
+use crate::focus::{self, FocusTracker, TextStyle};
 use crate::full_screen;
 use crate::game;
 use crate::geometry::{Caret, frame_of, screen_rect, whole_points_up};
@@ -851,9 +851,13 @@ impl Shell for AppKitShell {
             .read(read, source, self.focus.frontmost_process());
     }
 
-    /// The read of the window of an app without the focus is not built yet.
-    fn read_app_window(&mut self, _read: ScreenReadId, _window: &AppWindow) -> AppWindowRead {
-        AppWindowRead::Now(None)
+    /// An app that does not run, or TypeAlike itself, gives no text at once.
+    fn read_app_window(&mut self, read: ScreenReadId, window: &AppWindow) -> AppWindowRead {
+        let Some(process) = focus::process_of_app(&window.app_id) else {
+            return AppWindowRead::Now(None);
+        };
+        self.screen_text.read_app_window(read, window.clone(), process);
+        AppWindowRead::Later
     }
 
     fn warm_up_ocr(&mut self) {

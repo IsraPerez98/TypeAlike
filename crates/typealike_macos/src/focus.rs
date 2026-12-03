@@ -8,13 +8,15 @@ mod window_tree;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CGRect};
+use objc2_foundation::NSString;
 use typealike_core::controller::FocusChange;
 use typealike_core::desktop::{Field, Surroundings};
 
 use crate::accessibility::{
-    FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, WINDOW_ATTRIBUTE,
-    bound_queries, can_focused_element_hide_text, copy_element, copy_string, frame, is_focused_control,
-    is_same, is_search_field, is_secure_text, selected_range,
+    FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, MAIN_WINDOW_ATTRIBUTE, MINIMIZED_ATTRIBUTE,
+    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, WINDOW_ATTRIBUTE, bound_queries,
+    can_focused_element_hide_text, copy_bool, copy_element, copy_string, frame, is_focused_control, is_same,
+    is_search_field, is_secure_text, selected_range,
 };
 pub(crate) use crate::focus::caret::{FontFace, TextStyle};
 use crate::focus::caret::{caret_bounds, is_terminal_input, terminal_screen_frame, text_style};
@@ -23,7 +25,7 @@ use crate::focus::surroundings::{
     window_title,
 };
 use crate::focus::window_tree::walk_window;
-use crate::geometry::{Caret, is_finite_frame};
+use crate::geometry::{Caret, intersection, is_finite_frame};
 
 const MANUAL_ACCESSIBILITY_ATTRIBUTE: &str = "AXManualAccessibility";
 const ENHANCED_USER_INTERFACE_ATTRIBUTE: &str = "AXEnhancedUserInterface";
@@ -351,6 +353,57 @@ pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
         window: copy_element(&element, WINDOW_ATTRIBUTE)
             .or_else(|| copy_element(&app, FOCUSED_WINDOW_ATTRIBUTE)),
         element,
+    })
+}
+
+/// The process of the running app with the bundle identifier `app_id`, when it is not TypeAlike.
+pub(crate) fn process_of_app(app_id: &str) -> Option<i32> {
+    NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(app_id))
+        .iter()
+        .map(|application| application.processIdentifier())
+        .find(|&process| !is_own_process(process))
+}
+
+/// The front window of an app that can be without the focus.
+pub(crate) struct FrontWindow {
+    pub(crate) window: CFRetained<AXUIElement>,
+    pub(crate) frame: CGRect,
+    pub(crate) title: Option<String>,
+    /// The element of the window that has the focus of the app, when the app gives one there.
+    pub(crate) focused: Option<CFRetained<AXUIElement>>,
+    /// The part of the frame of the focused element in the window, else the frame of the window.
+    pub(crate) field: CGRect,
+}
+
+/// Returns the front window of the app of `process`: its focused window, else its main window.
+/// `None` when the app has no such window, the window is minimized, or the focused element of the
+/// app is a password field.
+pub(crate) fn front_window(process: i32) -> Option<FrontWindow> {
+    let app = application_element(process);
+    let focused = copy_element(&app, FOCUSED_ELEMENT_ATTRIBUTE);
+    if focused.as_deref().is_some_and(is_secure_text) {
+        return None;
+    }
+    let window =
+        copy_element(&app, FOCUSED_WINDOW_ATTRIBUTE).or_else(|| copy_element(&app, MAIN_WINDOW_ATTRIBUTE))?;
+    if copy_bool(&window, MINIMIZED_ATTRIBUTE) == Some(true) {
+        return None;
+    }
+    let window_frame = frame(&window).filter(is_finite_frame)?;
+    let focused = focused.filter(|element| {
+        copy_element(element, WINDOW_ATTRIBUTE).is_some_and(|parent_window| is_same(&parent_window, &window))
+    });
+    let field = focused
+        .as_deref()
+        .and_then(frame)
+        .and_then(|focused_frame| intersection(focused_frame, window_frame))
+        .unwrap_or(window_frame);
+    Some(FrontWindow {
+        title: copy_string(&window, TITLE_ATTRIBUTE),
+        frame: window_frame,
+        window,
+        focused,
+        field,
     })
 }
 

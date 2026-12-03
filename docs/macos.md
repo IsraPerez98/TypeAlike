@@ -33,7 +33,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 ## Screen reads and watches
 
 - The screen reads run one at a time on a dispatch queue with a low priority.
-- The read of the window of an app without the focus (`Shell::read_app_window`, `docs/core/prompt.md`, "Screen of the previous app") is not built yet. The shell answers at once with no text, so the session gets no screen of that app.
+- The read of the front window of an app without the focus runs on the same queue ("Window of the previous app").
 - The block of that queue never returns, so each read drains its own autorelease pool.
 - An observer of Low Power Mode (`EnergySaverObserver`: `NSProcessInfoPowerStateDidChangeNotification` on the main queue) gives each change to the runtime.
 - At the start, at each activation of an app and at each change of the space, the runtime reads whether the app in front shows in full screen (`full_screen`): the presentation options of the active app (`currentSystemPresentationOptions`) have `FullScreen` or `HideMenuBar`.
@@ -46,6 +46,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 ## Screen text
 
 - The read of the AX tree looks at the siblings of the focused field first, then at the siblings of each parent, up to the window. It looks at 2000 elements at most (`MAX_ELEMENTS`).
+- The read skips each secure text field (`AXSecureTextField`) and its children.
 - The window is the window of the field, else the focused window of its app (`FocusedField::window`). The text view of some apps, as Telegram, gives no window. In the log of one day, each of the 29 reads of the tree in Telegram gave no text, so each session needed an OCR of the whole window.
   - When the parents of the field end before the read gets to the window, the read then looks at the rest of that window. It skips the part of the tree that it read before.
   - The OCR uses the same window for the visible part of the field.
@@ -318,6 +319,25 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - An activity of `NSProcessInfo` (`UserInitiatedAllowingIdleSystemSleep` with `LatencyCritical`) changed none of these intervals. A main thread with the user-interactive QoS, `setpriority` and a foreground task role did not help the launchd start either.
 - When TypeAlike starts, it rewrites an agent of the program that runs now that an older TypeAlike wrote without the process type (`LaunchAgent::update_older_agent`). Such an agent also counts as on. launchd reads the file only when it loads the agent, so the change applies from the next login.
 
+## Window of the previous app
+
+- Core can ask for one read of the front window of the app that the user left (`Shell::read_app_window`, `docs/core/prompt.md`, "Screen of the previous app").
+- The shell looks for the running app with that bundle identifier (`NSRunningApplication`, `process_of_app`) on the main thread. When the app does not run, or it is TypeAlike, the shell answers at once with no text. Else it answers later, from the queue of the screen reads.
+- The read takes the focused window of the app element, else its main window (`front_window`). It gives no text when the window is minimized, or when the focused element of the app is a password field.
+- The field of the answer is the part of the frame of the focused element of the app in that window, else the window frame. Thus core keeps the lines nearest to the place where the user looked.
+- The read first walks the tree from the focused element outward, as a read of the focused field does. Without a focused element in the window, it walks the whole window.
+- When core allows an OCR (`AppWindow::ocr`) and the lines of the tree hold too few words (`AppWindow::ocr_after`), the read then does an OCR of the window:
+  - It reads a band from 600 pt above the field to 600 pt below it, in the window.
+  - The filter of one window (`initWithDesktopIndependentWindow`) also captures the parts of the window that other windows cover.
+  - ScreenCaptureKit lists only the windows on the screen. Thus a window on another space or of a hidden app gives no capture, and the read keeps the lines of the tree.
+  - It reads the pixels of the field too, because the prompt keeps the lines of the field of that window.
+  - It uses the recognizer of the other OCR reads, with the same deadline and busy state ("Screen text"). When the OCR gives no text, the lines of the tree stay.
+- Of the reads that wait together, the newest read of the focused field and the newest read of a window of another app get an answer, the read of the field first (`newest_of_each_target`).
+- The log gets the record `app window read answered` at the debug level: the source, the counts of the lines and the words, and the times. It never gets the text.
+- Checked on 2026-12-03 from a test binary, with TextEdit in the background and a made-up document of 9 lines:
+  - The tree gave 1 line of 1 word in 6 ms, because TextEdit gives its document as the value of a text area.
+  - After the warm-up, the OCR gave 9 lines and 95 words in 1.4 s. The read of the same pixels again took 53 ms.
+
 ## Suggestion log
 
 - With the `suggestion-log` feature, `suggestion_log` writes these records:
@@ -331,6 +351,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - `hash_ms` is the time of the hash of the pixels. `is_unchanged` tells that the last OCR had the same pixels, so that Vision did not run.
     - `vision_ms` is the time of the recognition by Vision, also when it failed. `lines` counts the lines that the OCR gives. Without it, the OCR gave no text.
     - `vision_stop` tells why the recognition gave no lines: `Failed`, `PastDeadline` (Vision gave no answer within 4 s) or `Busy` (a recognition past its deadline still ran, so Vision did not run).
+  - `read the window of the previous app`: the id and the source of each read of the window of the app that the user left, with `waited_ms`, `duration_ms`, and the counts of its `lines` and `words`. It holds no text. The `ran OCR` record of its OCR has the span `app window read`.
   - `screen read got no answer`: core ended a read of the screen at its deadline, with the `source` of the read (`docs/core/prompt.md`, "Screen reads").
   - `warmed up OCR`: the time (`duration_ms`) and the lines of the warm-up of the Accurate level, which loads the model of Vision once.
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret, with its wrapped lines and its placement. Each record comes after the draw:

@@ -390,14 +390,25 @@ pub(crate) fn message_lines_above(screen: &ScreenText, field: FieldContent<'_>) 
 /// least [`MIN_TREE_WORDS`] words with a letter. A field that hides its text needs the lines of an
 /// OCR, which hold its text.
 pub(crate) fn has_enough_words(screen: &ScreenText, surroundings: &Surroundings) -> bool {
-    if surroundings.hides_field_text() {
-        return false;
-    }
-    let candidates = candidates(
-        screen,
-        FieldContent::of(surroundings, ""),
-        LineScope::of(surroundings),
-    );
+    !surroundings.hides_field_text()
+        && has_enough_candidate_words(
+            screen,
+            FieldContent::of(surroundings, ""),
+            LineScope::of(surroundings),
+        )
+}
+
+/// Whether the lines of `screen`, a read of the window of an app that does not have the focus,
+/// that the prompt can keep hold at least [`MIN_TREE_WORDS`] words with a letter. The lines of the
+/// field of that window count, because the prompt keeps them.
+pub(crate) fn has_enough_window_words(screen: &ScreenText) -> bool {
+    has_enough_candidate_words(screen, FieldContent::Hidden { typed: "" }, LineScope::Window)
+}
+
+/// Whether the lines of `screen` in `scope` that the prompt can keep for a field with `field`
+/// hold at least [`MIN_TREE_WORDS`] words with a letter.
+fn has_enough_candidate_words(screen: &ScreenText, field: FieldContent<'_>, scope: LineScope) -> bool {
+    let candidates = candidates(screen, field, scope);
     let words = candidates
         .iter()
         .flat_map(|candidate| candidate.text.split_whitespace())
