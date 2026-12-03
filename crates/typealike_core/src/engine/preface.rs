@@ -106,7 +106,7 @@ impl ScreenReads {
     ) -> Option<ScreenReadId> {
         let is_newest_tree_read = matches!(
             self.screen,
-            Screen::Reading { id, source: ScreenSource::Accessibility, .. } if id == read
+            Screen::Reading { id, source: ScreenSource::Accessibility(_), .. } if id == read
         );
         is_newest_tree_read.then(|| {
             self.newest = self.newest.next();
@@ -201,24 +201,22 @@ impl Engine {
         Some(self.screen_reads.start(source))
     }
 
-    /// Starts a read of the screen from `source` for the session, when the session is in a text
-    /// field that gets suggestions, of an app that `screen_text` allows, and returns its id. A
-    /// session that has its final screen text or waits for a read starts none.
-    pub(crate) fn start_session_screen_read(
-        &mut self,
-        screen_text: &ScreenTextSettings,
-        source: ScreenSource,
-    ) -> Option<ScreenReadId> {
-        let session = self.session.as_ref()?;
+    /// Whether the session reads the screen now: it is in a text field that gets suggestions, of
+    /// an app that `screen_text` allows, and it has no final screen text and waits for no read.
+    pub(crate) fn is_session_screen_read_due(&self, screen_text: &ScreenTextSettings) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
         let is_allowed = session
             .field
             .app
             .as_ref()
             .is_some_and(|app| screen_text.allows(&app.app_id));
-        if !session.field.holds_text() || session.field.is_excluded || !is_allowed {
-            return None;
-        }
-        self.start_screen_read(source)
+        session.field.holds_text()
+            && !session.field.is_excluded
+            && is_allowed
+            && !session.has_screen_read
+            && !self.screen_reads.is_reading()
     }
 
     /// Starts the OCR read `ocr` in place of `read`, when `read` is the newest read and reads the

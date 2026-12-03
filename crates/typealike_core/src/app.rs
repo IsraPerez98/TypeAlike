@@ -16,7 +16,7 @@ use field_place::{FieldPlace, ReadField};
 
 use crate::desktop::{
     AfterCaret, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow, OcrAvailability,
-    OcrRead, OcrStart, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
+    OcrRead, OcrStart, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, TreeRead,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{Engine, HidingRule, MirrorAnchor, Reaction, ScreenAnswer};
@@ -677,7 +677,7 @@ impl App {
         if !is_active || !is_conversation || !self.reads_screen_in(&field) {
             return None;
         }
-        let source = self.screen_source(desktop);
+        let source = self.screen_source(&field);
         self.engine
             .start_screen_read(source)
             .map(|read| SettledWork::ReadScreen { read, source })
@@ -689,17 +689,22 @@ impl App {
     /// for a read starts none. The read starts with the OCR in a field of `desktop` that shows its
     /// text only on the screen, when the OCR can read now.
     pub fn start_session_screen_read(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        if !self.engine.is_session_screen_read_due(&self.screen_text) {
+            return None;
+        }
         let source = self.screen_source(desktop);
         self.engine
-            .start_session_screen_read(&self.screen_text, source)
+            .start_screen_read(source)
             .map(|read| SettledWork::ReadScreen { read, source })
     }
 
-    /// The source of a new read of the screen in the focused field of `desktop`. The tree holds no
-    /// text of a field that shows its text only on the screen, as a terminal, so that field reads
-    /// with the OCR at once when the OCR can read now: with no warm-up, or after its warm-up.
+    /// The source of a new read of the screen in the focused field of `desktop`, which keeps the
+    /// area of the field ([`screen::read_area`]). The tree holds no text of a field that shows its
+    /// text only on the screen, as a terminal, so that field reads with the OCR at once when the
+    /// OCR can read now: with no warm-up, or after its warm-up.
     fn screen_source(&self, desktop: &dyn Desktop) -> ScreenSource {
         let surroundings = desktop.surroundings();
+        let area = screen::read_area(&surroundings);
         let is_ocr_warm = match desktop.ocr_start() {
             OcrStart::Immediate => true,
             OcrStart::AfterWarmUp => self.ocr_warm_up == OcrWarmUp::Ended,
@@ -709,11 +714,9 @@ impl App {
             && desktop.ocr_availability() == OcrAvailability::Ready
             && self.is_screen_read_active(desktop);
         if reads_ocr_at_once {
-            ScreenSource::Ocr(OcrRead {
-                area: screen::read_area(&surroundings),
-            })
+            ScreenSource::Ocr(OcrRead { area })
         } else {
-            ScreenSource::Accessibility
+            ScreenSource::Accessibility(TreeRead { area })
         }
     }
 

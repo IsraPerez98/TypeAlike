@@ -4,7 +4,7 @@ use super::fixtures::{FakeDesktop, MAIL, TextField, app_preparing_on_first_key, 
 use crate::app::{App, SettledWork, TrayCommand};
 use crate::desktop::{
     Confidence, Field, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenLine, ScreenRead, ScreenReadId,
-    ScreenRect, ScreenSource, ScreenText,
+    ScreenRect, ScreenSource, ScreenText, TreeRead,
 };
 use crate::engine::Reaction;
 use crate::history::HistoryEntry;
@@ -12,7 +12,7 @@ use crate::key::{Key, Press};
 use crate::settings::{
     HistoryAccess, PersonalizationSettings, PromptPreparation, ScreenTextAccess, ScreenTextSettings, Settings,
 };
-use crate::test_support::{completion, mail_app, preparation_request, suggestion_request};
+use crate::test_support::{WINDOW_TREE_READ, completion, mail_app, preparation_request, suggestion_request};
 
 const MAIL_WITH_OCR: TextField = TextField {
     ocr: OcrAvailability::Ready,
@@ -24,7 +24,7 @@ fn screen_read(app: &mut App) -> ScreenReadId {
     match app.on_input_settled(&MAIL) {
         Some(SettledWork::ReadScreen {
             read,
-            source: ScreenSource::Accessibility,
+            source: ScreenSource::Accessibility(_),
         }) => read,
         work => panic!("a settled text field reads the screen: {work:?}"),
     }
@@ -97,6 +97,9 @@ fn source_of(work: Option<&SettledWork>) -> Option<ScreenSource> {
 const FIELD_OCR: ScreenSource = ScreenSource::Ocr(OcrRead {
     area: ReadArea::Field,
 });
+const FIELD_TREE_READ: ScreenSource = ScreenSource::Accessibility(TreeRead {
+    area: ReadArea::Field,
+});
 
 #[test]
 fn settled_field_that_shows_its_text_only_on_the_screen_reads_the_screen() {
@@ -127,11 +130,7 @@ fn field_that_shows_its_text_only_on_the_screen_reads_with_the_ocr_at_once_when_
 
     assert_eq!(
         sources,
-        [
-            Some(FIELD_OCR),
-            Some(ScreenSource::Accessibility),
-            Some(ScreenSource::Accessibility)
-        ]
+        [Some(FIELD_OCR), Some(WINDOW_TREE_READ), Some(FIELD_TREE_READ)]
     );
 }
 
@@ -156,11 +155,7 @@ fn field_that_shows_its_text_only_on_the_screen_reads_the_tree_until_the_ocr_war
             source_of(during_warm_up.as_ref()),
             source_of(after_warm_up.as_ref())
         ],
-        [
-            Some(ScreenSource::Accessibility),
-            Some(ScreenSource::Accessibility),
-            Some(FIELD_OCR)
-        ]
+        [Some(FIELD_TREE_READ), Some(FIELD_TREE_READ), Some(FIELD_OCR)]
     );
 }
 
@@ -296,7 +291,7 @@ fn first_key_starts_a_read_when_the_session_uses_stored_text() {
         matches!(
             work,
             Some(SettledWork::ReadScreen {
-                source: ScreenSource::Accessibility,
+                source: ScreenSource::Accessibility(_),
                 ..
             })
         ),
@@ -315,7 +310,7 @@ fn session_without_stored_text_reads_at_the_first_key() {
         matches!(
             work,
             Some(SettledWork::ReadScreen {
-                source: ScreenSource::Accessibility,
+                source: ScreenSource::Accessibility(_),
                 ..
             })
         ),
@@ -657,6 +652,30 @@ fn ocr_warm_up_starts_once_after_an_answer_that_needs_an_ocr() {
     assert_eq!(starts, [false, false, false, true, false]);
 }
 
+#[test]
+fn read_of_the_tree_keeps_the_area_of_the_ocr() {
+    let places = [
+        MAIL_WITH_OCR,
+        TextField {
+            app_id: "com.google.Chrome",
+            domain: Some("shop.example"),
+            ..MAIL_WITH_OCR
+        },
+        TextField {
+            app_id: "com.apple.TextEdit",
+            ..MAIL_WITH_OCR
+        },
+    ];
+
+    let sources = places.map(|place| source_of(App::new().on_input_settled(&place).as_ref()));
+
+    assert_eq!(
+        sources,
+        [ReadArea::Window, ReadArea::Content, ReadArea::Content]
+            .map(|area| Some(ScreenSource::Accessibility(TreeRead { area })))
+    );
+}
+
 /// Returns the area of the OCR read that an answer without lines starts in `place`.
 fn ocr_area_in(place: &TextField) -> Option<ReadArea> {
     let mut app = App::new();
@@ -948,7 +967,7 @@ fn screen_read_waits_for_its_answer_until_the_answer_comes() {
 
     assert_eq!(
         [before, during, app.waiting_screen_read()],
-        [None, Some(ScreenSource::Accessibility), None]
+        [None, Some(WINDOW_TREE_READ), None]
     );
 }
 

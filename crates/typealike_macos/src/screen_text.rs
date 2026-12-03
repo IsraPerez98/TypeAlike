@@ -12,7 +12,7 @@ use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{CFRetained, CGFloat, CGRect, Type};
 use typealike_core::controller::{Delivery, DeliverySink};
 use typealike_core::desktop::{
-    Confidence, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, ScreenText,
+    Confidence, ReadArea, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, ScreenText,
 };
 use typealike_core::diagnostics::Operation;
 
@@ -95,7 +95,7 @@ fn answer_reads(requests: &mpsc::Receiver<ScreenRequest>, deliver: &DeliverySink
                 newest
                     .process
                     .map_or((None, None), |process| match newest.source {
-                        ScreenSource::Accessibility => (read_screen_text(process), None),
+                        ScreenSource::Accessibility(tree) => (read_screen_text(process, tree.area), None),
                         ScreenSource::Ocr(ocr_read) => ocr.read(process, ocr_read),
                         ScreenSource::Cursor => (None, ocr::look_at_cursor(process)),
                     })
@@ -126,12 +126,13 @@ fn answer_reads(requests: &mpsc::Receiver<ScreenRequest>, deliver: &DeliverySink
     }
 }
 
-/// Reads the static text of the focused window of the app of `process`, without a password
-/// field.
-fn read_screen_text(process: i32) -> Option<ScreenText> {
+/// Reads the static text of `area` in the focused window of the app of `process`, without a
+/// password field.
+fn read_screen_text(process: i32, area: ReadArea) -> Option<ScreenText> {
     let field = focused_field(process)?;
     let window = field.window.as_deref()?;
-    let visible = accessibility::frame(window)?;
+    let window_frame = accessibility::frame(window)?;
+    let visible = ocr::capture_area(window_frame, ocr::area_frame(&field, area, Some(window_frame)));
     Some(ScreenText {
         lines: nearby_static_texts(&field.element, window, visible),
         caret: field.caret.map(screen_rect),

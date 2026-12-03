@@ -67,7 +67,14 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - When the frame of the AX window is unknown, or the field has no part in it, the OCR uses the full frame of the field.
 - An OCR of the field (`ReadArea::Field`) reads only the visible part of the field: the focused pane of a split of Ghostty, or the whole window of Herdr.
 - An OCR of the content (`ReadArea::Content`) reads only the part of the window that holds the content of the field (`content_frame`, `content_position`). The read looks at 64 elements at most on the way up from the field to its window (`MAX_CONTENT_DEPTH`).
+  - A read of the tree keeps the same part (`area_frame`, `capture_area`). An element outside of that part gives no lines, and the read skips its children.
   - The content is the outermost web area above the field: the page of a browser tab, without the tabs, the address bar and the bookmarks bar. A field in a frame of the page gets the whole page.
+  - An editor that is one web page, as VS Code or Notion, has a web area that fills its window, with its sidebar inside. Then the content is the outermost element between the field and the web area that is at least 40 pt narrower than the web area and at least half as tall (`pane_in_web_area`, `MIN_PANE_MARGIN`, `MIN_PANE_HEIGHT_SHARE`), such as the page beside the sidebar.
+    - The web area fills the window when its left edge and its width are within 2 pt of the window, and only the title bar (32 pt at most) is above it.
+    - The field itself is never the pane, and a short box around the field, such as the row of a composer, is not a pane. A field in a page without a sidebar keeps the whole web area.
+    - The editor and the panel below it are one pane beside the sidebar of VS Code, because the panel alone is less than half as tall as the web area.
+    - A column in the middle of a page without a sidebar also counts as a pane.
+    - The rule uses only frames, so it applies to any app with such a web area. A browser page below the bars of the browser does not fill its window, so it stays the content.
   - Else it is the nearest pane of a split group above the field, such as the editor of Notes without its toolbar, its sidebar and its list of notes.
   - A field that is itself a web area, such as the body of an email in Mail, gets no content. A field without such an element above it, such as the in-cell editor of Excel, which has no parent in the tree, also gets none. The OCR then reads the window.
   - The band is then from 600 pt above the field to 600 pt below it in that part, and as wide as that part.

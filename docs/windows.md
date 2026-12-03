@@ -156,7 +156,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - The close of the frame, the session and the pool did not free that memory. A flush, the removal of the handler of the frames and the drop of the device did not free it either (RTX 5070 Ti, Windows 11 24H2, 2026-11-13).
   - With WARP, a capture keeps no GPU memory and takes as long: 30 to 60 ms for the capture of an OCR. Each WARP device also uses about 15 MB less RAM.
 - The OCR needs Windows 11, because Windows 10 draws a border around the window at each capture.
-- The OCR reads the band of the whole window, also when core asks for the content of the field (`ReadArea::Content`).
+- The OCR reads the band of the whole window, also when core asks for the content of the field (`ReadArea::Content`). The read of the UIA tree also reads the whole window, whatever area core asks for (`TreeRead`).
 - Before the capture, the OCR compares the UIA frame of the focused field with the frame of the window (`DWMWA_EXTENDED_FRAME_BOUNDS`, the area of a capture). The focus can be in a popup or in another window, and the frame can be empty or old.
   - The band of the window cannot hold the field (`field_miss`, the rule of the band after a capture in `band_in_frame`) when:
     - no row of the field is in the window, or
