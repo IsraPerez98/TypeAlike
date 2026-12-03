@@ -1,12 +1,15 @@
 //! Tests the fixes of a typo that come from the guesses of the dictionary.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use crate::engine::{Engine, Reaction, WordFix};
 use crate::inference::{Completion, DictionaryGuesses, InferenceError, LogProbability, TypoCheck};
-use crate::key::Key;
+use crate::key::{Key, Press};
 use crate::settings::{Settings, TypoFix};
 use crate::test_support::{ExpectedRequest, FakeSpellChecker, completion};
 
-use super::support::{engine_with, press, request, type_waiting, word_checking_request_for};
+use super::support::{FakeDesktop, engine_with, press, request, type_waiting, word_checking_request_for};
 
 /// A dictionary that does not know "comi" and "cancion", and offers the accented words for them.
 fn spanish_dictionary() -> FakeSpellChecker {
@@ -37,6 +40,88 @@ fn request_with_accent_fix(text_before: &str) -> Reaction {
         ..ExpectedRequest::framed(&[], text_before)
     }
     .into()
+}
+
+/// Returns an engine with the Spanish dictionary that typed `typed` and waits for the completion
+/// of its last key, and the count of the words that the dictionary gave guesses for.
+fn engine_counting_guesses(typed: &str) -> (Engine, Rc<Cell<usize>>) {
+    let dictionary = spanish_dictionary();
+    let guessed_words = Rc::clone(&dictionary.guessed_words);
+    let mut engine = engine_with(&Settings::default());
+    engine.use_spell_checkers(vec![Box::new(dictionary)]);
+    type_waiting(&mut engine, typed);
+    (engine, guessed_words)
+}
+
+/// Presses `key`, and does not give the engine the turn after the key.
+fn press_without_turn(engine: &mut Engine, key: Key) -> Reaction {
+    engine.on_key(key, Press::First, &FakeDesktop::default())
+}
+
+#[test]
+fn space_after_an_unknown_word_asks_the_dictionary_for_guesses_only_after_the_key() {
+    let (mut engine, guessed_words) = engine_counting_guesses("Ayer comi");
+
+    let reaction = press_without_turn(&mut engine, Key::Char(' '));
+
+    assert_eq!((reaction, guessed_words.get()), (Reaction::RequestAfterKey, 0));
+}
+
+#[test]
+fn turn_after_the_key_asks_for_the_accented_word() {
+    let (mut engine, guessed_words) = engine_counting_guesses("Ayer comi");
+    press_without_turn(&mut engine, Key::Char(' '));
+
+    let request = engine.on_guess_turn().map(Reaction::Request);
+
+    assert_eq!(
+        (request, guessed_words.get()),
+        (Some(request_with_accent_fix("Ayer comí ")), 1)
+    );
+}
+
+#[test]
+fn space_after_a_word_with_kept_guesses_asks_for_the_accented_word_at_once() {
+    let (mut engine, _) = engine_counting_guesses("Ayer comi ");
+    engine.on_completion(completion(""));
+    press(&mut engine, Key::Backspace);
+    engine.on_completion(completion(""));
+
+    let reaction = press_without_turn(&mut engine, Key::Char(' '));
+
+    assert_eq!(reaction, request_with_accent_fix("Ayer comí "));
+}
+
+#[test]
+fn turn_after_a_newer_key_asks_nothing() {
+    let (mut engine, _) = engine_counting_guesses("Ayer comi");
+    press_without_turn(&mut engine, Key::Char(' '));
+    press_without_turn(&mut engine, Key::Char('c'));
+
+    let request = engine.on_guess_turn();
+
+    assert_eq!(request, None);
+}
+
+#[test]
+fn completion_of_the_request_before_the_key_shows_nothing_while_the_guesses_wait() {
+    let (mut engine, _) = engine_counting_guesses("Ayer comi");
+    press_without_turn(&mut engine, Key::Char(' '));
+
+    let reaction = engine.on_completion(completion("con mis primos"));
+
+    assert_eq!(reaction, Reaction::Hide);
+}
+
+#[test]
+fn turn_after_the_completion_of_the_request_before_the_key_asks_for_the_accented_word() {
+    let (mut engine, _) = engine_counting_guesses("Ayer comi");
+    press_without_turn(&mut engine, Key::Char(' '));
+    engine.on_completion(completion("con mis primos"));
+
+    let request = engine.on_guess_turn().map(Reaction::Request);
+
+    assert_eq!(request, Some(request_with_accent_fix("Ayer comí ")));
 }
 
 #[test]

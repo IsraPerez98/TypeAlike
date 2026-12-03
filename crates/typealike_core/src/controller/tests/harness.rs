@@ -741,6 +741,12 @@ impl Harness {
         self.recorder.borrow().installs.clone()
     }
 
+    /// Gives the controller the turns that it asked for after the last key, as the platform does
+    /// after each event.
+    pub(super) fn give_turns_after_key(&mut self) {
+        self.deliver_answers();
+    }
+
     /// Gives the controller each delivery that the services sent since the last call.
     fn deliver_answers(&mut self) {
         let deliveries = mem::take(

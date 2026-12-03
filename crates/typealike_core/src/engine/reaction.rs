@@ -40,6 +40,11 @@ pub enum Reaction {
     /// Its completion goes to [`App::on_completion`](crate::app::App::on_completion). It replaces
     /// the requests that the runner did not answer yet.
     Request(InferenceRequest),
+    /// Let the key through, hide any ghost text, and give the turn after the key to
+    /// [`App::on_guess_turn`](crate::app::App::on_guess_turn), which returns the request. The
+    /// dictionary must first give new guesses for the request, which can take a long time, so the
+    /// key reaches the app before them.
+    RequestAfterKey,
 }
 
 /// What follows the text that Tab types: the rest of the suggestion, else what the text before the

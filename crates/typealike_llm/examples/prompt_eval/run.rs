@@ -303,7 +303,7 @@ impl Typing<'_> {
             bail!("case {} reads no screen text", self.case.id);
         }
         let start = Instant::now();
-        let reaction = app.on_key(self.last_key, Press::First, &self.field);
+        let reaction = press(&mut app, self.last_key, &self.field);
         let mut answer = self.complete(model, &mut app, reaction)?;
         if self.last_key == Key::Enter {
             let settled = Self::settle(model, &mut app, &self.typed_field, screen, Preparation::Skip)?;
@@ -389,7 +389,7 @@ impl Typing<'_> {
             } else {
                 Key::Char(character)
             };
-            if let Reaction::Request(_) = app.on_key(key, Press::First, &self.case.field(typed.clone())) {
+            if let Reaction::Request(_) = press(app, key, &self.case.field(typed.clone())) {
                 app.on_completion(Err(InferenceError::Superseded));
             }
             typed.push(character);
@@ -535,6 +535,15 @@ pub fn run_case(
     };
     let (_, warm) = typing.press_last_key(model, Preparation::Decode)?;
     Ok(CaseRun::of(case, cold, warm.millis, &accepted))
+}
+
+/// Presses `key` in `field`, and gives `app` the turn after the key when the key asks for one, as
+/// the controller does.
+fn press(app: &mut App, key: Key, field: &CaseField) -> Reaction {
+    match app.on_key(key, Press::First, field) {
+        Reaction::RequestAfterKey => app.on_guess_turn().map_or(Reaction::Hide, Reaction::Request),
+        reaction => reaction,
+    }
 }
 
 /// Whether a writer pauses after `typed`: after a line break, or after the space after the end of

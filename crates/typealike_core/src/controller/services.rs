@@ -49,8 +49,8 @@ pub struct Startup {
     pub tray: TrayPlace,
 }
 
-/// The answer of a service. The platform gives it back to the controller on the thread that runs
-/// the controller.
+/// The answer of a service, or a turn that the controller asked for. The platform gives it back to
+/// the controller on the thread that runs the controller, after the event that runs now.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Delivery {
     /// For the Models pane.
@@ -74,6 +74,9 @@ pub enum Delivery {
     ReleaseDownload(Result<DownloadedRelease, ReleaseDownloadFailed>),
     /// The entries of the earlier writing that [`WritingHistory::load`] read.
     History(Vec<HistoryEntry>),
+    /// The turn after a key whose request at the caret waits for new guesses of the dictionary,
+    /// so that the key reaches the app before the dictionary answers.
+    GuessTurn,
 }
 
 /// Takes a delivery from any thread to the thread that runs the controller, and gives it to

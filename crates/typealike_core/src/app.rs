@@ -777,6 +777,13 @@ impl App {
         self.engine.on_completion(result)
     }
 
+    /// Handles the turn after the key that returned [`Reaction::RequestAfterKey`]: returns the
+    /// request at the caret that waits, after the dictionary gave its guesses. `None` when no
+    /// request waits, because a later key or event replaced it.
+    pub fn on_guess_turn(&mut self) -> Option<InferenceRequest> {
+        self.engine.on_guess_turn()
+    }
+
     /// Returns the rule that hid the suggestion of the completion of the newest request, once.
     pub fn take_hiding_rule(&mut self) -> Option<HidingRule> {
         self.engine.take_hiding_rule()

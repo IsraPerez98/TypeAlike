@@ -13,6 +13,7 @@ pub use ghost_view::{Ghost, GhostPlacement, GhostView, WrappedLines};
 pub use services::{BackendChoice, Delivery, DeliverySink, Services, Startup};
 pub use shell::{CaretLook, CaretRead, FocusChange, Shell, Timer};
 
+use std::sync::Arc;
 use std::time::Duration;
 use std::{fmt, mem, slice};
 
@@ -146,6 +147,8 @@ pub struct Controller {
     recommendation_sink: InferenceEventSink,
     release_sink: ReleaseSink,
     download_sink: DownloadSink,
+    /// Gives the controller the turns that it asks for after an event.
+    deliver: DeliverySink,
     caret_wait: CaretWait,
     tab_hold: TabHold,
     /// The delay of the running [`Timer::StopUnload`], while a game or an app in full screen waits
@@ -255,6 +258,7 @@ impl Controller {
             recommendation_sink: delivering_sink(deliver, Delivery::Recommendation),
             release_sink: delivering_sink(deliver, Delivery::Release),
             download_sink: delivering_sink(deliver, Delivery::ReleaseDownload),
+            deliver: Arc::clone(deliver),
             caret_wait: CaretWait::default(),
             tab_hold: TabHold::default(),
             unload_delay: None,
@@ -852,6 +856,11 @@ impl Controller {
                 self.render_settings(shell);
             }
             Delivery::History(entries) => self.on_history_loaded(entries),
+            Delivery::GuessTurn => {
+                if let Some(request) = self.app.on_guess_turn() {
+                    self.request_suggestion(request, shell);
+                }
+            }
         }
     }
 
@@ -1129,6 +1138,11 @@ impl Controller {
             Reaction::Request(request) => {
                 self.hide_ghost(shell);
                 self.request_suggestion(request, shell);
+                Disposition::Pass
+            }
+            Reaction::RequestAfterKey => {
+                self.hide_ghost(shell);
+                (self.deliver)(Delivery::GuessTurn);
                 Disposition::Pass
             }
         }
