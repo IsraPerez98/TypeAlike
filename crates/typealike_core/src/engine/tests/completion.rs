@@ -637,6 +637,69 @@ fn completion_that_greets_the_writer_by_name_hides_after_notes_with_an_open_quot
     assert_eq!(reaction, Reaction::Hide);
 }
 
+fn writer_named(name: &str) -> Settings {
+    Settings {
+        writer_name: WriterName(name.to_owned()),
+        ..Settings::default()
+    }
+}
+
+#[test]
+fn lowercase_words_of_a_name_with_capitals_are_no_name_of_the_writer() {
+    let cases = [
+        ("Sara Novak (Sari for short)", "Thanks ", "for the notes."),
+        ("Ana de la Cruz", "Gracias ", "de nuevo."),
+        (
+            "Sara Novak (Sari for short)",
+            "I will send ",
+            "the report today. For",
+        ),
+        ("Ana de la Cruz", "Nos vemos ", "mañana. De"),
+    ];
+
+    let reactions = cases.map(|(name, context, text)| {
+        engine_waiting_with(&writer_named(name), context).on_completion(completion(text))
+    });
+
+    assert_eq!(reactions, cases.map(|(_, _, text)| show(text)));
+}
+
+#[test]
+fn capitalized_and_caseless_words_of_a_name_stay_names_of_the_writer() {
+    let cases = [
+        ("Sara Novak (Sari for short)", "Hi ", "Sari, see you soon"),
+        ("Ana de la Cruz", "Hola ", "Cruz, nos vemos"),
+        ("Mei Lin (美琳)", "Hi ", "美琳, see you soon"),
+    ];
+
+    let reactions = cases.map(|(name, context, text)| {
+        engine_waiting_with(&writer_named(name), context).on_completion(completion(text))
+    });
+
+    assert_eq!(reactions, cases.map(|_| Reaction::Hide));
+}
+
+#[test]
+fn name_without_capitals_keeps_its_words_outside_brackets() {
+    let mut engine = engine_waiting_with(&writer_named("sara novak (sari for short)"), "Hi ");
+
+    let reaction = engine.on_completion(completion("Sara, see you soon"));
+
+    assert_eq!(reaction, Reaction::Hide);
+}
+
+#[test]
+fn name_without_capitals_leaves_out_its_words_in_brackets() {
+    let cases = [("Thanks ", "for the notes."), ("Hi ", "Sari, see you soon")];
+
+    let reactions = cases.map(|(context, text)| {
+        engine_waiting_with(&writer_named("sara novak (sari for short)"), context)
+            .on_completion(completion(text))
+    });
+
+    assert_eq!(reactions, cases.map(|(_, text)| show(text)));
+}
+
 #[test]
 fn name_of_the_writer_shows_where_no_greeting_comes_before_it() {
     let cases = [

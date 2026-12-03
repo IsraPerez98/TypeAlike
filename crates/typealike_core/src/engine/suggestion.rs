@@ -53,6 +53,8 @@ const OPENING_QUOTE: char = '“';
 const CLOSING_QUOTE: char = '”';
 /// The brackets that open a note about a text, such as its translation, after the end of a sentence.
 const NOTE_BRACKETS: [char; 2] = ['(', '（'];
+/// The brackets that close a note.
+const NOTE_CLOSING_BRACKETS: [char; 2] = [')', '）'];
 
 /// The rule that hid a suggestion of the model. The names are the names of the checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,11 +335,51 @@ fn greets_the_writer(suggestion: &str, context: &str, preface: &Preface) -> bool
     let Some(name) = preface.writer_name() else {
         return false;
     };
-    let name_words = words(name).collect::<Vec<_>>();
+    let name_words = name_words(name);
     let text_words = words(&format!("{context}{suggestion}")).collect::<Vec<_>>();
     words(context).count() < 2
         && text_words.first().is_some_and(|word| !name_words.contains(word))
         && text_words.get(1).is_some_and(|word| name_words.contains(word))
+}
+
+/// Returns the words of `name`, the name of the writer, in lowercase, that can name the writer in a
+/// text. In a name with a capital letter, these are the words that start with a capital letter or
+/// with a letter of a script without case, so "de" in "Ana de la Cruz" and "for" in "Sara Novak (Sari
+/// for short)" are no names. In a name without capital letters, they are its words outside the
+/// [`NOTE_BRACKETS`].
+fn name_words(name: &str) -> Vec<String> {
+    let first_letter = |word: &str| word.chars().find(|character| character.is_alphabetic());
+    let all_words = word_spans(name)
+        .map(|(start, end)| &name[start..end])
+        .collect::<Vec<_>>();
+    let has_capital = all_words
+        .iter()
+        .any(|word| first_letter(word).is_some_and(char::is_uppercase));
+    if !has_capital {
+        return words(&outside_notes(name)).collect();
+    }
+    all_words
+        .into_iter()
+        .filter(|word| !first_letter(word).is_some_and(char::is_lowercase))
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Returns `text` without its notes in brackets, from one of the [`NOTE_BRACKETS`] up to one of
+/// the [`NOTE_CLOSING_BRACKETS`].
+fn outside_notes(text: &str) -> String {
+    let mut depth = 0_usize;
+    text.chars()
+        .filter(|character| {
+            if NOTE_BRACKETS.contains(character) {
+                depth += 1;
+            } else if NOTE_CLOSING_BRACKETS.contains(character) {
+                depth = depth.saturating_sub(1);
+                return false;
+            }
+            depth == 0
+        })
+        .collect()
 }
 
 /// Returns `suggestion` after `context` without the name of the writer of `preface` at its end,
@@ -354,7 +396,7 @@ pub(super) fn without_sign_off<'text>(
     let Some(name) = preface.writer_name() else {
         return suggestion;
     };
-    let name_words = words(name).collect::<Vec<_>>();
+    let name_words = name_words(name);
     let caret_line = context.rsplit('\n').next().unwrap_or_default();
     let line = format!("{caret_line}{suggestion}");
     let spans = word_spans(&line).collect::<Vec<_>>();
