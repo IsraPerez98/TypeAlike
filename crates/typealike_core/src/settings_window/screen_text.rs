@@ -4,7 +4,7 @@
 
 use crate::desktop::OcrAvailability;
 use crate::localization::Translations;
-use crate::settings::{PreviousAppText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
+use crate::settings::{HistoryAccess, PreviousAppText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
 use crate::settings_window::controls::replace_if_changed;
 use crate::settings_window::suggestion_places::app_list_link;
 use crate::settings_window::view::{
@@ -129,10 +129,11 @@ impl ScreenTextPane {
     }
 
     /// Returns the page that the pane shows now, with the texts of `translations`: the main
-    /// switch, the switch of the previous app while the main switch is on, a note that tells how to
-    /// give the permission when `ocr` needs it, and the link to the list of the apps.
+    /// switch, the switch of the previous app while the main switch and `history` are on, a note
+    /// that tells how to give the permission when `ocr` needs it, and the link to the list of the
+    /// apps.
     #[must_use]
-    pub fn page(&self, ocr: OcrAvailability, translations: &Translations) -> Page {
+    pub fn page(&self, ocr: OcrAvailability, history: HistoryAccess, translations: &Translations) -> Page {
         let is_allowed = self.settings.access == ScreenTextAccess::Allowed;
         let needs_permission = is_allowed && ocr == OcrAvailability::NotPermitted;
         let permission_note = needs_permission.then(|| {
@@ -153,7 +154,11 @@ impl ScreenTextPane {
             title: translations.text("screen-text-title"),
             icon: PageIcon::TextViewfinder,
             sections: [
-                Some(Section::new(screen_text_rows(&self.settings, translations))),
+                Some(Section::new(screen_text_rows(
+                    &self.settings,
+                    history,
+                    translations,
+                ))),
                 permission_note,
                 Some(link),
             ]
@@ -164,9 +169,15 @@ impl ScreenTextPane {
     }
 }
 
-/// Returns the switch of the screen text and, while it is on, the switch of the screen text of the
-/// previous app below it, with the texts of `translations`, for the pane and the setup.
-pub(crate) fn screen_text_rows(settings: &ScreenTextSettings, translations: &Translations) -> Vec<Row> {
+/// Returns the switch of the screen text and, while it and `history` are on, the switch of the
+/// screen text of the previous app below it, with the texts of `translations`, for the pane and the
+/// setup. The screen of the previous app goes only between apps that share their earlier writing,
+/// so its switch does nothing while the earlier writing is off.
+pub(crate) fn screen_text_rows(
+    settings: &ScreenTextSettings,
+    history: HistoryAccess,
+    translations: &Translations,
+) -> Vec<Row> {
     let is_allowed = settings.access == ScreenTextAccess::Allowed;
     let main_switch = Row::Switch(Switch {
         id: ControlId::new(SCREEN_TEXT),
@@ -176,7 +187,7 @@ pub(crate) fn screen_text_rows(settings: &ScreenTextSettings, translations: &Tra
         is_on: is_allowed,
         note: None,
     });
-    let previous_app = is_allowed.then(|| {
+    let previous_app = (is_allowed && history == HistoryAccess::On).then(|| {
         Row::Switch(Switch {
             id: ControlId::new(PREVIOUS_APP),
             icon: RowIcon::TwoWindows,
@@ -209,7 +220,7 @@ mod tests {
             vec![screen_text_app("com.apple.mail", "Mail", false)],
         );
 
-        let shown = pane.page(OcrAvailability::Ready, &english());
+        let shown = pane.page(OcrAvailability::Ready, HistoryAccess::On, &english());
 
         assert_eq!(
             shown,
@@ -251,7 +262,16 @@ mod tests {
     fn previous_app_switch_hides_while_the_screen_text_is_off() {
         let pane = pane_with(ScreenTextAccess::Denied, Vec::new());
 
-        let shown = pane.page(OcrAvailability::Ready, &english());
+        let shown = pane.page(OcrAvailability::Ready, HistoryAccess::On, &english());
+
+        assert_eq!(shown.row(PREVIOUS_APP), None);
+    }
+
+    #[test]
+    fn previous_app_switch_hides_while_earlier_writing_is_off() {
+        let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
+
+        let shown = pane.page(OcrAvailability::Ready, HistoryAccess::Off, &english());
 
         assert_eq!(shown.row(PREVIOUS_APP), None);
     }
@@ -263,7 +283,7 @@ mod tests {
             ..ScreenTextSettings::default()
         });
 
-        let shown = pane.page(OcrAvailability::Ready, &english());
+        let shown = pane.page(OcrAvailability::Ready, HistoryAccess::On, &english());
 
         assert!(matches!(
             shown.row(PREVIOUS_APP),
@@ -284,7 +304,9 @@ mod tests {
     fn page_follows_the_writing_rules() {
         let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
 
-        let texts = pane.page(OcrAvailability::NotPermitted, &english()).texts();
+        let texts = pane
+            .page(OcrAvailability::NotPermitted, HistoryAccess::On, &english())
+            .texts();
 
         assert_eq!(writing_rule_breaks(&texts), Vec::<String>::new());
     }
@@ -316,7 +338,7 @@ mod tests {
     fn page_tells_how_to_give_the_ocr_permission() {
         let pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
 
-        let shown = pane.page(OcrAvailability::NotPermitted, &english());
+        let shown = pane.page(OcrAvailability::NotPermitted, HistoryAccess::On, &english());
 
         assert_eq!(
             permission_notes(&shown),
@@ -338,9 +360,9 @@ mod tests {
         let off = pane_with(ScreenTextAccess::Denied, Vec::new());
 
         let pages = [
-            ready.page(OcrAvailability::Ready, &english()),
-            ready.page(OcrAvailability::Unsupported, &english()),
-            off.page(OcrAvailability::NotPermitted, &english()),
+            ready.page(OcrAvailability::Ready, HistoryAccess::On, &english()),
+            ready.page(OcrAvailability::Unsupported, HistoryAccess::On, &english()),
+            off.page(OcrAvailability::NotPermitted, HistoryAccess::On, &english()),
         ];
 
         assert!(pages.iter().all(|page| permission_notes(page).is_empty()));

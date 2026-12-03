@@ -1427,7 +1427,11 @@ impl Controller {
             general.about_you_page(translations),
             self.personalization.page(translations),
             self.screen_text
-                .page(desktop.ocr_availability(), translations)
+                .page(
+                    desktop.ocr_availability(),
+                    self.personalization.settings().history,
+                    translations,
+                )
                 .with_first_section(general.copied_text_section(translations)),
             self.energy_saving
                 .page(self.app.energy_saver(), translations)

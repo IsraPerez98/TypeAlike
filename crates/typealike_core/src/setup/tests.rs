@@ -3,6 +3,7 @@
 use super::*;
 use crate::hub::{ByteSize, HubError, HubEvent, SizedFile};
 use crate::inference::{Backend, InferenceError};
+use crate::settings::PreviousAppText;
 use crate::settings::{Autostart, Settings, SpellingSettings, TypoFix, TypoRule};
 use crate::settings_window::general::TYPO_FIX;
 use crate::settings_window::languages::{LanguageChoice, OsLanguages};
@@ -1187,7 +1188,7 @@ fn about_step_shows_only_the_name_and_the_notes() {
 #[test]
 fn sources_step_shows_what_suggestions_can_use() {
     let mut fixture = Fixture::new();
-    fixture.personalization.history = HistoryAccess::Off;
+    fixture.screen_text.previous_app = PreviousAppText::Off;
 
     let view = fixture.view(&flow_at(SetupStep::Sources));
 
@@ -1204,10 +1205,10 @@ fn sources_step_shows_what_suggestions_can_use() {
             "Choose what suggestions can use",
             None,
             vec![
-                (HISTORY, false),
+                (HISTORY, true),
                 (CLIPBOARD, true),
                 (SCREEN_TEXT, true),
-                (PREVIOUS_APP, true)
+                (PREVIOUS_APP, false)
             ]
         )
     );
@@ -1228,6 +1229,26 @@ fn sources_step_hides_the_previous_app_switch_while_the_screen_text_is_off() {
         })
         .collect();
     assert_eq!(switch_ids, vec![HISTORY, CLIPBOARD, SCREEN_TEXT]);
+}
+
+#[test]
+fn sources_step_hides_the_previous_app_switch_while_earlier_writing_is_off() {
+    let mut fixture = Fixture::new();
+    fixture.personalization.history = HistoryAccess::Off;
+
+    let view = fixture.view(&flow_at(SetupStep::Sources));
+
+    let switches: Vec<(&str, bool)> = rows(&view)
+        .into_iter()
+        .filter_map(|row| match row {
+            Row::Switch(switch) => Some((switch.id.as_str(), switch.is_on)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        switches,
+        vec![(HISTORY, false), (CLIPBOARD, true), (SCREEN_TEXT, true)]
+    );
 }
 
 #[test]
