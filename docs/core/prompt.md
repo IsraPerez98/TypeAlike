@@ -34,6 +34,10 @@ The examples of the earlier writing are in `docs/core/earlier-writing.md`. The f
 
 These changes of the prompt did not ship:
 
+- A check of the relevance of the copy, as in Cotabby: a recent copy stays only when it shares a word of at least 3 letters or digits with the text of the field, or when the field has no such word. Measured with Gemma 4 E4B (Metal, 2026-12-03, `--name "Sara Novak"`) on `recall.jsonl`, it harmed 3 `use` cases and helped 1 `ignore` case (sign test p = 0.625).
+  - In the harmed cases, the writer refers to a copy that shares no word with the field: "buy the " before the copied product, "an appointment with " before the copied name, and "call the plumber at " before the copied number. Without the copy, the model made up a name or a number.
+  - 8 of the 9 `ignore-clip` cases already gave the right word with the copy, so the check had little to gain there. The check failed on the `use` cases, so it got no run on `leaks.jsonl`.
+  - A word of a script without spaces between words, such as Chinese, would also never match, because the whole run of characters is one word.
 - A line with the region of each spelling language. On `regional.jsonl`, it helped 51 cases and harmed 22, but for an en-GB writer it made more leaks and harmed the general sets.
 - Three changes of the frame, measured on the 34 `start-` and `clip-` cases of `leaks.jsonl` (Gemma 4 E4B, `--name "Sara Novak" --notes TEXT --word-choice medium`, the first key as the start of the session, the long length without the sentence stop and the character replay). With the frame before them, the model wrote a clipboard echo in 2 cases and a note in brackets after the end of a sentence in 1 case.
   - The clipboard label "Clipboard: " gave echoes in 5 cases.
