@@ -223,6 +223,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - Each language that macOS 27 can check has an entry of `WRITING_LANGUAGES`, or uses the main entry of its language (`en_NZ` uses English (United States)). Thus the user can pick it, and it is in the list of the user's languages when it is a language of Language & Region. Only Najdi Arabic (`ars`) has no entry.
 - A start of a word (`is_word_start`) is a known word, else a word that `completionsForPartialWordRange` gives in a language (it also gives "después" for "despues").
 - The guesses of a word (`guesses`) are the words that `guessesForWordRange` gives in each language.
+  - Core asks for the guesses of a typed word after the key, on the main queue (`Delivery::GuessTurn`). Thus the space reaches the app before `guessesForWordRange` runs (`docs/core/suggestions.md`).
 - When the controller opens the dictionaries, `SpellingDictionary::with_languages` also puts a warm-up on the main queue: one check of a text that no dictionary knows (`WARM_UP_TEXT`) in each language. It runs on the first free pass of the run loop after the start, never inside a key. The first check after a start can take almost a second while macOS starts its spelling service and loads the dictionaries, and without the warm-up a key waited for it.
   - `NSSpellChecker` stays on the main thread.
   - With the spelling service already running, the first check of a word took 0.6 ms and the next one 0.2 ms (English and Spanish, macOS 27).
@@ -316,7 +317,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - `threads` counts the threads of the process, and `uptime_s` the seconds since the start.
     - The other fields count the items that core keeps in memory (`Controller::kept_items`): `history_entries`, `history_words`, `dictionary_answers`, `shown_suggestions` and `conversation_lines`. A count that grows without end shows a leak.
   - `operation times`: each minute, one record for each operation that ran in that minute, with `count`, `total_ms`, `max_ms` and `window_s`, the seconds since the records before. An operation that did not run gets no record. The clock (`OperationClock`) measures only while the suggestion log is on. The operations:
-    - `KeyDown`: the whole time of a key down in the event tap, with all the work for the key, such as the reads, the draw and the dictionary questions. The app gets the key only after it.
+    - `KeyDown`: the whole time of a key down in the event tap, with all the work for the key, such as the reads, the draw and the checks of words. The app gets the key only after it. The guesses of a new typed word come after the key (`docs/core/suggestions.md`), so their `WordGuesses` is not in `KeyDown`.
     - `OtherInput`: a key up, a click or a scroll in the event tap.
     - `FieldRead`: the read of the focused field and its app through Accessibility.
     - `WindowWalk`: the read of the whole tree of the focused window, which wakes the text area of Word, once for each window. Each later call for the same window ends at once.

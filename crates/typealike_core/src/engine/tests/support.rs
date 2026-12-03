@@ -91,8 +91,13 @@ impl Desktop for FakeDesktop {
     }
 }
 
+/// Presses `key`. When the key asks for the turn after it, the engine gets that turn, as on the
+/// platform, and this returns the reaction of the turn.
 pub(super) fn press(engine: &mut Engine, key: Key) -> Reaction {
-    engine.on_key(key, Press::First, &FakeDesktop::default())
+    match engine.on_key(key, Press::First, &FakeDesktop::default()) {
+        Reaction::RequestAfterKey => engine.on_guess_turn().map_or(Reaction::Hide, Reaction::Request),
+        reaction => reaction,
+    }
 }
 
 /// Returns the limits of the text before the caret with the default settings, on the CPU.

@@ -148,19 +148,39 @@ impl Dictionary {
     /// the typed letters of its last word, when they check these letters and none of them knows
     /// them. The language counts as for [`Dictionary::knows_typed_word`].
     fn guesses_for_typed_word(&mut self, text_before: &str) -> Vec<String> {
-        let Some(letters) = typed_letters(text_before) else {
+        let Some((letters, languages)) = self.guessing_languages(text_before) else {
             return Vec::new();
         };
-        let mut languages = self
-            .languages_of_typed_word(text_before, letters)
-            .collect::<Vec<_>>();
-        if languages.iter_mut().any(|language| language.knows(letters)) {
-            return Vec::new();
-        }
         languages
             .into_iter()
             .flat_map(|language| language.guesses(letters))
             .collect()
+    }
+
+    /// Whether [`Dictionary::guesses_for_typed_word`] asks a dictionary for guesses that it did not
+    /// give yet.
+    fn asks_new_guesses(&mut self, text_before: &str) -> bool {
+        self.guessing_languages(text_before)
+            .is_some_and(|(letters, languages)| {
+                languages
+                    .iter()
+                    .any(|language| !language.guesses.contains_key(letters))
+            })
+    }
+
+    /// Returns the typed letters of the last word of `text_before` and the dictionaries of its
+    /// language that offer guesses for them, as [`Dictionary::guesses_for_typed_word`] tells.
+    /// `None` when they do not check these letters, or when one of them knows them.
+    fn guessing_languages<'text>(
+        &mut self,
+        text_before: &'text str,
+    ) -> Option<(&'text str, Vec<&mut LanguageDictionary>)> {
+        let letters = typed_letters(text_before)?;
+        let mut languages = self
+            .languages_of_typed_word(text_before, letters)
+            .collect::<Vec<_>>();
+        let is_known = languages.iter_mut().any(|language| language.knows(letters));
+        (!is_known).then_some((letters, languages))
     }
 
     /// Returns the dictionaries that fit the language of `text_before` for its typed `letters`, as
@@ -268,6 +288,26 @@ pub(super) enum DictionaryFix {
 /// that differs from it only in the marks on its letters ([`accented_guess`]). The typed and the
 /// fixed text of the fix end with that space and its sign.
 pub(super) fn accent_fix(dictionary: &mut Dictionary, text_before: &str) -> Option<Correction> {
+    let (before_space, after_word) = split_at_typed_space(text_before)?;
+    let word = before_space.rsplit(char::is_whitespace).next()?;
+    let fixed = accented_guess(word, &dictionary.guesses_for_typed_word(before_space))?;
+    Some(Correction {
+        typed: format!("{word}{after_word}"),
+        fixed: format!("{fixed}{after_word}"),
+    })
+}
+
+/// Whether [`accent_fix`] for `text_before` asks the dictionary for guesses that it did not give
+/// yet, which can take a long time.
+pub(super) fn accent_fix_asks_new_guesses(dictionary: &mut Dictionary, text_before: &str) -> bool {
+    split_at_typed_space(text_before)
+        .is_some_and(|(before_space, _)| dictionary.asks_new_guesses(before_space))
+}
+
+/// Splits `text_before` before the space that the user typed at its end, with one of
+/// `, ; : ! ?` before that space or none, when one checked word comes before them. `None` for
+/// another end.
+fn split_at_typed_space(text_before: &str) -> Option<(&str, &str)> {
     let after_word = delimiter_at_end(text_before);
     let is_one_delimiter = match after_word.as_bytes() {
         [b' '] => true,
@@ -279,14 +319,9 @@ pub(super) fn accent_fix(dictionary: &mut Dictionary, text_before: &str) -> Opti
     }
     let before_space = &text_before[..text_before.len() - after_word.len()];
     let word = before_space.rsplit(char::is_whitespace).next()?;
-    if !checked_words(word).eq([word]) {
-        return None;
-    }
-    let fixed = accented_guess(word, &dictionary.guesses_for_typed_word(before_space))?;
-    Some(Correction {
-        typed: format!("{word}{after_word}"),
-        fixed: format!("{fixed}{after_word}"),
-    })
+    checked_words(word)
+        .eq([word])
+        .then_some((before_space, after_word))
 }
 
 /// Returns the guesses of the dictionaries of the language of `text_before` for the typed letters

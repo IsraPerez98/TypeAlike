@@ -14,11 +14,21 @@ use crate::prompt;
 
 use super::offer::{KnownWord, Offer};
 use super::session::Session;
-use super::spelling::{DictionaryFix, accent_fix};
+use super::spelling::{DictionaryFix, accent_fix, accent_fix_asks_new_guesses};
 use super::suggestion::through_finished_word;
 use super::{Engine, Reaction};
 
 const PREPARATION_TOKENS: TokenCount = TokenCount(0);
+
+/// When a request asks the dictionary for guesses that it did not give yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GuessTime {
+    /// In the event that makes the request.
+    Now,
+    /// In the turn after the key that makes the request, so that the key reaches the app first.
+    AfterKey,
+}
+
 /// How many times more tokens a suggestion inside a line can add. There the end that fits the text
 /// after the caret ends the suggestion, so a sentence that the writer inserts can finish.
 const INSIDE_LINE_TOKEN_FACTOR: u32 = 2;
@@ -59,7 +69,7 @@ impl Engine {
     /// [`suggest_when_due`](Self::suggest_when_due).
     pub(super) fn suggest_after(&mut self, press: Press) -> Reaction {
         match press {
-            Press::First => self.suggest(),
+            Press::First => self.suggest_with(GuessTime::AfterKey),
             Press::Repeat => {
                 self.is_suggestion_due = true;
                 self.dismiss()
@@ -77,6 +87,12 @@ impl Engine {
     /// Shows the rest of a suggestion that showed in the session, else the rest of a phrase that
     /// the writer repeats, else requests a completion. A paused field gets nothing.
     pub(super) fn suggest(&mut self) -> Reaction {
+        self.suggest_with(GuessTime::Now)
+    }
+
+    /// Suggests as [`Engine::suggest`] does, and asks the dictionary for new guesses at
+    /// `guess_time`.
+    fn suggest_with(&mut self, guess_time: GuessTime) -> Reaction {
         self.is_suggestion_due = false;
         if self.is_field_paused {
             return self.dismiss();
@@ -84,19 +100,38 @@ impl Engine {
         if let Some(rest) = self.rest_of_shown_suggestion().or_else(|| self.repeated_phrase()) {
             return self.show(rest);
         }
-        self.request_at_caret()
+        self.request_at_caret(guess_time)
     }
 
     /// Requests the suggestion for the text before the caret again, for when the preface of the
     /// session changed after the request of the suggestion that runs or shows.
     pub(crate) fn request_again(&mut self) -> Reaction {
-        self.request_at_caret()
+        self.request_at_caret(GuessTime::Now)
     }
 
-    /// Requests a completion of the text before the caret with the typo checks that it needs.
-    fn request_at_caret(&mut self) -> Reaction {
+    /// Returns the request at the caret that waits for the turn after the key
+    /// ([`Reaction::RequestAfterKey`]), and asks the dictionary for its guesses. `None` when no
+    /// request waits, because a later key or event replaced it, or when the field gives no prompt.
+    pub(crate) fn on_guess_turn(&mut self) -> Option<InferenceRequest> {
+        if !matches!(self.offer, Offer::Waiting) {
+            return None;
+        }
+        match self.request_at_caret(GuessTime::Now) {
+            Reaction::Request(request) => Some(request),
+            _ => None,
+        }
+    }
+
+    /// Requests a completion of the text before the caret with the typo checks that it needs. When
+    /// the request needs new guesses of the dictionary and they come `AfterKey`, the request waits
+    /// for the turn after the key.
+    fn request_at_caret(&mut self, guess_time: GuessTime) -> Reaction {
         let typo_check = self.typo_check_at_caret();
         let finished_word_fix = self.finished_word_fix_at_caret();
+        if guess_time == GuessTime::AfterKey && self.asks_new_guesses_at_caret(typo_check) {
+            self.offer = Offer::Waiting;
+            return Reaction::RequestAfterKey;
+        }
         self.request_completion(typo_check, finished_word_fix)
     }
 
@@ -217,6 +252,18 @@ impl Engine {
         };
         let session = self.session.as_ref()?;
         accent_fix(self.dictionary.as_mut()?, &session.text_before)
+    }
+
+    /// Whether [`Engine::accent_fix_at_caret`] with `typo_check` asks the dictionary for guesses
+    /// that it did not give yet.
+    fn asks_new_guesses_at_caret(&mut self, typo_check: TypoCheck) -> bool {
+        let TypoCheck::Fix(_) = typo_check else {
+            return false;
+        };
+        let (Some(dictionary), Some(session)) = (self.dictionary.as_mut(), self.session.as_ref()) else {
+            return false;
+        };
+        accent_fix_asks_new_guesses(dictionary, &session.text_before)
     }
 
     /// The most tokens and the cut of the tail of a suggestion before `line_after`, the text after

@@ -16,6 +16,9 @@ use super::{Engine, HidingRule, Reaction, WordFix};
 pub(super) enum Offer {
     #[default]
     Idle,
+    /// The request at the caret waits for the turn after the key ([`Engine::on_guess_turn`]),
+    /// because the dictionary must give new guesses for it first.
+    Waiting,
     /// The completion of the newest request runs, and its parts grow the ghost text.
     Growing {
         /// The text that the user typed or accepted after the request, which continues `added`.
@@ -62,7 +65,7 @@ impl Offer {
     /// Returns the ghost text, which is empty when none shows.
     pub(super) fn shown(&self) -> &str {
         match self {
-            Self::Idle | Self::Fix(_) => "",
+            Self::Idle | Self::Waiting | Self::Fix(_) => "",
             Self::Growing { shown, .. } | Self::Shown(shown) => shown,
         }
     }
@@ -75,7 +78,7 @@ impl Offer {
                 typed.push_str(taken);
                 rest.clone_into(shown);
             }
-            Self::Idle | Self::Shown(_) | Self::Fix(_) => {
+            Self::Idle | Self::Waiting | Self::Shown(_) | Self::Fix(_) => {
                 *self = if rest.is_empty() {
                     Self::Idle
                 } else {
@@ -114,6 +117,7 @@ impl Offer {
         match self {
             Self::Growing { shown, .. } | Self::Shown(shown) if !shown.is_empty() => Self::Shown(shown),
             Self::Fix(fix) => Self::Fix(fix),
+            Self::Waiting => Self::Waiting,
             Self::Idle | Self::Growing { .. } | Self::Shown(_) => Self::Idle,
         }
     }
@@ -121,14 +125,15 @@ impl Offer {
 
 impl Engine {
     /// Handles the completion of the oldest [`Reaction::Request`] that has no completion yet.
-    /// Only the completion of the newest request can show. When the user typed or accepted text
-    /// after the newest request and its completion gives no ghost text after that text, it returns
-    /// what a typed key gets, because the completion ended before the text that the user waits
-    /// for. A failed completion gets nothing.
+    /// Only the completion of the newest request can show, and none while a request waits for the
+    /// turn after the key. When the user typed or accepted text after the newest request and its
+    /// completion gives no ghost text after that text, it returns what a typed key gets, because
+    /// the completion ended before the text that the user waits for. A failed completion gets
+    /// nothing.
     pub(crate) fn on_completion(&mut self, result: Result<Completion, InferenceError>) -> Reaction {
         self.unanswered_requests = self.unanswered_requests.saturating_sub(1);
         self.hiding_rule = None;
-        if self.unanswered_requests > 0 {
+        if self.unanswered_requests > 0 || matches!(self.offer, Offer::Waiting) {
             return self.offer.reaction();
         }
         if result.is_ok() {
