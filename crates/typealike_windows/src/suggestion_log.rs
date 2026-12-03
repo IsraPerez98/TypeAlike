@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use typealike_core::SUGGESTION_LOG_TARGET;
-use typealike_core::controller::{Ghost, GhostView};
+use typealike_core::controller::{Ghost, GhostAtKey, GhostView};
 use typealike_core::desktop::{ScreenRead, ScreenSource};
 use typealike_core::engine::HidingRule;
 
@@ -60,6 +60,32 @@ pub(crate) fn ghost(view: &GhostView) {
             "showed a fix"
         ),
     }
+}
+
+/// Writes the ghost text of `view` that a redraw kept after the keys, with its taken part clear.
+pub(crate) fn redrawn_ghost(view: &GhostView) {
+    let taken_part = view.taken_part.as_str();
+    match &view.ghost {
+        Ghost::Text(text) => tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            text = text.as_str(),
+            taken_part,
+            "redrew the ghost text"
+        ),
+        Ghost::Fix(fix) => tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            typo = fix.typo.as_str(),
+            word = fix.word.as_str(),
+            rest = fix.rest.as_str(),
+            taken_part,
+            "redrew a fix"
+        ),
+    }
+}
+
+/// Writes a Tab that went to the app, with the `ghost` text that showed when the Tab came.
+pub(crate) fn passed_tab(ghost: GhostAtKey) {
+    tracing::info!(target: SUGGESTION_LOG_TARGET, ghost_at_key = ?ghost, "Tab went to the app");
 }
 
 /// Writes the `rule` that hid the suggestion of the newest completion.

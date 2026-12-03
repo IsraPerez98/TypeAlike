@@ -11,7 +11,7 @@ mod tab_hold;
 
 pub use ghost_view::{Ghost, GhostPlacement, GhostView, WrappedLines};
 pub use services::{BackendChoice, Delivery, DeliverySink, Services, Startup};
-pub use shell::{CaretLook, CaretRead, FocusChange, Shell, Timer};
+pub use shell::{CaretLook, CaretRead, FocusChange, GhostAtKey, Shell, Timer};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -386,6 +386,7 @@ impl Controller {
     /// suggestion can still come and does not show yet. A key that the OS repeats while the user
     /// holds it gets no suggestion until the input settles.
     pub fn on_key_down(&mut self, key: Option<Key>, press: Press, shell: &mut dyn Shell) -> Disposition {
+        let ghost_at_key = GhostAtKey::of(shell);
         self.refresh_focus(shell);
         let Some(key) = key else {
             return Disposition::Pass;
@@ -400,6 +401,9 @@ impl Controller {
             self.app.on_key(key, press, &*shell)
         };
         let disposition = self.apply(reaction, shell);
+        if key == Key::Tab && disposition == Disposition::Pass {
+            shell.record_passed_tab(ghost_at_key);
+        }
         self.render_badge_after_caret_settles(shell);
         let read = self.app.start_session_screen_read();
         self.do_settled_work(read, shell);

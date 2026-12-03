@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use objc2_application_services::AXUIElement;
 use tracing::Span;
-use typealike_core::controller::{Delivery, Ghost, GhostView};
+use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView};
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
 use typealike_core::engine::HidingRule;
 use typealike_core::inference::InferenceEvent;
@@ -128,6 +128,12 @@ pub(crate) struct ShellRecords {
     screen_read: Option<ScreenReadId>,
     /// The time of the last key down that no ghost text showed after yet.
     key_down: Option<Instant>,
+    /// The time of the last key down, also after a ghost text showed.
+    last_key_down: Option<Instant>,
+    /// Where the ghost text shows after the last draw or hide.
+    drawn: Drawn,
+    /// The time when the last ghost text that showed hid.
+    ghost_hidden_at: Option<Instant>,
 }
 
 impl Default for ShellRecords {
@@ -136,6 +142,9 @@ impl Default for ShellRecords {
             completion: Span::none(),
             screen_read: None,
             key_down: None,
+            last_key_down: None,
+            drawn: Drawn::Nothing,
+            ghost_hidden_at: None,
         }
     }
 }
@@ -155,7 +164,19 @@ impl ShellRecords {
 
     /// Notes a key down, so that the next ghost text that shows tells the time since it.
     pub(crate) fn note_key_down(&mut self) {
-        self.key_down = Some(Instant::now());
+        let now = Instant::now();
+        self.key_down = Some(now);
+        self.last_key_down = Some(now);
+    }
+
+    /// Notes where the ghost text shows after a draw or a hide, so that a Tab that goes to the app
+    /// tells the time since the last ghost text hid.
+    pub(crate) fn note_drawn(&mut self, drawn: Drawn) {
+        let was_shown = !matches!(self.drawn, Drawn::Nothing);
+        if was_shown && matches!(drawn, Drawn::Nothing) {
+            self.ghost_hidden_at = Some(Instant::now());
+        }
+        self.drawn = drawn;
     }
 
     /// Writes the ghost text of `view`, and where it shows after the draw. The first ghost text
@@ -209,6 +230,53 @@ impl ShellRecords {
                 "showed a fix"
             ),
         }
+    }
+
+    /// Writes the ghost text of `view` that a redraw kept after the keys, with its taken part
+    /// clear, where it shows after the draw, and the time since the last key down.
+    pub(crate) fn redrawn_ghost(&self, view: &GhostView, drawn: Drawn) {
+        let key_to_redraw_ms = self
+            .last_key_down
+            .map(|key_down| key_down.elapsed().as_secs_f64() * 1000.0);
+        let taken_part = view.taken_part.as_str();
+        let drawn = tracing::field::debug(drawn);
+        match &view.ghost {
+            Ghost::Text(text) => tracing::info!(
+                target: SUGGESTION_LOG_TARGET,
+                parent: &self.completion,
+                text = text.as_str(),
+                taken_part,
+                drawn,
+                key_to_redraw_ms,
+                "redrew the ghost text"
+            ),
+            Ghost::Fix(fix) => tracing::info!(
+                target: SUGGESTION_LOG_TARGET,
+                parent: &self.completion,
+                typo = fix.typo.as_str(),
+                word = fix.word.as_str(),
+                rest = fix.rest.as_str(),
+                taken_part,
+                drawn,
+                key_to_redraw_ms,
+                "redrew a fix"
+            ),
+        }
+    }
+
+    /// Writes a Tab that went to the app, with the `ghost` text that showed when the Tab came and
+    /// the time since the last ghost text hid.
+    pub(crate) fn passed_tab(&self, ghost: GhostAtKey) {
+        let since_ghost_hid_ms = self
+            .ghost_hidden_at
+            .map(|hidden_at| hidden_at.elapsed().as_secs_f64() * 1000.0);
+        tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            parent: &self.completion,
+            ghost_at_key = ?ghost,
+            since_ghost_hid_ms,
+            "Tab went to the app"
+        );
     }
 
     /// Writes the `rule` that hid the suggestion of the newest completion.
@@ -298,6 +366,36 @@ mod tests {
         assert_eq!(
             (is_waiting_after_nothing, records.key_down.is_some()),
             (true, false)
+        );
+    }
+
+    #[test]
+    fn redraw_keeps_the_key_time_for_the_next_ghost_text() {
+        let mut records = ShellRecords::default();
+        let view = GhostView::new(
+            Ghost::Text(" soon".to_owned()),
+            "See you",
+            GhostPlacement::AfterCaret,
+        );
+
+        records.note_key_down();
+        records.redrawn_ghost(&view, Drawn::Overlay);
+
+        assert!(records.key_down.is_some());
+    }
+
+    #[test]
+    fn only_the_hide_of_a_shown_ghost_text_notes_its_time() {
+        let mut records = ShellRecords::default();
+
+        records.note_drawn(Drawn::Nothing);
+        let is_noted_without_ghost_text = records.ghost_hidden_at.is_some();
+        records.note_drawn(Drawn::Overlay);
+        records.note_drawn(Drawn::Nothing);
+
+        assert_eq!(
+            (is_noted_without_ghost_text, records.ghost_hidden_at.is_some()),
+            (false, true)
         );
     }
 }

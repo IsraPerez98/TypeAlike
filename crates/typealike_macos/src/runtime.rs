@@ -684,9 +684,12 @@ impl Shell for AppKitShell {
         let clock = self.clock.clone();
         clock.time(Operation::GhostDraw, || self.draw_at_caret(ghost, badge));
         #[cfg(feature = "suggestion-log")]
-        if let Some(view) = ghost {
+        {
             let drawn = crate::suggestion_log::Drawn::of(&self.overlay, &self.mirror);
-            self.records.ghost(view, drawn);
+            self.records.note_drawn(drawn);
+            if let Some(view) = ghost {
+                self.records.ghost(view, drawn);
+            }
         }
     }
 
@@ -698,16 +701,29 @@ impl Shell for AppKitShell {
         };
         let clock = self.clock.clone();
         clock.time(Operation::GhostDraw, || self.show_at_caret(ghost, caret));
+        #[cfg(feature = "suggestion-log")]
+        {
+            let drawn = crate::suggestion_log::Drawn::of(&self.overlay, &self.mirror);
+            self.records.note_drawn(drawn);
+            self.records.redrawn_ghost(ghost, drawn);
+        }
     }
 
     fn hide_ghost(&mut self) {
         self.overlay.hide();
         self.mirror.hide();
+        #[cfg(feature = "suggestion-log")]
+        self.records.note_drawn(crate::suggestion_log::Drawn::Nothing);
     }
 
     #[cfg(feature = "suggestion-log")]
     fn record_hidden_suggestion(&mut self, rule: typealike_core::engine::HidingRule) {
         self.records.hidden_suggestion(rule);
+    }
+
+    #[cfg(feature = "suggestion-log")]
+    fn record_passed_tab(&mut self, ghost: typealike_core::controller::GhostAtKey) {
+        self.records.passed_tab(ghost);
     }
 
     fn hide_badge(&mut self) {

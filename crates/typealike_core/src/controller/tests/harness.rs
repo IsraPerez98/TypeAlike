@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use crate::app::{BadgeView, TrayCommand, TrayView};
 use crate::controller::{
-    BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange, Ghost, GhostView,
-    MAX_CARET_MOVE_CHECKS, Services, Shell, Startup, Timer,
+    BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange, Ghost, GhostAtKey,
+    GhostView, MAX_CARET_MOVE_CHECKS, Services, Shell, Startup, Timer,
 };
 use crate::desktop::{
     CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity, OcrAvailability,
@@ -60,6 +60,7 @@ pub(super) enum Call {
     },
     HideGhost,
     HiddenSuggestion(HidingRule),
+    PassedTab(GhostAtKey),
     HideBadge,
     ReplaceText(usize, String),
     StartTimer(Timer, Duration),
@@ -184,6 +185,10 @@ impl Shell for FakeShell {
 
     fn record_hidden_suggestion(&mut self, rule: HidingRule) {
         self.calls.push(Call::HiddenSuggestion(rule));
+    }
+
+    fn record_passed_tab(&mut self, ghost: GhostAtKey) {
+        self.calls.push(Call::PassedTab(ghost));
     }
 
     fn hide_badge(&mut self) {
