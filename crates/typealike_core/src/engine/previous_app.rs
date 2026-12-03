@@ -1,9 +1,12 @@
 //! Keeps the newest screen text of the apps where the user was, so that a session in another app
-//! can show the screen of the app that the user used just before.
+//! can show the screen of the app that the user used just before. When it keeps no read of that
+//! app, a session can read the window of that app once.
 
 use std::time::Duration;
 
-use crate::desktop::{Desktop, Field, Surroundings, Timestamp};
+use crate::desktop::{
+    AppWindow, Desktop, Field, ScreenRead, ScreenReadId, ScreenText, Surroundings, Timestamp,
+};
 use crate::inference::TokenCount;
 use crate::place;
 use crate::private_window;
@@ -25,15 +28,71 @@ struct AppScreen {
     read_at: Timestamp,
 }
 
+/// An app that had the focus, from the settles of the input in it.
+struct FocusedApp {
+    app_id: String,
+    app_name: Option<String>,
+    /// The first settle of the input in the app since the focus came to it.
+    since: Timestamp,
+    /// Whether the focused window of the app was a private window at the last settle.
+    is_private_window: bool,
+    /// Whether the user typed a secret in the app, as in a sign-in window.
+    has_secret: bool,
+    /// Whether a session in the next app asked for a read of the window of the app.
+    is_read_asked: bool,
+}
+
+/// A read of the window of an app that does not have the focus, which waits for its answer.
+struct AppWindowWait {
+    id: ScreenReadId,
+    app_id: String,
+    app_name: Option<String>,
+}
+
 /// The newest screen read of the app where the user was last, and the newest one of the app before
-/// it. A focus change in the same app, such as a click, keeps them.
+/// it, with the app that has the focus and the app before it. A focus change in the same app, such
+/// as a click, keeps them.
 #[derive(Default)]
 pub(super) struct AppScreens {
     newest: Option<AppScreen>,
     before: Option<AppScreen>,
+    focused: Option<FocusedApp>,
+    left: Option<FocusedApp>,
+    window_read: Option<AppWindowWait>,
 }
 
 impl AppScreens {
+    /// Notes that `app_id` has the focus at `now`. Another app before it becomes the app that the
+    /// user left.
+    fn note_focus(
+        &mut self,
+        app_id: String,
+        app_name: Option<String>,
+        now: Timestamp,
+        is_private_window: bool,
+    ) {
+        if let Some(focused) = self.focused.as_mut().filter(|focused| focused.app_id == app_id) {
+            focused.is_private_window = is_private_window;
+            return;
+        }
+        self.left = self.focused.replace(FocusedApp {
+            app_id,
+            app_name,
+            since: now,
+            is_private_window,
+            has_secret: false,
+            is_read_asked: false,
+        });
+    }
+
+    /// Whether a kept read of `app` came after the focus came to it.
+    fn has_read_since_focus(&self, app: &FocusedApp) -> bool {
+        [&self.newest, &self.before]
+            .into_iter()
+            .flatten()
+            .any(|screen| screen.app_id == app.app_id && screen.read_at >= app.since)
+    }
+
     /// Keeps `screen` as the newest read. The newest read of another app becomes the read before.
     fn keep(&mut self, screen: AppScreen) {
         if self
@@ -46,9 +105,14 @@ impl AppScreens {
         self.newest = Some(screen);
     }
 
+    /// Forgets the reads of `app_id`, and keeps the reads of its window off until the focus leaves
+    /// it and comes back.
     fn forget_app(&mut self, app_id: &str) {
         self.newest.take_if(|screen| screen.app_id == app_id);
         self.before.take_if(|screen| screen.app_id == app_id);
+        if let Some(focused) = self.focused.as_mut().filter(|focused| focused.app_id == app_id) {
+            focused.has_secret = true;
+        }
     }
 
     pub(super) fn forget(&mut self) {
@@ -82,29 +146,111 @@ impl Engine {
         if is_hidden_place || !self.screen_text.allows_previous_app(&app_id) {
             return;
         }
-        let nearby = screen::nearby_lines(
-            text,
-            FieldContent::Hidden { typed: "" },
-            PREVIOUS_SCREEN_TOKENS,
-            LineScope::of(&surroundings),
-        );
-        let lines = nearby.above.into_iter().chain(nearby.below).collect::<Vec<_>>();
+        let lines = lines_near_field(text, LineScope::of(&surroundings));
         self.app_screens.keep(AppScreen {
             app_id,
             screen: PreviousScreen {
                 app_name: surroundings.app_name,
-                lines: lines.join("\n"),
+                lines,
             },
             read_at,
         });
     }
 
+    /// Notes the focused app of `desktop`, for the read of its window from the next app.
+    pub(crate) fn note_focused_app(&mut self, desktop: &dyn Desktop) {
+        let surroundings = desktop.surroundings();
+        let (Some(app_id), Some(now)) = (surroundings.app_id.clone(), desktop.now()) else {
+            return;
+        };
+        let is_private_window = private_window::is_private_window(&surroundings);
+        self.app_screens
+            .note_focus(app_id, surroundings.app_name, now, is_private_window);
+    }
+
     /// Forgets the screen of the focused app of `desktop`, for when the user types a secret there,
-    /// as in a sign-in window.
+    /// as in a sign-in window. Until the focus leaves the app and comes back, a session in the
+    /// next app reads no window of it.
     pub(crate) fn forget_app_screen(&mut self, desktop: &dyn Desktop) {
+        self.note_focused_app(desktop);
         if let Some(app_id) = desktop.surroundings().app_id {
             self.app_screens.forget_app(&app_id);
         }
+    }
+
+    /// Starts a read of the window of the app that the user left for the focused app of `desktop`,
+    /// for the session that starts there, and returns its id and its window. It starts one for
+    /// each move to another app, and only when the user left that app at most
+    /// [`MAX_PREVIOUS_SCREEN_AGE`] ago, the screen text of the previous app is on there, its window
+    /// was not private, the user typed no secret there, and no read of it came after the focus
+    /// came to it.
+    pub(crate) fn start_app_window_read(
+        &mut self,
+        desktop: &dyn Desktop,
+    ) -> Option<(ScreenReadId, AppWindow)> {
+        let now = desktop.now()?;
+        let app_id = desktop.surroundings().app_id?;
+        let screens = &mut self.app_screens;
+        let focused = screens
+            .focused
+            .as_ref()
+            .filter(|focused| focused.app_id == app_id)?;
+        let age = Duration::from_secs(now.0.saturating_sub(focused.since.0));
+        let left = screens.left.as_ref()?;
+        let is_readable = !left.is_read_asked
+            && !left.has_secret
+            && !left.is_private_window
+            && age <= MAX_PREVIOUS_SCREEN_AGE
+            && self.screen_text.allows_previous_app(&left.app_id)
+            && !screens.has_read_since_focus(left);
+        if !is_readable {
+            return None;
+        }
+        let left = screens.left.as_mut()?;
+        left.is_read_asked = true;
+        let read = self.screen_reads.next_id();
+        screens.window_read = Some(AppWindowWait {
+            id: read,
+            app_id: left.app_id.clone(),
+            app_name: left.app_name.clone(),
+        });
+        Some((
+            read,
+            AppWindow {
+                app_id: left.app_id.clone(),
+            },
+        ))
+    }
+
+    /// Whether `read` is the read of the window of another app that waits for its answer.
+    pub(crate) fn is_app_window_read(&self, read: ScreenReadId) -> bool {
+        self.app_screens
+            .window_read
+            .as_ref()
+            .is_some_and(|wait| wait.id == read)
+    }
+
+    /// Keeps the lines of the answer `read` to the read of the window of another app, at the time
+    /// of `desktop`, while the screen text of the previous app is still on there. Returns whether
+    /// `read` answers that read.
+    pub(crate) fn on_app_window_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> bool {
+        let Some(wait) = self.app_screens.window_read.take_if(|wait| wait.id == read.id) else {
+            return false;
+        };
+        let (Some(text), Some(read_at)) = (read.text, desktop.now()) else {
+            return true;
+        };
+        if self.screen_text.allows_previous_app(&wait.app_id) {
+            self.app_screens.keep(AppScreen {
+                app_id: wait.app_id,
+                screen: PreviousScreen {
+                    app_name: wait.app_name,
+                    lines: lines_near_field(&text, LineScope::Window),
+                },
+                read_at,
+            });
+        }
+        true
     }
 
     /// Returns the screen of the app that the user used just before the app of `surroundings`, for
@@ -126,4 +272,22 @@ impl Engine {
             && !previous.screen.lines.trim().is_empty();
         is_usable.then(|| previous.screen.clone())
     }
+}
+
+/// Returns the lines of `text` in `scope` nearest to its field or its caret that fit in
+/// [`PREVIOUS_SCREEN_TOKENS`], in reading order. The lines of the field stay, because the prompt
+/// of the other app does not show that field.
+fn lines_near_field(text: &ScreenText, scope: LineScope) -> String {
+    let nearby = screen::nearby_lines(
+        text,
+        FieldContent::Hidden { typed: "" },
+        PREVIOUS_SCREEN_TOKENS,
+        scope,
+    );
+    nearby
+        .above
+        .into_iter()
+        .chain(nearby.below)
+        .collect::<Vec<_>>()
+        .join("\n")
 }

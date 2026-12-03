@@ -5,10 +5,10 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use typealike_core::app::{BadgeView, TrayView};
-use typealike_core::controller::{CaretLook, FocusChange, Ghost, GhostView, Shell, Timer};
+use typealike_core::controller::{AppWindowRead, CaretLook, FocusChange, Ghost, GhostView, Shell, Timer};
 use typealike_core::desktop::{
-    CopiedText, Desktop, Field, OcrAvailability, Permission, ScreenReadId, ScreenRect, ScreenSource,
-    Surroundings, Timestamp,
+    AppWindow, CopiedText, Desktop, Field, OcrAvailability, Permission, ScreenReadId, ScreenRect,
+    ScreenSource, Surroundings, Timestamp,
 };
 use typealike_core::settings::ClipboardAccess;
 use typealike_core::settings_window::view::SettingsView;
@@ -319,6 +319,11 @@ impl Shell for Win32Shell {
     fn read_screen(&mut self, read: ScreenReadId, source: ScreenSource) {
         let field_pixels = FieldPixels::of(&self.surroundings());
         self.screen_text.read(read, source, field_pixels);
+    }
+
+    /// The read of the window of an app without the focus is not built yet.
+    fn read_app_window(&mut self, _read: ScreenReadId, _window: &AppWindow) -> AppWindowRead {
+        AppWindowRead::Now(None)
     }
 
     /// Windows asks for no permission, so core never asks for one.

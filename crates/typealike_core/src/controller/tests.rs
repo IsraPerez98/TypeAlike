@@ -20,6 +20,7 @@ mod languages;
 mod mirror_anchor;
 mod passed_tab;
 mod pixels_after_caret;
+mod previous_app;
 mod screen_read;
 mod scroll;
 mod settings_window;

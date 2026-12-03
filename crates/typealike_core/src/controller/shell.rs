@@ -4,7 +4,10 @@ use std::time::Duration;
 
 use super::{Ghost, GhostView};
 use crate::app::{BadgeView, TrayView};
-use crate::desktop::{AfterCaret, Desktop, Permission, ScreenPixels, ScreenReadId, ScreenRect, ScreenSource};
+use crate::desktop::{
+    AfterCaret, AppWindow, Desktop, Permission, ScreenPixels, ScreenReadId, ScreenRect, ScreenSource,
+    ScreenText,
+};
 use crate::engine::HidingRule;
 use crate::settings::ClipboardAccess;
 use crate::settings_window::view::SettingsView;
@@ -97,6 +100,18 @@ pub enum CaretLook {
     Later,
     /// The shell read the caret at once. The controller shows the ghost text and the badge now.
     Now(CaretRead),
+}
+
+/// How a shell reads the window of an app that does not have the focus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AppWindowRead {
+    /// The shell starts the read now and gives the answer later to
+    /// [`Controller::on_delivery`](super::Controller::on_delivery) as a
+    /// [`Delivery::Screen`](super::Delivery::Screen).
+    Later,
+    /// The shell answered at once: the text of the window, or `None` when the shell cannot read
+    /// it.
+    Now(Option<ScreenText>),
 }
 
 /// The platform as the controller drives it: the desktop that it reads, and what it shows and
@@ -199,6 +214,11 @@ pub trait Shell: Desktop {
     /// [`Controller::on_delivery`](super::Controller::on_delivery) as a
     /// [`Delivery::Screen`](super::Delivery::Screen).
     fn read_screen(&mut self, read: ScreenReadId, source: ScreenSource);
+
+    /// Reads the text of `window`, the front window of an app that does not have the focus, off
+    /// the thread of the keys, without password fields, and tells how it reads. The answer has the
+    /// id `read`, and the field of its text is the field that had the focus in that window.
+    fn read_app_window(&mut self, read: ScreenReadId, window: &AppWindow) -> AppWindowRead;
 
     /// Loads the model of the OCR before its first read, and gives the end of the warm-up, also a
     /// failed one, to [`Controller::on_delivery`](super::Controller::on_delivery) as

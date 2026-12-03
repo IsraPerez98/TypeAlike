@@ -259,6 +259,13 @@ pub struct TreeRead {
     pub area: ReadArea,
 }
 
+/// The front window of an app that does not have the focus, as the target of a screen read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppWindow {
+    /// The id of the app, as [`Surroundings::app_id`] gives it.
+    pub app_id: String,
+}
+
 /// How the platform reads the screen with OCR.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OcrRead {

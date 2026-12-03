@@ -8,12 +8,13 @@ use std::time::Duration;
 
 use crate::app::{BadgeView, TrayCommand, TrayView};
 use crate::controller::{
-    BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange, Ghost, GhostAtKey,
-    GhostView, MAX_CARET_MOVE_CHECKS, Services, Shell, Startup, Timer,
+    AppWindowRead, BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange,
+    Ghost, GhostAtKey, GhostView, MAX_CARET_MOVE_CHECKS, Services, Shell, Startup, Timer,
 };
 use crate::desktop::{
-    CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity, OcrAvailability,
-    OcrStart, Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource, Surroundings, Timestamp,
+    AppWindow, CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity,
+    OcrAvailability, OcrStart, Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource,
+    Surroundings, Timestamp,
 };
 use crate::engine::HidingRule;
 use crate::history::{HistoryEntry, HistorySink, WritingHistory};
@@ -74,6 +75,7 @@ pub(super) enum Call {
     CloseSetup,
     UseClipboardAccess(ClipboardAccess),
     ReadScreen(ScreenReadId, ScreenSource),
+    ReadAppWindow(ScreenReadId, AppWindow),
     WarmUpOcr,
     AskForPermission(Permission),
     OpenWebPage(String),
@@ -100,6 +102,8 @@ pub(super) struct FakeShell {
     pub(super) now: Option<Timestamp>,
     /// How many times the controller asked the shell to wake the text of the focused field.
     pub(super) field_text_wakes: usize,
+    /// How the shell reads the window of an app that does not have the focus.
+    pub(super) app_window_read: AppWindowRead,
 }
 
 impl Desktop for FakeShell {
@@ -243,6 +247,11 @@ impl Shell for FakeShell {
 
     fn read_screen(&mut self, read: ScreenReadId, source: ScreenSource) {
         self.calls.push(Call::ReadScreen(read, source));
+    }
+
+    fn read_app_window(&mut self, read: ScreenReadId, window: &AppWindow) -> AppWindowRead {
+        self.calls.push(Call::ReadAppWindow(read, window.clone()));
+        self.app_window_read.clone()
     }
 
     fn warm_up_ocr(&mut self) {
@@ -621,6 +630,7 @@ impl Harness {
                 caret_look: CaretLook::Now(CaretRead::default()),
                 now: None,
                 field_text_wakes: 0,
+                app_window_read: AppWindowRead::Now(None),
             },
             recorder,
             deliveries,

@@ -73,6 +73,15 @@ These changes of the prompt did not ship:
   - When the user types a character that is not a space in a field that gets no suggestions, such as a password field of a sign-in window, the engine forgets the kept read of that app.
   - When the switch turns off, the engine forgets the kept reads.
 - A session that starts in an app gets the newest kept read of another app when it is at most 10 minutes old (`MAX_PREVIOUS_SCREEN_AGE`), its app still passes the checks above, and it has lines. A session in the same app gets none.
+- Read of the window of the app that the user left:
+  - Some apps get no screen read, such as a spreadsheet, where suggestions are off by default. Thus the engine keeps no read of them.
+  - Each settle of the input notes the focused app and the time of its first settle. When the focus goes to another app, the app before it becomes the app that the user left.
+  - When the prompt preparation starts a session ("Prepare suggestions early"), the engine can first ask the shell for one read of the front window of the app that the user left (`Shell::read_app_window`, `AppWindow`). The prepare waits for the answer, and the lines of the answer go into the session as a kept read of that app.
+  - It asks only once for each move to another app, and only when the session is the first one there. A click or a second settle in the same app asks for no read.
+  - It asks for no read when the user left the app more than 10 minutes ago, measured from the first settle in the new app. Also not when the app does not pass the checks above, when its window was a private window at its last settle, when the user typed a secret there, or when a read of it came after the focus came to it.
+  - With the preparation at the first key, the engine asks for no read, so that the first suggestion does not wait.
+  - The read uses the lines nearest to the focused field of that window, up to 300 estimated tokens.
+  - When the shell gives no answer, the engine prepares no prompt, and the first key starts the session.
 - The part comes right after the place line: the label "The screen of the app that I used just before:" with the app name, then the lines in curly quotes, with the closing quote on its own line as after an earlier text.
 - The session keeps the part that it got at its start, also when its own screen read answers late or its examples change. The part comes before these parts, and it takes its budget before them. Thus the model runner can reuse the decode of the start of the prompt.
 - The part never goes into the reply words, the pick of the examples, the word bias or `history.bin`. They use only the screen text of the field.
