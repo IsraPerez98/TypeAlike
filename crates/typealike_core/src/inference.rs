@@ -199,7 +199,7 @@ impl fmt::Debug for DictionaryGuesses {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SentenceEnd {
     /// The runner can add the next sentence on the same line. The least likely that the added
-    /// text can get applies to each sentence on its own. Without text after the caret on its line,
+    /// text can get applies to all the added text. Without text after the caret on its line,
     /// the runner also keeps the added text on its line until it adds a word.
     Continue,
     /// The runner stops before a new word after the end of a sentence. A period after a digit, an
