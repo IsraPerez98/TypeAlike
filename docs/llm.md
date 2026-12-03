@@ -252,6 +252,7 @@ What `typealike_llm` does: it runs GGUF models with llama.cpp (`llama-cpp-2`) on
   - A `max_tokens` of 0 only prepares a prompt.
   - `stop` tells why the model stopped: `ModelEnd`, `LineAfter`, `SentenceEnd`, `LineBreak`, `TailCut`, `TokenLimit` or `Typo`.
   - `chosen_tokens` counts the tokens that the completion chose. `dropped_text` gives the chosen text that it did not keep, because it went back to an earlier end.
+  - `cut_text` gives the text of the token that the cut of the tail refused, also when the completion then went on to the end of a phrase. A cut inside a word leaves out the start of that word, which `dropped_text` gives. It is empty when the cut did not apply.
   - `finished_word_fix` is the typo minimum for the finished word before the last typed space, when the request checks that word. It is empty when the request does not check it.
   - `dictionary_guesses` lists the guesses of the dictionary that the request gives the runner after a typo stop without a fix. It is empty for the other requests.
   - After a `Typo` stop without a fix, `fix_candidate` gives the most likely fix with one edit among the fix candidates, and `fix_candidate_log_probability` how likely the model found it. A fix needs at least the typo minimum (`typo_check`), so a candidate below it shows how near a fix was. With fewer than `MIN_FIXED_CHARACTERS` typed letters, or no candidate one edit away, it is empty.

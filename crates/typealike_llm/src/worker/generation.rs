@@ -141,6 +141,9 @@ pub(super) struct Stop {
     pub(super) chosen_tokens: usize,
     /// The text of the chosen tokens that the completion did not keep. The loaded model fills it.
     pub(super) dropped_text: String,
+    /// The text of the token that the cut of the tail refused, also when the completion then went
+    /// on to the end of a phrase, or empty when the cut did not apply.
+    pub(super) cut_text: String,
     /// For a stop for a typo without a fix, the most likely fix with one edit, also when it is
     /// less likely than the minimum of a fix. The loaded model fills it for the suggestion log.
     pub(super) fix_candidate: Option<TypoFix>,
@@ -203,6 +206,8 @@ pub(super) struct Generation<'text> {
     /// The most likely first token that writes a word after a typed space, and the natural log of
     /// its probability, when the first token wrote only whitespace.
     first_word: Option<(LlamaToken, f32)>,
+    /// The text of the token that the cut of the tail refused, if any.
+    cut_text: Vec<u8>,
 }
 
 /// A place where the added text can end before the line after the caret.
@@ -233,6 +238,7 @@ impl<'text> Generation<'text> {
             stop: StopReason::ModelEnd,
             chosen: Vec::new(),
             first_word: None,
+            cut_text: Vec::new(),
         }
     }
 
@@ -604,6 +610,7 @@ impl<'text> Generation<'text> {
     /// Stops before a token that adds `text`, which the cut of the tail cuts, as
     /// [`Generation::stop_at`] does. A cut inside a word stops before that word.
     fn stop_at_cut(&mut self, text: &[u8], limits: Limits<'_>) -> Step {
+        self.cut_text = text.to_vec();
         let dropped = self.words.tokens_cut_before(text);
         let stop = TextEnd {
             tokens: self.tokens.len() - dropped,
@@ -623,6 +630,7 @@ impl<'text> Generation<'text> {
                 reason: StopReason::Typo,
                 chosen_tokens: self.chosen.len(),
                 dropped_text: String::new(),
+                cut_text: String::new(),
                 fix_candidate: None,
             },
             dropped: self.chosen,
@@ -655,6 +663,7 @@ impl<'text> Generation<'text> {
                 reason: self.stop,
                 chosen_tokens,
                 dropped_text: String::new(),
+                cut_text: String::from_utf8_lossy(&self.cut_text).into_owned(),
                 fix_candidate: None,
             },
             dropped,
@@ -1315,6 +1324,30 @@ mod tests {
             .into_added();
 
         assert_eq!((added.tokens.len(), added.stop.chosen_tokens), (1, 2));
+    }
+
+    #[test]
+    fn stop_gives_the_text_of_the_token_that_the_tail_cut_refused() {
+        let pieces = TokenPieces::from_texts(&WORD_AND_PERIOD);
+        let cases = [
+            (&[("very", -1.0), (" soon", -9.0)][..], " soon"),
+            (&[("very", -1.0), (" so", -1.0), ("on", -9.0)], "on"),
+            (&[("very", -1.0), (" soon", -1.0)], ""),
+        ];
+
+        let cut_texts = cases.map(|(tokens, _)| {
+            let steps = tokens
+                .iter()
+                .map(|&(text, log_probability)| (text, log_probability, PHRASE_END_NEXT))
+                .collect::<Vec<_>>();
+            generation_of(&pieces, &steps, limits(16, Some(-3.0)))
+                .0
+                .into_added()
+                .stop
+                .cut_text
+        });
+
+        assert_eq!(cut_texts, cases.map(|(_, cut_text)| cut_text.to_owned()));
     }
 
     #[test]
