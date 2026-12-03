@@ -172,6 +172,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - Checked on 2026-11-26 with Herdr 0.1.18 at a scale of 100 %, in a window of 2560 x 1392 pixels (`window_of_herdr_in_front_gives_one_cursor_block`): 9 of 9 looks found one block, the cursor of the input line of Claude Code (9 x 20 pixels). A screenshot showed the cursor at that place. In a release build, a look took about 35 ms after the capture: 11 ms for the colors of the field and 24 ms for the search of the blocks.
 - It stops while energy saver is on.
 - When it cannot connect to UIA, it tries again at each later read.
+- The read of the window of an app without the focus (`Shell::read_app_window`, `docs/core/prompt.md`, "Screen of the previous app") is not built yet. The shell answers at once with no text, so the session gets no screen of that app.
 
 ## Clipboard reader
 

@@ -33,6 +33,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 ## Screen reads and watches
 
 - The screen reads run one at a time on a dispatch queue with a low priority.
+- The read of the window of an app without the focus (`Shell::read_app_window`, `docs/core/prompt.md`, "Screen of the previous app") is not built yet. The shell answers at once with no text, so the session gets no screen of that app.
 - The block of that queue never returns, so each read drains its own autorelease pool.
 - An observer of Low Power Mode (`EnergySaverObserver`: `NSProcessInfoPowerStateDidChangeNotification` on the main queue) gives each change to the runtime.
 - At the start, at each activation of an app and at each change of the space, the runtime reads whether the app in front shows in full screen (`full_screen`): the presentation options of the active app (`currentSystemPresentationOptions`) have `FullScreen` or `HideMenuBar`.

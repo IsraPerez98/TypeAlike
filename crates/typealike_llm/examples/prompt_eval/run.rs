@@ -460,6 +460,14 @@ impl Typing<'_> {
                     app.on_cursor_look(&screen_read);
                     app.on_screen_read(screen_read, field)
                 }
+                SettledWork::ReadAppWindow { read, .. } => app.on_app_window_read(
+                    ScreenRead {
+                        id: read,
+                        text: None,
+                        cursor: None,
+                    },
+                    field,
+                ),
                 SettledWork::Prepare(request) => {
                     app.on_completion(preparation.complete(model, request)?);
                     None

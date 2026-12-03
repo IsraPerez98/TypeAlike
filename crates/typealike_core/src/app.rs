@@ -15,8 +15,8 @@ use badge::place_entries;
 use field_place::{FieldPlace, ReadField};
 
 use crate::desktop::{
-    AfterCaret, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow, OcrAvailability,
-    OcrRead, OcrStart, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, TreeRead,
+    AfterCaret, AppWindow, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow,
+    OcrAvailability, OcrRead, OcrStart, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, TreeRead,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{Engine, HidingRule, MirrorAnchor, Reaction, ScreenAnswer};
@@ -125,6 +125,15 @@ pub enum SettledWork {
         read: ScreenReadId,
         /// Where to read the text.
         source: ScreenSource,
+    },
+    /// Read the text of `window`, the front window of the app that the user left, off the thread
+    /// of the keys, for the session that starts in the focused field. Give the answer with the id
+    /// `read` to [`App::on_app_window_read`].
+    ReadAppWindow {
+        /// The id of the answer.
+        read: ScreenReadId,
+        /// The window to read.
+        window: AppWindow,
     },
     /// Decode the prompt of the focused field before the user types. Submit it as the request of
     /// a [`Reaction::Request`]. Its completion goes to [`App::on_completion`].
@@ -525,6 +534,7 @@ impl App {
     /// game or an app in full screen keeps the model unloaded until a key. In a place where
     /// suggestions are off, it does nothing.
     pub fn on_input_settled(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        self.engine.note_focused_app(desktop);
         let is_excluded = desktop.field() == Field::Excluded;
         if !self.offers_suggestions() || is_excluded || !self.allows_suggestions_in(desktop) {
             return None;
@@ -557,7 +567,7 @@ impl App {
         if self.engine.has_session() && !has_new_examples {
             return None;
         }
-        self.prepare_on_focus(desktop).map(SettledWork::Prepare)
+        self.read_app_window_or_prepare(desktop)
     }
 
     /// Handles the answer to a read of the screen. When the lines of the accessibility tree that
@@ -617,8 +627,37 @@ impl App {
             ScreenAnswer::Dropped => None,
             _ if !is_active => None,
             ScreenAnswer::ChangedSuggestionPrompt => Some(SettledWork::Suggest(self.engine.request_again())),
-            ScreenAnswer::Kept => self.prepare_on_focus(desktop).map(SettledWork::Prepare),
+            ScreenAnswer::Kept => self.read_app_window_or_prepare(desktop),
         }
+    }
+
+    /// Whether `read` is the read of the window of the app that the user left, which waits for its
+    /// answer ([`SettledWork::ReadAppWindow`]).
+    #[must_use]
+    pub fn is_app_window_read(&self, read: ScreenReadId) -> bool {
+        self.engine.is_app_window_read(read)
+    }
+
+    /// Handles the answer to the read of the window of the app that the user left. Its lines go
+    /// into the session that starts in the focused field of `desktop`. Then, as after the answer
+    /// to a read of the screen, it returns the request that prepares the prompt of that field.
+    pub fn on_app_window_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> Option<SettledWork> {
+        if !self.engine.on_app_window_read(read, desktop) || !self.is_screen_read_active(desktop) {
+            return None;
+        }
+        self.prepare_on_focus(desktop).map(SettledWork::Prepare)
+    }
+
+    /// Returns the read of the window of the app that the user left, for the session that a
+    /// preparation starts in the focused field of `desktop`, when the engine starts one. Else it
+    /// returns that preparation.
+    fn read_app_window_or_prepare(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        let starts_session =
+            !self.engine.has_session() && self.is_preparation_due(desktop) && !self.waits_for_text_request();
+        if starts_session && let Some((read, window)) = self.engine.start_app_window_read(desktop) {
+            return Some(SettledWork::ReadAppWindow { read, window });
+        }
+        self.prepare_on_focus(desktop).map(SettledWork::Prepare)
     }
 
     /// Ends the warm-up of the OCR, with its success or its failure. When a warm-up ran, the

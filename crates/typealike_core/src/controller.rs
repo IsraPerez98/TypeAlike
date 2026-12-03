@@ -11,7 +11,7 @@ mod tab_hold;
 
 pub use ghost_view::{Ghost, GhostPlacement, GhostView, WrappedLines};
 pub use services::{BackendChoice, Delivery, DeliverySink, Services, Startup};
-pub use shell::{CaretLook, CaretRead, FocusChange, GhostAtKey, Shell, Timer};
+pub use shell::{AppWindowRead, CaretLook, CaretRead, FocusChange, GhostAtKey, Shell, Timer};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -940,6 +940,17 @@ impl Controller {
                 shell.start_timer(Timer::ScreenReadDeadline, SCREEN_READ_DEADLINE);
                 shell.read_screen(read, source);
             }
+            Some(SettledWork::ReadAppWindow { read, window }) => {
+                if let AppWindowRead::Now(text) = shell.read_app_window(read, &window) {
+                    let answer = ScreenRead {
+                        id: read,
+                        text,
+                        cursor: None,
+                    };
+                    let work = self.app.on_app_window_read(answer, &*shell);
+                    self.do_settled_work(work, shell);
+                }
+            }
             Some(SettledWork::Prepare(request)) => self.request_suggestion(request, shell),
             Some(SettledWork::Suggest(reaction)) => {
                 self.apply(reaction, shell);
@@ -1471,8 +1482,14 @@ impl Controller {
     /// Handles the answer of a read of the screen. Its look at the block cursor goes to the
     /// session, and the text of a read that is not only a look goes to the prompt. When the look
     /// moves the anchor of the mirror, the shown ghost text shows again at the new anchor. A ghost
-    /// text that waits for the caret shows there when the caret settles.
+    /// text that waits for the caret shows there when the caret settles. The answer of a read of
+    /// the window of another app goes to [`App::on_app_window_read`].
     fn on_screen_read(&mut self, read: ScreenRead, shell: &mut dyn Shell) {
+        if self.app.is_app_window_read(read.id) {
+            let work = self.app.on_app_window_read(read, &*shell);
+            self.do_settled_work(work, shell);
+            return;
+        }
         let is_only_a_look = self.app.is_cursor_look(read.id);
         let is_anchor_moved = self.app.on_cursor_look(&read);
         if !is_only_a_look {

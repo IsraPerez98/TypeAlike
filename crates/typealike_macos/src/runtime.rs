@@ -17,12 +17,12 @@ use objc2_core_graphics::{CGEvent, CGEventType, CGKeyCode};
 use objc2_foundation::{NSPoint, NSString, NSTimeInterval, NSTimer, NSURL};
 use typealike_core::app::{BadgeMenu, BadgeView, TrayView};
 use typealike_core::controller::{
-    BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange, Ghost,
-    GhostPlacement, GhostView, Services, Shell, Startup, Timer,
+    AppWindowRead, BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange,
+    Ghost, GhostPlacement, GhostView, Services, Shell, Startup, Timer,
 };
 use typealike_core::desktop::{
-    CopiedText, Desktop, EnergySaver, Field, OcrAvailability, OcrStart, Permission, PermissionState,
-    ScreenReadId, ScreenSource, Surroundings, Timestamp,
+    AppWindow, CopiedText, Desktop, EnergySaver, Field, OcrAvailability, OcrStart, Permission,
+    PermissionState, ScreenReadId, ScreenSource, Surroundings, Timestamp,
 };
 use typealike_core::diagnostics::Operation;
 use typealike_core::inference::Backend;
@@ -849,6 +849,11 @@ impl Shell for AppKitShell {
     fn read_screen(&mut self, read: ScreenReadId, source: ScreenSource) {
         self.screen_text
             .read(read, source, self.focus.frontmost_process());
+    }
+
+    /// The read of the window of an app without the focus is not built yet.
+    fn read_app_window(&mut self, _read: ScreenReadId, _window: &AppWindow) -> AppWindowRead {
+        AppWindowRead::Now(None)
     }
 
     fn warm_up_ocr(&mut self) {
