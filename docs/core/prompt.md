@@ -40,6 +40,10 @@ These changes of the prompt did not ship:
   - In the harmed cases, the writer refers to a copy that shares no word with the field: "buy the " before the copied product, "an appointment with " before the copied name, and "call the plumber at " before the copied number. Without the copy, the model made up a name or a number.
   - 8 of the 9 `ignore-clip` cases already gave the right word with the copy, so the check had little to gain there. The check failed on the `use` cases, so it got no run on `leaks.jsonl`.
   - A word of a script without spaces between words, such as Chinese, would also never match, because the whole run of characters is one word.
+- A format for the terminal apps of the settings (`known_apps`), as "Format: terminal" in the place line. Measured with Gemma 4 E4B (Metal, 2026-12-08), each run against the same run without it:
+  - `terminal_shell.jsonl` (its first 28 cases, `--session-start first-key --word-choice medium --dictionary macos:en+macos:es`): 0 helped and 1 harmed. The log probability of the next word changed by +0.053 (95% interval −0.048 to +0.155).
+  - `terminal_agent.jsonl` (`--session-start first-key --replay word`): 0 helped and 1 harmed, a shell case. The log probability changed by −0.000 (−0.037 to +0.036).
+  - `terminal.jsonl` (`--word-choice medium --replay word`, the same dictionaries): 2 helped and 3 harmed. The log probability changed by +0.036 (−0.015 to +0.086).
 - A line with the region of each spelling language. On `regional.jsonl`, it helped 51 cases and harmed 22, but for an en-GB writer it made more leaks and harmed the general sets.
 - Three changes of the frame, measured on the 34 `start-` and `clip-` cases of `leaks.jsonl` (Gemma 4 E4B, `--name "Sara Novak" --notes TEXT --word-choice medium`, the first key as the start of the session, the long length without the sentence stop and the character replay). With the frame before them, the model wrote a clipboard echo in 2 cases and a note in brackets after the end of a sentence in 1 case.
   - The clipboard label "Clipboard: " gave echoes in 5 cases.

@@ -61,6 +61,7 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
 - A line of the prompt with the new word of the texts of today did not ship. It helped 9 cases of `new_words` and harmed none, but it helped 3 cases of `today_harm` and harmed 18, because the model wrote the invented word in place of the right word.
 - Each example is in curly quotes, with a line break before its closing quote. A quote just after the text makes the model end the typed text with a quote, which then shows at the end of the suggestion.
 - A near copy of a picked example is no example: two texts that differ in at most 2 inserted, deleted or changed characters, or in at most 10 percent of the characters of the shorter text. Thus the spelling that the writer uses most stays.
+- At the prompt of a shell, the examples of a terminal mix prompts to a coding agent and shell commands, and a suggestion can copy such a text. On the first 28 cases of the made-up set `terminal_shell.jsonl`, where each case has 8 such texts (`--session-start first-key --word-choice medium --dictionary macos:en+macos:es`, Gemma 4 E4B on Metal, 2026-12-08), the run without the earlier writing helped 1 case and harmed none. The log probability of the next word changed by −0.052 (95% interval −0.313 to +0.209). A rule without examples at a shell prompt needs to tell a shell from a coding agent, so it was not built.
 
 ## Words of the answered messages
 

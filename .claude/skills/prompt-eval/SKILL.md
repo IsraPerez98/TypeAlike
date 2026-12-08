@@ -168,6 +168,13 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - The `hi-` and `gi-` cases also start with text on the input line (`"typed_before_session"`: the start of `before` that the line shows before the first key). The run types only the rest, as keys of the session.
   - The `gs-` cases are a shell in Ghostty whose prompt holds words (zsh, bash and the robbyrussell theme of oh-my-zsh), with and without text on the input line.
   - Run it with `--session-start first-key --replay word`, because the session takes the typed text from the keys.
+- `cases/terminal_shell.jsonl` has 32 made-up shell prompts in Ghostty (`"shows_text_only_on_screen": true`), where the next word completes a name that an earlier `ls` or `cat` showed (`cd fr` and then "ontend"). The screen read comes before the terminal shows the typed key.
+  - The `name` cases are 6 scenarios in 4 prompt styles: a prompt of two lines with `❯` (as pure, starship and powerlevel10k), the default prompt of zsh, the robbyrussell theme and bash. The cases with a prompt of two lines or of zsh have no cursor, as at the bar cursor of the shell integration of Ghostty.
+  - The `repeat` cases have an earlier input row with a part of the typed command, such as `❯ cd src` before `cd src/ho`.
+  - The `long` cases are 4 `name` cases after the end of a session of a coding agent, so that the screen holds about 30 rows.
+  - Each case has the same 8 earlier texts of the terminal: prompts to a coding agent and shell commands.
+  - Run it with `--session-start first-key --word-choice medium --dictionary macos:en+macos:es` for a change to the screen text or the earlier writing in a terminal.
+  - `cases/terminal_shell_gen.py` writes the set again, and `--check` makes sure that the screen shows each next name and that no earlier text holds it.
 - `cases/left_out.jsonl` has cases from the stores of the writers, each with one text of its store left out of the history (`left_out`). Run it with each `--word-choice` for a change to the word bias, and compare it with the run with `--word-choice off`.
 - `cases/repeats.jsonl` has the stores `writers/NAME_repeats.jsonl`, where the writer sent 3 messages 3 or 4 times, and one of them one more time with a typo. Run it with `--word-choice medium` and `off` for a change to the examples or to the word bias.
 - `cases/drift.jsonl` has the stores `writers/NAME_drift.jsonl`, where the writer had a long conversation about one topic two days before, and writes about another topic in the same app today.
