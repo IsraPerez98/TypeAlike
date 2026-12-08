@@ -784,3 +784,130 @@ fn lines_on_the_screen_fill_the_budget_before_the_lines_that_left_it() {
     assert!(lines[0].starts_with("… word word"), "{lines:?}");
     assert_eq!(lines[1..], lines_of_scrolled_down());
 }
+
+const TERMINAL_APP: &str = "com.mitchellh.ghostty";
+
+/// A terminal that shows its text only on the screen and gives no cursor, as Ghostty does at the
+/// bar cursor of a shell prompt.
+fn terminal() -> FakeDesktop {
+    let mut desktop = FakeDesktop::default().in_app(TERMINAL_APP);
+    desktop.surroundings.has_unreadable_text = true;
+    desktop.surroundings.shows_text_only_on_screen = true;
+    desktop
+}
+
+/// A shell with a prompt of two lines: the user went into `src`, listed it, and went back. The
+/// input line at the bottom shows only the prompt mark, because the read came before the key.
+fn shell_after_cd_and_back() -> ScreenText {
+    let rows = [
+        "~/code/shop-api main",
+        "❯ cd src",
+        "~/code/shop-api/src main",
+        "❯ ls",
+        "api  components  hooks  main.tsx  routes",
+        "~/code/shop-api/src main",
+        "❯ cd ..",
+        "~/code/shop-api main",
+        "❯",
+    ];
+    ScreenText {
+        lines: (0..)
+            .zip(rows)
+            .map(|(row, text)| ScreenLine {
+                text: text.to_owned(),
+                confidence: Confidence::CERTAIN,
+                frame: ScreenRect {
+                    left: 10,
+                    top: 20 + 22 * row,
+                    right: 10 + 9 * i32::try_from(text.chars().count()).expect("a short row"),
+                    bottom: 38 + 22 * row,
+                },
+            })
+            .collect(),
+        caret: None,
+        field: ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1200,
+            bottom: 800,
+        },
+    }
+}
+
+#[test]
+fn short_command_after_the_prompt_mark_of_a_terminal_stays_in_the_prompt() {
+    let prompt = prompt_after_one_read(&terminal(), shell_after_cd_and_back(), "cd src/ho");
+
+    assert!(prompt.contains("\n❯ ls\n"), "{prompt}");
+}
+
+#[test]
+fn input_row_with_only_the_prompt_mark_of_a_terminal_does_not_show() {
+    let prompt = prompt_after_one_read(&terminal(), shell_after_cd_and_back(), "cd src/ho");
+
+    assert!(!prompt.contains("\n❯\n"), "{prompt}");
+}
+
+#[test]
+fn short_line_after_a_sign_outside_a_terminal_is_noise() {
+    let prompt = prompt_after_one_read(&chat_field(), chat_with(&[("❯ ls", 120), (KIDS, 160)]), "Sure");
+
+    assert!(!prompt.contains("❯ ls"), "{prompt}");
+}
+
+/// A shell with a prompt of two lines after an `ls`. The input line at the bottom shows only the
+/// prompt mark, because the capture of the read came before the keys.
+fn shell_after_ls() -> ScreenText {
+    let rows = [
+        "~/code/shop-api main",
+        "❯ ls",
+        "README.md  docker  frontend  package.json  scripts  src",
+        "~/code/shop-api main",
+        "❯",
+    ];
+    ScreenText {
+        lines: (0..)
+            .zip(rows)
+            .map(|(row, text)| ScreenLine {
+                text: text.to_owned(),
+                confidence: Confidence::CERTAIN,
+                frame: ScreenRect {
+                    left: 10,
+                    top: 20 + 22 * row,
+                    right: 10 + 9 * i32::try_from(text.chars().count()).expect("a short row"),
+                    bottom: 38 + 22 * row,
+                },
+            })
+            .collect(),
+        caret: None,
+        field: ScreenRect {
+            left: 0,
+            top: 0,
+            right: 1200,
+            bottom: 800,
+        },
+    }
+}
+
+#[test]
+fn earlier_input_row_of_the_typed_command_is_not_the_caret_row_of_a_read_that_answers_later() {
+    let mut engine = engine_with(&graphics_card());
+    let desktop = terminal();
+    engine.on_key(Key::Char('l'), Press::First, &desktop);
+    let id = engine
+        .start_screen_read(WINDOW_TREE_READ)
+        .expect("the session reads the screen");
+    engine.on_key(Key::Char('s'), Press::First, &desktop);
+    engine.on_screen_read(
+        ScreenRead {
+            id,
+            text: Some(shell_after_ls()),
+            cursor: None,
+        },
+        &desktop,
+    );
+
+    let prompt = prompt_of(engine.on_key(Key::Char(' '), Press::First, &desktop));
+
+    assert!(!prompt.contains("Below the field on my screen:"), "{prompt}");
+}

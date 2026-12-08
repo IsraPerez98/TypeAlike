@@ -182,6 +182,9 @@ pub(super) struct Session {
     pub(super) cursor_looks: CursorLooks,
     /// The text that the input line held before the block cursor when the session started.
     pub(super) input_line: InputLineText,
+    /// The characters of the typed text ([`Session::typed_text`]) when the newest read of the
+    /// screen in the session started. That read cannot show the keys after them.
+    typed_chars_at_screen_read: usize,
 }
 
 impl Session {
@@ -225,6 +228,7 @@ impl Session {
             checked_word: String::new(),
             cursor_looks: CursorLooks::default(),
             input_line: InputLineText::Open,
+            typed_chars_at_screen_read: 0,
         };
         session.example_step = session.example_step_now();
         session
@@ -321,6 +325,25 @@ impl Session {
             return &self.text_before;
         }
         from_word(&self.text_before, self.typed_text())
+    }
+
+    /// Notes that a read of the screen starts now.
+    pub(super) fn start_screen_read(&mut self) {
+        self.typed_chars_at_screen_read = self.typed_text().chars().count();
+    }
+
+    /// The text before the caret that the newest read of the screen in the session can show: the
+    /// text of the input line at that read, and the keys that the user typed before it started.
+    /// It is empty before the session starts a read, because an earlier read shows no key of the
+    /// session.
+    pub(super) fn text_before_screen_read(&self) -> &str {
+        let shown_chars = self.input_line.chars() + self.typed_chars_at_screen_read;
+        let end = self
+            .text_before
+            .char_indices()
+            .nth(shown_chars)
+            .map_or(self.text_before.len(), |(index, _)| index);
+        &self.text_before[..end]
     }
 
     /// The text before the caret after the screen text at its start ([`Session::input_line`]): the

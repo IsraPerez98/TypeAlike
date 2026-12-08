@@ -11,7 +11,7 @@ use crate::prompt::{self, Example, Preface, ScreenPart, Writer};
 use crate::screen::{ConversationLines, LineScope};
 use crate::settings::{ClipboardAccess, ReplyWords, ScreenTextSettings};
 
-use super::{Engine, read_surroundings};
+use super::{Engine, Session, read_surroundings};
 
 /// The age after which a copy has no relation to the text that the user types.
 pub(super) const MAX_CLIPBOARD_AGE: Duration = Duration::from_mins(5);
@@ -192,11 +192,12 @@ impl Engine {
     /// Starts a read of the screen from `source`, and returns its id. A session that has its final
     /// screen text or waits for a read starts none.
     pub(crate) fn start_screen_read(&mut self, source: ScreenSource) -> Option<ScreenReadId> {
-        if let Some(session) = &self.session {
+        if let Some(session) = &mut self.session {
             let is_reading = self.screen_reads.is_reading();
             if session.has_screen_read || is_reading {
                 return None;
             }
+            session.start_screen_read();
         }
         Some(self.screen_reads.start(source))
     }
@@ -228,7 +229,11 @@ impl Engine {
         tree_text: Option<ScreenText>,
         ocr: OcrRead,
     ) -> Option<ScreenReadId> {
-        self.screen_reads.start_ocr_after(read, tree_text, ocr)
+        let ocr_read = self.screen_reads.start_ocr_after(read, tree_text, ocr)?;
+        if let Some(session) = &mut self.session {
+            session.start_screen_read();
+        }
+        Some(ocr_read)
     }
 
     /// Keeps the text of `read` when it answers the newest read. A session without its final
@@ -387,10 +392,7 @@ impl Engine {
             examples,
         };
         let prompt_screen = self.screen_reads.prompt_text(LineScope::of(surroundings), now);
-        let typed = self
-            .session
-            .as_ref()
-            .map_or("", |session| session.text_before.as_str());
+        let typed = self.session.as_ref().map_or("", Session::text_before_screen_read);
         let (preface, screen_lines_above) = prompt::preface_with_screen_lines(
             &writer,
             surroundings,

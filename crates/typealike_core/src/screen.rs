@@ -97,10 +97,19 @@ impl<'text> FieldContent<'text> {
         let Self::Hidden { typed } = self else {
             return false;
         };
-        let words = text
-            .trim_start_matches(|character: char| !character.is_alphanumeric())
-            .trim_end();
+        let words = without_prompt_mark(text).trim_end();
         !words.is_empty() && is_inside(frame, field) && one_line(typed).contains(words)
+    }
+
+    /// Whether the line `text` at `frame` looks like noise. In a field that hides its text, the
+    /// signs at the start of a line are the prompt mark of a terminal, so a short command after it,
+    /// such as "❯ ls", is no noise.
+    fn shows_noise(self, text: &str, frame: ScreenRect, field: ScreenRect) -> bool {
+        if !self.holds(frame, field) {
+            return is_noise(text);
+        }
+        let words = without_prompt_mark(text);
+        words.is_empty() || is_noise(words)
     }
 
     /// Returns the frame of the last line of `screen` that shows the typed text of a field that
@@ -451,7 +460,7 @@ fn candidates(screen: &ScreenText, field: FieldContent<'_>, scope: LineScope) ->
         })
         .filter(|candidate| {
             !candidate.text.is_empty()
-                && !is_noise(&candidate.text)
+                && !field.shows_noise(&candidate.text, candidate.frame, screen.field)
                 && !field_lines.repeats(&candidate.text)
                 && !field.shows_typed_text(&candidate.text, candidate.frame, screen.field)
         })
@@ -714,6 +723,11 @@ fn is_inside(line: ScreenRect, field: ScreenRect) -> bool {
 /// Returns the text of a screen line on one line, with a space for each icon.
 fn plain_text(line: &str) -> String {
     one_line(&icons_as_spaces(line))
+}
+
+/// Returns `line` without the signs at its start, such as the prompt mark of a terminal ("❯ ").
+fn without_prompt_mark(line: &str) -> &str {
+    line.trim_start_matches(|character: char| !character.is_alphanumeric())
 }
 
 /// Whether `line` holds icons and looks like noise when its icons count as signs, as a toolbar
