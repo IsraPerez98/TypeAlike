@@ -2,10 +2,14 @@
 //! in the editor of VS Code. It shows the end of the typed word, then the ghost text. When text can
 //! follow the caret on its line, as in a terminal of xterm.js, it shows them below the caret.
 
+use std::ptr::NonNull;
+
+use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSAttributedStringNSStringDrawing, NSColor, NSFont, NSFontWeightSemibold, NSPanel, NSScreen, NSTextField,
+    NSAppearance, NSAttributedStringNSStringDrawing, NSColor, NSFont, NSFontWeightSemibold, NSPanel,
+    NSScreen, NSTextField,
 };
 use objc2_core_foundation::{CGFloat, CGPoint, CGRect, CGSize};
 use objc2_foundation::{NSAttributedString, NSMutableAttributedString, NSPoint, NSRect, NSSize, NSString};
@@ -137,12 +141,24 @@ impl MirrorText {
 }
 
 /// The color of the ghost text in the mirror: the label color at less opacity, or with Increase
-/// Contrast the secondary label color, which is stronger then.
+/// Contrast the secondary label color, which is stronger then. Both follow a switch between the
+/// light and the dark appearance while the mirror shows.
 fn ghost_color(contrast: Contrast) -> Retained<NSColor> {
     match contrast {
-        Contrast::Standard => NSColor::labelColor().colorWithAlphaComponent(GHOST_TEXT_OPACITY),
+        Contrast::Standard => faded_label_color(),
         Contrast::Increased => NSColor::secondaryLabelColor(),
     }
+}
+
+/// The label color at [`GHOST_TEXT_OPACITY`], resolved again in each appearance that draws it.
+fn faded_label_color() -> Retained<NSColor> {
+    // colorWithAlphaComponent fixes one appearance, so only a provider follows a theme switch.
+    let provider = RcBlock::new(|_: NonNull<NSAppearance>| {
+        let color = NSColor::labelColor().colorWithAlphaComponent(GHOST_TEXT_OPACITY);
+        NonNull::new(Retained::autorelease_ptr(color)).expect("a retained color is never null")
+    });
+    // SAFETY: the provider returns an autoreleased color, which lives until AppKit uses it.
+    unsafe { NSColor::colorWithName_dynamicProvider(None, &provider) }
 }
 
 /// The line of `caret` as a frame without width, so that the text of a mirror below it starts
@@ -219,6 +235,10 @@ fn mirror_frame(field: CGRect, size: CGSize, screen: CGRect) -> CGRect {
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+
+    use objc2_app_kit::{NSAppearanceName, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSColorSpace};
+
     use super::*;
 
     const SCREEN: CGRect = CGRect::new(CGPoint::new(0.0, 25.0), CGSize::new(1440.0, 875.0));
@@ -299,6 +319,30 @@ mod tests {
         let screen = visible_frame_of(caret_line, &[MAIN, BELOW]);
 
         assert_eq!(screen, Some(MAIN.visible));
+    }
+
+    /// The red channel of `color` when AppKit draws it in the appearance `name`.
+    fn red_in(color: &NSColor, name: &NSAppearanceName) -> CGFloat {
+        let appearance = NSAppearance::appearanceNamed(name).expect("AppKit has the appearance");
+        let red = Cell::new(CGFloat::NAN);
+        appearance.performAsCurrentDrawingAppearance(&RcBlock::new(|| {
+            let srgb = color
+                .colorUsingColorSpace(&NSColorSpace::sRGBColorSpace())
+                .expect("a label color converts to sRGB");
+            red.set(srgb.redComponent());
+        }));
+        red.get()
+    }
+
+    #[test]
+    fn ghost_text_follows_a_switch_between_light_and_dark() {
+        let color = ghost_color(Contrast::Standard);
+
+        // SAFETY: the names are constants of AppKit.
+        let names = unsafe { [NSAppearanceNameAqua, NSAppearanceNameDarkAqua] };
+        let reds = names.map(|name| red_in(&color, name).round());
+
+        assert_eq!(reds, [0.0, 1.0]);
     }
 
     #[test]
