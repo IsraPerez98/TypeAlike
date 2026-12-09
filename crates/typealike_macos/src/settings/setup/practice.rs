@@ -35,6 +35,7 @@ use typealike_core::key::{Key, Press};
 use typealike_core::localization::UiLanguage;
 use typealike_core::setup::{Practice, PracticePhase};
 
+use crate::color::dynamic_color;
 use crate::settings::controls::{push_button, secondary_wrapping_label, show_push_button};
 use crate::settings::setup::motion::{
     INTRO_TYPING_START, Motion, OPACITY_KEY_PATH, RISE_KEY_PATH, below, ease_out, ease_out_animation,
@@ -918,8 +919,17 @@ fn rounded(look: LetterLook) -> LetterLook {
 }
 
 /// The color of a letter that looks as `look`: the text color, blended into the accent color and
-/// made lighter.
+/// made lighter. It follows a switch between the light and the dark appearance.
 fn letter_color(look: LetterLook) -> Retained<NSColor> {
+    let is_plain_text = look.opacity >= 1.0 && look.accent <= 0.0;
+    if is_plain_text {
+        return NSColor::labelColor();
+    }
+    dynamic_color(move |_| mixed_letter_color(look))
+}
+
+/// The color of `look` in the appearance that draws it.
+fn mixed_letter_color(look: LetterLook) -> Retained<NSColor> {
     let text = NSColor::labelColor();
     let color = if look.accent > 0.0 {
         text.blendedColorWithFraction_ofColor(look.accent, &NSColor::controlAccentColor())
@@ -1095,6 +1105,7 @@ fn one_shot_timer(target: &NSObject, action: Sel, delay: Duration) -> Retained<N
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::color::test_support::rounded_reds_in_light_and_dark;
     use typealike_core::settings_window::view::ControlId;
 
     fn practice(text: &str, suggestion: Option<&str>, phase: PracticePhase) -> Practice {
@@ -1231,5 +1242,17 @@ mod tests {
         };
 
         assert_eq!(letter_color(look), NSColor::labelColor());
+    }
+
+    #[test]
+    fn faded_letter_follows_a_switch_between_light_and_dark() {
+        let look = LetterLook {
+            opacity: 0.5,
+            accent: 0.0,
+        };
+
+        let reds = rounded_reds_in_light_and_dark(&letter_color(look));
+
+        assert_eq!(reds, [0.0, 1.0]);
     }
 }
