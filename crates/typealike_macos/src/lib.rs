@@ -11,6 +11,7 @@ mod account;
 mod badge;
 mod badge_menu;
 mod clipboard;
+mod color;
 mod energy_saver;
 mod event_tap;
 mod focus;

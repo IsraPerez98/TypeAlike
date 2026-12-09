@@ -3,9 +3,6 @@
 //! It gives the labels, buttons, spinners, symbols, pop-up buttons and text areas, and the fonts
 //! of their text.
 
-use std::ptr::NonNull;
-
-use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -22,6 +19,7 @@ use objc2_core_foundation::CGFloat;
 use objc2_foundation::{NSArray, NSRect, NSSize, NSString};
 use typealike_core::settings_window::view;
 
+use crate::color::dynamic_color;
 use crate::labels::menu_label;
 use crate::settings::{ActionTarget, Binder, ControlAction};
 use crate::symbol::system_symbol;
@@ -184,13 +182,7 @@ pub(super) fn hide_from_accessibility(control: &NSControl) {
 /// The color of a warning: the system yellow in a dark appearance. On a light row the system
 /// yellow is too light for text, so a light appearance gets a dark amber.
 pub(super) fn warning_color() -> Retained<NSColor> {
-    let provider = RcBlock::new(|appearance: NonNull<NSAppearance>| {
-        // SAFETY: AppKit gives a valid appearance for the length of the call.
-        let color = warning_color_in(unsafe { appearance.as_ref() });
-        NonNull::new(Retained::autorelease_ptr(color)).expect("a retained color is never null")
-    });
-    // SAFETY: the provider returns an autoreleased color, which lives until AppKit uses it.
-    unsafe { NSColor::colorWithName_dynamicProvider(None, &provider) }
+    dynamic_color(warning_color_in)
 }
 
 fn warning_color_in(appearance: &NSAppearance) -> Retained<NSColor> {

@@ -233,7 +233,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 ## Mirror
 
 - The mirror is a panel below the frame of the field, or above it, with the typed word in `labelColor` and the semibold system font, and the ghost text in `labelColor` at 60% opacity (`secondaryLabelColor` with Increase Contrast).
-  - The background and both text colors follow a switch between the light and the dark appearance while the mirror shows. `colorWithAlphaComponent` gives a color of only one appearance, so the ghost text color comes from a provider that AppKit calls at each draw (`faded_label_color`).
+  - The background and both text colors follow a switch between the light and the dark appearance while the mirror shows. `colorWithAlphaComponent` gives a color of only one appearance, so the ghost text color comes from a provider that AppKit calls at each draw (`color::dynamic_color`).
 - The mirror shows on the screen that holds the bottom row of points of its anchor, else on the nearest screen (`visible_frame_of`). The anchor at the bottom edge of a field has no height, so its row is the row above that edge, inside the field.
   - A field at the bottom of a display has its bottom edge on the bottom edge of the display, and no screen holds that edge. The left edge and the top edge of a screen are in the screen, the right edge and the bottom edge are not.
   - When the lookup used the top left corner of the anchor, the mirror did not show there. In the log of one day, the mirror at the field bottom on a display left of the main display drew nothing in 99 of 99 cases.
