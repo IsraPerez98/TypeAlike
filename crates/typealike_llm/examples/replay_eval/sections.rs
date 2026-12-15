@@ -188,6 +188,15 @@ mod tests {
     }
 
     #[test]
+    fn labels_are_the_labels_of_the_prompt_of_core() {
+        let core_prompt = include_str!("../../../typealike_core/src/prompt.rs");
+
+        let has_labels = LABELS.map(|label| core_prompt.contains(&format!("\"{label}\"")));
+
+        assert_eq!(has_labels, [true; LABELS.len()]);
+    }
+
+    #[test]
     fn each_variant_equals_the_prompt_built_without_its_sections() {
         let full = prompt(&all_parts());
 

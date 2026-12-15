@@ -154,6 +154,19 @@ mod tests {
     }
 
     #[test]
+    fn heading_join_is_the_join_of_the_prompt_of_core() {
+        let core_prompt = include_str!("../../../typealike_core/src/prompt.rs");
+
+        let has_join = [
+            format!("\"{}\"", TEXT_HEADING_JOIN.trim()),
+            r#""{preface}\n\n{TEXT_HEADING}\n{text_before}""#.to_owned(),
+        ]
+        .map(|source| core_prompt.contains(&source));
+
+        assert_eq!(has_join, [true, true]);
+    }
+
+    #[test]
     fn split_prompt_divides_the_preface_from_the_typed_text_at_the_last_heading() {
         let prompt = format!("Frame{TEXT_HEADING_JOIN}old{TEXT_HEADING_JOIN}Hi Lou ");
 
