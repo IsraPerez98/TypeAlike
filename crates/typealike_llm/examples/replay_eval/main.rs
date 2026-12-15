@@ -122,9 +122,18 @@ fn score_rows(
                 prompt,
                 text: row.target.clone(),
             };
-            let Ok(measured) = measure(&continuation) else {
-                failed_measures += 1;
-                continue;
+            let measured = match measure(&continuation) {
+                Ok(measured) => measured,
+                Err(error) => {
+                    failed_measures += 1;
+                    writeln!(
+                        io::stderr(),
+                        "row {} {}: cannot measure: {error:#}",
+                        row.id,
+                        variant.name()
+                    )?;
+                    continue;
+                }
             };
             let Some(log_probability) = measured.log_probability else {
                 continue;
