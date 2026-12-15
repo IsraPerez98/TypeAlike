@@ -31,5 +31,9 @@ objc2-vision.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-app-kit = { workspace = true, features = ["NSGraphicsContext"] }
+objc2-core-graphics = { workspace = true, features = ["CGBitmapContext", "CGContext"] }
+
 [lints]
 workspace = true

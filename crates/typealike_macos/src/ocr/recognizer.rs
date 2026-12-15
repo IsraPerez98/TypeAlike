@@ -353,10 +353,17 @@ mod tests {
     use std::fmt::Write as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use std::ptr;
+
+    use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSColor, NSFont, NSGraphicsContext};
     use objc2_core_foundation::{CGPoint, CGRect};
+    use objc2_core_graphics::{
+        CGBitmapContextCreate, CGBitmapContextCreateImage, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
+    };
 
     use super::*;
     use crate::ocr::{OCR_HELPER_FLAG, warm_up_image};
+    use crate::overlay::attributed;
 
     /// The longest wait for an answer of a fake helper, which answers in a few milliseconds.
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
@@ -616,22 +623,128 @@ mod tests {
         );
     }
 
-    /// Recognizes the warm-up image with the program in `OCR_HELPER_PROGRAM`, a build of
-    /// TypeAlike, as its helper.
-    #[test]
-    #[ignore = "starts a build of TypeAlike as the helper, which runs Vision"]
-    fn real_helper_reads_the_warm_up_image() {
+    /// A recognizer whose helper is the program in `OCR_HELPER_PROGRAM`, a build of TypeAlike.
+    fn real_recognizer() -> Recognizer {
         let program = std::env::var_os("OCR_HELPER_PROGRAM").expect("OCR_HELPER_PROGRAM names the program");
         let command: HelperCommand = Box::new(move || {
             let mut command = Command::new(&program);
             command.arg(OCR_HELPER_FLAG);
             command
         });
-        let mut recognizer = Recognizer::new(command, Arc::new(|_| {}), Duration::from_secs(120));
+        Recognizer::new(command, Arc::new(|_| {}), Duration::from_secs(120))
+    }
+
+    #[test]
+    #[ignore = "starts a build of TypeAlike as the helper, which runs Vision"]
+    fn real_helper_reads_the_warm_up_image() {
+        let mut recognizer = real_recognizer();
 
         let lines = recognizer.recognize(&test_image(), CGSize::new(120.0, 40.0), Instant::now());
 
         let texts = lines.map(|lines| lines.into_iter().map(|line| line.text).collect::<Vec<_>>());
         assert_eq!(texts, Ok(vec!["HI".to_owned()]));
+    }
+
+    /// The most points between the center of a drawn line and the center of its recognized frame.
+    /// The drawn frame holds the height of the font, and Vision gives the box of the glyphs.
+    const CENTER_TOLERANCE: f64 = 3.0;
+    const DRAWN_FONT_POINTS: f64 = 16.0;
+
+    /// A capture of `points` at `scale` pixels for each point, with `lines` in black on white, each
+    /// at its top left corner in points. The capture has the layout of `ScreenCaptureKit`: BGRA, and
+    /// rows that are a multiple of 64 bytes. Gives the capture and the drawn frame of each line in
+    /// points from the top left corner.
+    fn drawn_capture(
+        points: CGSize,
+        scale: f64,
+        lines: &[(&str, CGPoint)],
+    ) -> (CFRetained<CGImage>, Vec<(String, CGRect)>) {
+        let pixels = CGSize::new(points.width * scale, points.height * scale);
+        let width = format!("{}", pixels.width)
+            .parse::<usize>()
+            .expect("a whole width");
+        let height = format!("{}", pixels.height)
+            .parse::<usize>()
+            .expect("a whole height");
+        let rgb = CGColorSpace::new_device_rgb().expect("the device RGB color space");
+        // SAFETY: a null pointer lets the context own its pixels.
+        let context = unsafe {
+            CGBitmapContextCreate(
+                ptr::null_mut(),
+                width,
+                height,
+                8,
+                (width * 4).next_multiple_of(64),
+                Some(&rgb),
+                CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0,
+            )
+        }
+        .expect("a bitmap context");
+        CGContext::set_rgb_fill_color(Some(&context), 1.0, 1.0, 1.0, 1.0);
+        CGContext::fill_rect(Some(&context), CGRect::new(CGPoint::ZERO, pixels));
+        CGContext::scale_ctm(Some(&context), scale, scale);
+        NSGraphicsContext::saveGraphicsState_class();
+        NSGraphicsContext::setCurrentContext(Some(&NSGraphicsContext::graphicsContextWithCGContext_flipped(
+            &context, false,
+        )));
+        let font = NSFont::systemFontOfSize(DRAWN_FONT_POINTS);
+        let frames = lines
+            .iter()
+            .map(|&(text, top_left)| {
+                let line = attributed(text, &font, &NSColor::blackColor(), None);
+                let size = line.size();
+                line.drawAtPoint(CGPoint::new(top_left.x, points.height - top_left.y - size.height));
+                (text.to_owned(), CGRect::new(top_left, size))
+            })
+            .collect();
+        NSGraphicsContext::restoreGraphicsState_class();
+        let image = CGBitmapContextCreateImage(Some(&context)).expect("an image of the context");
+        (image, frames)
+    }
+
+    fn is_near(recognized: &[RecognizedLine], drawn: &[(String, CGRect)]) -> bool {
+        let center = |frame: CGRect| {
+            CGPoint::new(
+                frame.origin.x + frame.size.width / 2.0,
+                frame.origin.y + frame.size.height / 2.0,
+            )
+        };
+        recognized.len() == drawn.len()
+            && recognized.iter().zip(drawn).all(|(line, (text, frame))| {
+                let (recognized_center, drawn_center) = (center(line.frame), center(*frame));
+                line.text == *text
+                    && (recognized_center.x - drawn_center.x).abs() <= CENTER_TOLERANCE
+                    && (recognized_center.y - drawn_center.y).abs() <= CENTER_TOLERANCE
+            })
+    }
+
+    #[test]
+    #[ignore = "starts a build of TypeAlike as the helper, which runs Vision"]
+    fn real_helper_keeps_the_text_the_order_and_the_frames_of_drawn_lines() {
+        let lines_of = |points: CGSize| {
+            [
+                ("Brown fox 42", CGPoint::new(12.0, 14.0)),
+                (
+                    "Quiet jump 7",
+                    CGPoint::new(points.width * 0.45, points.height * 0.6),
+                ),
+            ]
+        };
+        let captures = [
+            (CGSize::new(300.0, 120.0), 1.0),
+            (CGSize::new(600.0, 240.0), 2.0),
+            (CGSize::new(451.0, 200.0), 2.0),
+        ]
+        .map(|(points, scale)| (points, drawn_capture(points, scale, &lines_of(points))));
+        let mut recognizer = real_recognizer();
+
+        let checks = captures.map(|(points, (image, drawn))| {
+            let lines = recognizer
+                .recognize(&image, points, Instant::now())
+                .expect("the helper reads the capture");
+            (is_near(&lines, &drawn), lines, drawn)
+        });
+
+        assert!(checks.iter().all(|(is_near, _, _)| *is_near), "{checks:?}");
     }
 }
