@@ -16,7 +16,7 @@ use objc2_core_graphics::{CGColorSpace, CGDataProvider, CGImage};
 use typealike_core::controller::{Delivery, DeliverySink};
 
 use super::frame::{self, HelperAnswer, ImageLayout};
-use super::recovery::{LOAD_LIMIT, PastDeadlineStep, Recovery, RecoveryAction, StartReason};
+use super::recovery::{HUNG_LIMIT, Recovery, RecoveryAction, StartReason};
 use super::{RecognitionStop, RecognizedLine, VisionAnswer};
 
 /// Makes the command that starts a helper process.
@@ -28,8 +28,7 @@ pub(super) struct Recognizer {
     deliver: DeliverySink,
     deadline: Duration,
     helper: Option<Helper>,
-    /// The answer of the recognition past its deadline in a helper that loads its model, which
-    /// comes when that recognition ends.
+    /// The answer of the recognition past its deadline, which comes when that recognition ends.
     late: Option<mpsc::Receiver<VisionAnswer>>,
     recovery: Recovery,
 }
@@ -38,8 +37,6 @@ pub(super) struct Recognizer {
 struct Helper {
     process: Child,
     jobs: mpsc::Sender<RecognitionJob>,
-    /// Gets a message when the helper tells that it is ready.
-    ready: mpsc::Receiver<()>,
 }
 
 /// One image for the helper, and where its lines go.
@@ -65,14 +62,14 @@ impl Recognizer {
 
     /// Starts a helper unless one runs, so that it warms up Vision. `deliver` gets the end of the
     /// warm-up ([`Delivery::OcrWarmUpEnded`]) when the helper is ready or stops, and at the latest
-    /// after [`LOAD_LIMIT`], also when the helper hangs.
+    /// after [`HUNG_LIMIT`], also when the helper hangs.
     pub(super) fn warm_up(&mut self, now: Instant) {
         if self.prepare(now).is_some() || self.helper.is_none() {
             (self.deliver)(Delivery::OcrWarmUpEnded);
             return;
         }
         let deliver = Arc::clone(&self.deliver);
-        let Ok(limit) = DispatchTime::try_from(LOAD_LIMIT) else {
+        let Ok(limit) = DispatchTime::try_from(HUNG_LIMIT) else {
             return;
         };
         let queue =
@@ -124,39 +121,51 @@ impl Recognizer {
     /// Runs the action of [`Recovery`] before a recognition at `now`. Returns why no recognition
     /// runs, if none does.
     fn prepare(&mut self, now: Instant) -> Option<RecognitionStop> {
-        self.note_helper_events();
+        self.note_late_answer();
         match self.recovery.next_action(now) {
             RecoveryAction::Run => None,
             RecoveryAction::StayBusy => Some(RecognitionStop::Busy),
-            RecoveryAction::StayDown => Some(RecognitionStop::WorkerStopped),
+            RecoveryAction::StayDown => {
+                self.kill_helper();
+                Some(RecognitionStop::WorkerStopped)
+            }
             RecoveryAction::StartHelper(reason) => self.start_helper(reason),
         }
     }
 
-    /// Notes that the helper is ready, and that the recognition past its deadline ended.
-    fn note_helper_events(&mut self) {
-        if self
-            .helper
-            .as_ref()
-            .is_some_and(|helper| helper.ready.try_recv().is_ok())
-        {
-            self.recovery.helper_ready();
+    /// Notes the end of the recognition past its deadline, if it ended.
+    fn note_late_answer(&mut self) {
+        let Some(late) = &self.late else {
+            return;
+        };
+        let answer = late.try_recv();
+        if matches!(answer, Err(TryRecvError::Empty)) {
+            return;
         }
-        let has_late_ended = self
-            .late
-            .as_ref()
-            .is_some_and(|late| !matches!(late.try_recv(), Err(TryRecvError::Empty)));
-        if has_late_ended {
-            self.late = None;
+        self.late = None;
+        if let Ok(Err(error)) = &answer {
+            tracing::warn!(?error, "Vision failed to recognize the text of the window");
+        }
+        let is_answered = matches!(answer, Ok(Ok(_)));
+        if is_answered {
+            self.recovery.answered();
+        } else {
             self.recovery.late_recognition_ended();
-            tracing::info!("the recognition past its deadline ended");
+        }
+        tracing::info!(is_answered, "the recognition past its deadline ended");
+    }
+
+    /// Kills the current helper, if one runs.
+    fn kill_helper(&mut self) {
+        self.late = None;
+        if let Some(helper) = self.helper.take() {
+            tracing::warn!(process = helper.process.id(), "killed the OCR helper");
         }
     }
 
     /// Kills the current helper, if one runs, and starts a new one.
     fn start_helper(&mut self, reason: StartReason) -> Option<RecognitionStop> {
-        self.late = None;
-        self.helper = None;
+        self.kill_helper();
         let helper = Helper::start(&mut self.command, &self.deliver)
             .inspect_err(|error| tracing::warn!(%error, ?reason, "failed to start the OCR helper"))
             .ok();
@@ -169,23 +178,16 @@ impl Recognizer {
         Some(RecognitionStop::WorkerStopped)
     }
 
-    /// Kills the helper or keeps it for its late recognition, as [`Recovery`] decides.
+    /// Keeps the helper for the recognition that started at `since` and ran past its deadline, and
+    /// waits for its answer on `answered`.
     fn note_past_deadline(
         &mut self,
-        now: Instant,
+        since: Instant,
         answered: mpsc::Receiver<VisionAnswer>,
     ) -> RecognitionStop {
-        self.note_helper_events();
-        match self.recovery.ran_past_deadline(now) {
-            PastDeadlineStep::KillHelper => {
-                tracing::warn!(deadline = ?self.deadline, "killed the OCR helper, because a recognition ran past its deadline");
-                self.helper = None;
-            }
-            PastDeadlineStep::Wait => {
-                tracing::warn!(deadline = ?self.deadline, "a recognition ran past its deadline while the OCR helper loads its model");
-                self.late = Some(answered);
-            }
-        }
+        tracing::warn!(deadline = ?self.deadline, "a recognition ran past its deadline");
+        self.recovery.ran_past_deadline(since);
+        self.late = Some(answered);
         RecognitionStop::PastDeadline
     }
 
@@ -219,18 +221,15 @@ impl Helper {
             return Err(io::Error::other("the OCR helper has no pipes"));
         };
         let (jobs, received) = mpsc::channel();
-        let (ready_sender, ready) = mpsc::channel();
         let deliver = Arc::clone(deliver);
         let thread = thread::Builder::new()
             .name("OCR helper".to_owned())
-            .spawn(move || {
-                talk_to_helper(requests, answers, &received, &ready_sender, &deliver, started);
-            });
+            .spawn(move || talk_to_helper(requests, answers, &received, &deliver, started));
         if let Err(error) = thread {
             end_process(&mut process);
             return Err(error);
         }
-        Ok(Self { process, jobs, ready })
+        Ok(Self { process, jobs })
     }
 }
 
@@ -257,7 +256,6 @@ fn talk_to_helper(
     mut requests: ChildStdin,
     answers: ChildStdout,
     jobs: &mpsc::Receiver<RecognitionJob>,
-    ready: &mpsc::Sender<()>,
     deliver: &DeliverySink,
     started: Instant,
 ) {
@@ -265,7 +263,7 @@ fn talk_to_helper(
     let warm_up = read_answer(&mut answers);
     deliver(Delivery::OcrWarmUpEnded);
     log_warm_up(started.elapsed(), &warm_up);
-    if !matches!(warm_up, Ok(HelperAnswer::Ready { .. })) || ready.send(()).is_err() {
+    if !matches!(warm_up, Ok(HelperAnswer::Ready { .. })) {
         return;
     }
     for job in jobs {
@@ -362,6 +360,8 @@ mod tests {
 
     /// The longest wait for an answer of a fake helper, which answers in a few milliseconds.
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
+    /// The time from a request to the answer of a fake helper that answers past the deadline.
+    const LATE_ANSWER_DELAY: Duration = Duration::from_secs(3);
     const HANGS: &str = "exec sleep 600";
     const EXITS: &str = "exit 3";
 
@@ -389,19 +389,39 @@ mod tests {
         })
     }
 
+    /// The part of a shell script that reads one request for the test image.
+    fn read_request() -> String {
+        let payload = request_payload(&test_image(), CGSize::ZERO).expect("the test image has pixels");
+        format!("dd bs=1 count={} of=/dev/null 2>/dev/null", payload.len() + 4)
+    }
+
+    /// The part of a shell script that answers each later request for the test image with
+    /// `answer`.
+    fn answer_each_request(answer: &HelperAnswer) -> String {
+        format!("while {}; do {}; done", read_request(), printf_answer(answer))
+    }
+
     /// A fake helper that is ready, then answers each request for the test image with `answer`.
     fn answering(answer: &HelperAnswer) -> String {
-        let payload = request_payload(&test_image(), CGSize::ZERO).expect("the test image has pixels");
-        let request_bytes = payload.len() + 4;
-        format!(
-            "{}; while dd bs=1 count={request_bytes} of=/dev/null 2>/dev/null; do {}; done",
-            ready(),
-            printf_answer(answer)
-        )
+        format!("{}; {}", ready(), answer_each_request(answer))
     }
 
     fn answering_without_lines() -> String {
         answering(&HelperAnswer::Lines(Vec::new()))
+    }
+
+    /// A fake helper that is ready, answers its first request after [`LATE_ANSWER_DELAY`], then
+    /// answers each later request at once, each time without lines.
+    fn answering_late_without_lines() -> String {
+        let no_lines = HelperAnswer::Lines(Vec::new());
+        format!(
+            "{}; {}; sleep {}; {}; {}",
+            ready(),
+            read_request(),
+            LATE_ANSWER_DELAY.as_secs(),
+            printf_answer(&no_lines),
+            answer_each_request(&no_lines)
+        )
     }
 
     fn ready_then_hangs() -> String {
@@ -475,63 +495,93 @@ mod tests {
     }
 
     #[test]
-    fn helper_that_hangs_when_ready_is_killed_at_the_deadline_and_started_again_after_the_backoff() {
-        let (mut recognizer, starts) =
-            quiet_recognizer_of(vec![ready_then_hangs(), answering_without_lines()]);
+    fn helper_that_answers_past_the_deadline_is_kept_and_its_answer_ends_busy() {
+        let (mut recognizer, starts) = quiet_recognizer_of(vec![answering_late_without_lines()]);
         let image = test_image();
         let start = Instant::now();
-        recognizer.warm_up(start);
-        let first_helper = helper_process(&recognizer);
-        let stops = [
-            recognizer.recognize(&image, CGSize::ZERO, start).err(),
-            recognizer
-                .recognize(&image, CGSize::ZERO, start + seconds(1))
-                .err(),
-        ];
-        let is_first_helper_running = is_running(first_helper);
+        let late = recognizer.recognize(&image, CGSize::ZERO, start).err();
+        let helper = helper_process(&recognizer);
+        let busy = recognizer
+            .recognize(&image, CGSize::ZERO, start + seconds(1))
+            .err();
+        thread::sleep(LATE_ANSWER_DELAY);
 
-        let next = recognizer.recognize(&image, CGSize::ZERO, start + seconds(60));
+        let next = recognizer.recognize(&image, CGSize::ZERO, start + seconds(90));
 
         assert_eq!(
             (
-                stops,
-                is_first_helper_running,
+                late,
+                busy,
                 next.map(|lines| lines.len()),
+                is_running(helper),
                 starts.load(Ordering::SeqCst)
             ),
             (
-                [
-                    Some(RecognitionStop::PastDeadline),
-                    Some(RecognitionStop::WorkerStopped)
-                ],
-                false,
+                Some(RecognitionStop::PastDeadline),
+                Some(RecognitionStop::Busy),
                 Ok(0),
-                2
+                true,
+                1
             )
         );
     }
 
     #[test]
-    fn helper_that_hangs_before_it_is_ready_is_replaced_after_the_load_limit() {
-        let (mut recognizer, starts) = quiet_recognizer_of(vec![HANGS.to_owned(), answering_without_lines()]);
+    fn helper_that_hangs_is_killed_at_the_hung_limit_and_replaced_after_the_backoff() {
+        let (mut recognizer, starts) = quiet_recognizer_of(vec![
+            EXITS.to_owned(),
+            EXITS.to_owned(),
+            ready_then_hangs(),
+            answering_without_lines(),
+        ]);
         let image = test_image();
         let start = Instant::now();
-        recognizer.warm_up(start);
-        let first_helper = helper_process(&recognizer);
-        let late = recognizer.recognize(&image, CGSize::ZERO, start).err();
-        let is_first_helper_kept = is_running(first_helper);
+        let exits = [
+            recognizer.recognize(&image, CGSize::ZERO, start).err(),
+            recognizer
+                .recognize(&image, CGSize::ZERO, start + seconds(60))
+                .err(),
+        ];
+        let late = recognizer
+            .recognize(&image, CGSize::ZERO, start + seconds(180))
+            .err();
+        let hung_helper = helper_process(&recognizer);
+        let busy = recognizer
+            .recognize(&image, CGSize::ZERO, start + seconds(179) + HUNG_LIMIT)
+            .err();
+        let is_hung_helper_kept = is_running(hung_helper);
+        let killed = recognizer
+            .recognize(&image, CGSize::ZERO, start + seconds(180) + HUNG_LIMIT)
+            .err();
+        let is_hung_helper_killed = !is_running(hung_helper);
+        let starts_before_the_backoff = starts.load(Ordering::SeqCst);
 
-        let next = recognizer.recognize(&image, CGSize::ZERO, start + LOAD_LIMIT);
+        let next = recognizer.recognize(&image, CGSize::ZERO, start + seconds(420));
 
+        let stopped = Some(RecognitionStop::WorkerStopped);
         assert_eq!(
             (
+                exits,
                 late,
-                is_first_helper_kept,
-                is_running(first_helper),
+                busy,
+                is_hung_helper_kept,
+                killed,
+                is_hung_helper_killed,
+                starts_before_the_backoff,
                 next.map(|lines| lines.len()),
                 starts.load(Ordering::SeqCst)
             ),
-            (Some(RecognitionStop::PastDeadline), true, false, Ok(0), 2)
+            (
+                [stopped.clone(), stopped.clone()],
+                Some(RecognitionStop::PastDeadline),
+                Some(RecognitionStop::Busy),
+                true,
+                stopped,
+                true,
+                3,
+                Ok(0),
+                4
+            )
         );
     }
 

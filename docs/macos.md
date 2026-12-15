@@ -99,10 +99,11 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The recognitions run one at a time (`Recognizer`, `ocr/recognizer.rs`), and the read waits at most 4 s for each (`RECOGNITION_DEADLINE`). The deadline is shorter than the deadline of a screen read in core (5 s, `docs/core/prompt.md`, "Screen reads"). Thus the read answers without lines, and core keeps the lines of the tree.
 - At its start, each helper recognizes the letters "HI", drawn as black bars in a small image, so that Vision loads the model of the accurate level. A blank image does not load the model that reads the letters. Then the helper tells that it is ready.
   - The first helper starts when the controller asks for the warm-up (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR").
-  - TypeAlike tells core the end of the warm-up (`Delivery::OcrWarmUpEnded`) when the helper is ready or stops, and at the latest after 2 min (`LOAD_LIMIT`), also when the helper hangs. Each later helper also tells it, and core ignores it.
-- When a recognition runs past its deadline, `Recovery` (`ocr/recovery.rs`) decides what happens:
-  - When the helper told that it is ready, TypeAlike kills it at once, and the read answers without lines (`PastDeadline`).
-  - Before that, the recognition can wait for the load of the model, which took up to 53 s for the first load of a new program. Then each read answers without lines at once (`Busy`) until the late recognition ends. When the helper is still not ready 2 min after its start (`LOAD_LIMIT`), TypeAlike kills it. A capture and a look at the block cursor still run.
+  - TypeAlike tells core the end of the warm-up (`Delivery::OcrWarmUpEnded`) when the helper is ready or stops, and at the latest after 2 min (`HUNG_LIMIT`), also when the helper hangs. Each later helper also tells it, and core ignores it.
+- When a recognition runs past its deadline, the read answers without lines (`PastDeadline`), and `Recovery` (`ocr/recovery.rs`) decides what happens next:
+  - The helper keeps the recognition, because it can wait for a load of a model. The first load of a new program took up to 53 s, and a second load after the warm-up took 31 to 42 s.
+  - Until the late recognition ends, each read answers without lines at once (`Busy`). A capture and a look at the block cursor still run. When the late recognition gives lines, its answer ends the wait between two starts.
+  - When the late recognition runs for 2 min (`HUNG_LIMIT`), TypeAlike kills the helper at the next read.
 - TypeAlike starts a new helper at the next read after a kill, after 3 failed recognitions in a row (`FAILURES_BEFORE_RESTART`), and after the helper stopped by itself. During failures, each read still tries Vision, because a failure takes only about 12 ms and only an answer shows that Vision works again.
 - Between two starts without an answer of Vision, TypeAlike waits at least 1 min. The wait doubles with each start, up to 30 min. Without a helper, each read answers without lines at once (`WorkerStopped`). An answer of Vision ends the wait and the count of failures.
 - The helper gives the domain and the code of the error of a failed recognition, and the domain and the code of the first error under it (`VisionError`). TypeAlike writes them to the log with a warning. The error under it often tells the cause.
@@ -120,7 +121,8 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The same was true for 76 drawn lines in two columns (0.23 s and 0.21 s) and for 30 lines across the whole width (0.58 s and 0.32 s). Spanish lines also took 0.09 s after the small warm-up.
   - An image of 2400 "HI" glyphs in a grid loaded a second model after each warm-up: 31.6 s in the Rust test, and 42.5 s and 34.0 s in Swift. The next read of it took 0.6 s.
   - Thus the content of a capture, not its size, can start a second load. Drawn English and Spanish text started none.
-  - In a helper that is ready, a read that waits for a second load ends at the deadline, and TypeAlike kills the helper. It is not known whether the load goes on after the kill. If it does not, each such capture also kills the next helper, and the reads get no OCR during each wait between two starts. The log then shows `started the OCR helper` records with the reason `Hung` again and again.
+  - A read that waits for a second load ends at the deadline (`PastDeadline`). The helper keeps the load, so the reads are `Busy` until it ends. It is not known whether a kill stops the load. If it does, a kill at the deadline lets each next helper start the same load and get the same kill.
+  - The cause of the second load is not known. The request detects the language automatically and uses language correction.
 
 ## Fields
 
@@ -364,7 +366,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - `capture_ms` is the time of the capture by ScreenCaptureKit, also when it failed. `width` and `height` give the size of the image in pixels. Without them, the capture failed, for example after its limit of 3 s.
     - `hash_ms` is the time of the hash of the pixels. `is_unchanged` tells that the last OCR had the same pixels, so that Vision did not run.
     - `vision_ms` is the time of the recognition by Vision, also when it failed. `lines` counts the lines that the OCR gives. Without it, the OCR gave no text.
-    - `vision_stop` tells why the recognition gave no lines: `Failed`, `WorkerStopped` (no helper ran: it stopped, it failed to start, or the wait after its stop was not over), `PastDeadline` (Vision gave no answer within 4 s, and TypeAlike killed a helper that was ready) or `Busy` (a recognition past its deadline still ran in a helper that loaded its model, so Vision did not run).
+    - `vision_stop` tells why the recognition gave no lines: `Failed`, `WorkerStopped` (no helper ran: it stopped, it failed to start, or the wait after its stop was not over), `PastDeadline` (Vision gave no answer within 4 s, and the helper keeps the recognition) or `Busy` (a recognition past its deadline still ran in the helper, so Vision did not run).
     - `vision_error_domain` and `vision_error_code` give the error of a `Failed` recognition, and `vision_underlying_domain` and `vision_underlying_code` the first error under it, when Vision gives one.
   - `read the window of the previous app`: the id and the source of each read of the window of the app that the user left, with `waited_ms`, `duration_ms`, and the counts of its `lines` and `words`. It holds no text. The `ran OCR` record of its OCR has the span `app window read`.
   - `screen read got no answer`: core ended a read of the screen at its deadline, with the `source` of the read (`docs/core/prompt.md`, "Screen reads").

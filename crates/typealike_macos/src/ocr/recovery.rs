@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 /// The failures in a row after which the recognizer starts a new helper.
 const FAILURES_BEFORE_RESTART: u32 = 3;
-/// How long a helper can load the model of Vision before it is ready. The first load of the
-/// model of a new program took up to 53 s. A recognition that runs past its deadline before the
-/// helper is ready can wait for that load, so the recognizer waits for it up to this limit.
-pub(super) const LOAD_LIMIT: Duration = Duration::from_mins(2);
+/// How long one recognition can run before the recognizer kills its helper. A recognition can
+/// wait for a load of a model of Vision, which took up to 53 s. The warm-up also waits at most
+/// this long for the load.
+pub(super) const HUNG_LIMIT: Duration = Duration::from_mins(2);
 /// The least time from the start of a helper to the start of the next one, while no helper
 /// answers. It doubles with each start, up to [`MAX_BACKOFF`].
 const FIRST_BACKOFF: Duration = Duration::from_mins(1);
@@ -21,10 +21,9 @@ const MAX_BACKOFF: Duration = Duration::from_mins(30);
 pub(super) enum RecoveryAction {
     /// Runs the recognition on the current helper.
     Run,
-    /// Runs no recognition, because a recognition past its deadline still runs in a helper that
-    /// loads its model.
+    /// Runs no recognition, because a recognition past its deadline still runs in the helper.
     StayBusy,
-    /// Runs no recognition, because no helper runs and the backoff is not over.
+    /// Runs no recognition and kills the helper, if one runs, because the backoff is not over.
     StayDown,
     /// Kills the current helper, if one runs, and starts a new one for the recognition.
     StartHelper(StartReason),
@@ -35,7 +34,7 @@ pub(super) enum RecoveryAction {
 pub(super) enum StartReason {
     /// No helper ran before.
     First,
-    /// A recognition ran past its deadline, so the recognizer killed the helper.
+    /// A recognition ran past [`HUNG_LIMIT`], so the recognizer killed the helper.
     Hung,
     /// [`FAILURES_BEFORE_RESTART`] recognitions in a row failed.
     Failing,
@@ -43,21 +42,10 @@ pub(super) enum StartReason {
     Stopped,
 }
 
-/// What the recognizer does with a recognition past its deadline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PastDeadlineStep {
-    /// Kills the helper, because it was ready, or it loaded for longer than [`LOAD_LIMIT`].
-    KillHelper,
-    /// Keeps the helper, because the recognition can wait for the load of the model.
-    Wait,
-}
-
 /// The state of the helper, and the starts since the last answer of Vision.
 #[derive(Debug)]
 pub(super) struct Recovery {
     state: State,
-    is_ready: bool,
-    started: Option<Instant>,
     starts: u32,
     next_start: Option<Instant>,
 }
@@ -68,16 +56,14 @@ enum State {
     Down(StartReason),
     /// A helper runs, and the last `failures` recognitions in it failed.
     Running { failures: u32 },
-    /// A recognition past its deadline still runs in a helper that loads its model.
-    Late,
+    /// A recognition that started at `since` ran past its deadline and still runs.
+    Late { since: Instant },
 }
 
 impl Recovery {
     pub(super) fn new() -> Self {
         Self {
             state: State::Down(StartReason::First),
-            is_ready: false,
-            started: None,
             starts: 0,
             next_start: None,
         }
@@ -85,6 +71,11 @@ impl Recovery {
 
     /// Decides what the recognizer does at `now` before the next recognition.
     pub(super) fn next_action(&mut self, now: Instant) -> RecoveryAction {
+        if let State::Late { since } = self.state
+            && now.saturating_duration_since(since) >= HUNG_LIMIT
+        {
+            self.state = State::Down(StartReason::Hung);
+        }
         let is_backoff_over = self.next_start.is_none_or(|next| now >= next);
         match self.state {
             State::Down(reason) if is_backoff_over => self.start(now, reason),
@@ -93,22 +84,13 @@ impl Recovery {
                 self.start(now, StartReason::Failing)
             }
             State::Running { .. } => RecoveryAction::Run,
-            State::Late if self.has_loaded_too_long(now) && is_backoff_over => {
-                self.start(now, StartReason::Hung)
-            }
-            State::Late => RecoveryAction::StayBusy,
+            State::Late { .. } => RecoveryAction::StayBusy,
         }
-    }
-
-    /// Notes that the helper told that it is ready.
-    pub(super) fn helper_ready(&mut self) {
-        self.is_ready = true;
     }
 
     /// Notes that Vision answered with lines, also with none.
     pub(super) fn answered(&mut self) {
         self.state = State::Running { failures: 0 };
-        self.is_ready = true;
         self.starts = 0;
         self.next_start = None;
     }
@@ -120,41 +102,24 @@ impl Recovery {
         }
     }
 
-    /// Notes that a recognition ran past its deadline at `now`, and decides what happens to the
-    /// helper.
-    pub(super) fn ran_past_deadline(&mut self, now: Instant) -> PastDeadlineStep {
-        if self.is_ready || self.has_loaded_too_long(now) {
-            self.stopped(StartReason::Hung);
-            return PastDeadlineStep::KillHelper;
-        }
-        self.state = State::Late;
-        PastDeadlineStep::Wait
+    /// Notes that the recognition that started at `since` ran past its deadline. The helper keeps
+    /// it, because it can wait for a load of a model.
+    pub(super) fn ran_past_deadline(&mut self, since: Instant) {
+        self.state = State::Late { since };
     }
 
-    /// Notes that the recognition past its deadline ended.
+    /// Notes that the recognition past its deadline ended without lines.
     pub(super) fn late_recognition_ended(&mut self) {
         self.state = State::Running { failures: 0 };
     }
 
     /// Notes that the helper stopped by itself, or did not start.
     pub(super) fn helper_stopped(&mut self) {
-        self.stopped(StartReason::Stopped);
-    }
-
-    fn stopped(&mut self, reason: StartReason) {
-        self.state = State::Down(reason);
-        self.is_ready = false;
-    }
-
-    fn has_loaded_too_long(&self, now: Instant) -> bool {
-        self.started
-            .is_some_and(|started| now.duration_since(started) >= LOAD_LIMIT)
+        self.state = State::Down(StartReason::Stopped);
     }
 
     fn start(&mut self, now: Instant, reason: StartReason) -> RecoveryAction {
         self.state = State::Running { failures: 0 };
-        self.is_ready = false;
-        self.started = Some(now);
         self.next_start = Some(now + backoff(self.starts));
         self.starts = self.starts.saturating_add(1);
         RecoveryAction::StartHelper(reason)
@@ -288,71 +253,64 @@ mod tests {
     }
 
     #[test]
-    fn recognition_past_its_deadline_in_a_ready_helper_kills_it() {
-        let start = Instant::now();
-        let mut recovery = started_at(start);
-        recovery.helper_ready();
-
-        let step = recovery.ran_past_deadline(start + seconds(5));
-
-        assert_eq!(step, PastDeadlineStep::KillHelper);
-    }
-
-    #[test]
-    fn killed_helper_that_answered_before_starts_again_at_once() {
+    fn recognition_past_its_deadline_keeps_the_next_reads_busy_up_to_the_hung_limit() {
         let start = Instant::now();
         let mut recovery = started_at(start);
         recovery.answered();
-        recovery.ran_past_deadline(start + seconds(5));
+        recovery.ran_past_deadline(start + seconds(10));
 
-        let action = recovery.next_action(start + seconds(5));
+        let action = recovery.next_action(start + seconds(9) + HUNG_LIMIT);
 
-        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Hung));
-    }
-
-    #[test]
-    fn recognition_past_its_deadline_waits_for_a_helper_that_loads_its_model() {
-        let start = Instant::now();
-        let mut recovery = started_at(start);
-
-        let step = recovery.ran_past_deadline(start + seconds(5));
-
-        assert_eq!(
-            (step, recovery.next_action(start + seconds(10))),
-            (PastDeadlineStep::Wait, RecoveryAction::StayBusy)
-        );
-    }
-
-    #[test]
-    fn helper_that_loads_past_the_load_limit_is_replaced() {
-        let start = Instant::now();
-        let mut recovery = started_at(start);
-        recovery.ran_past_deadline(start + seconds(5));
-
-        let action = recovery.next_action(start + LOAD_LIMIT);
-
-        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Hung));
-    }
-
-    #[test]
-    fn recognition_past_its_deadline_after_the_load_limit_kills_the_helper() {
-        let start = Instant::now();
-        let mut recovery = started_at(start);
-
-        let step = recovery.ran_past_deadline(start + LOAD_LIMIT);
-
-        assert_eq!(step, PastDeadlineStep::KillHelper);
+        assert_eq!(action, RecoveryAction::StayBusy);
     }
 
     #[test]
     fn end_of_the_late_recognition_runs_the_next_one() {
         let start = Instant::now();
         let mut recovery = started_at(start);
-        recovery.ran_past_deadline(start + seconds(5));
+        recovery.ran_past_deadline(start);
         recovery.late_recognition_ended();
 
         let action = recovery.next_action(start + seconds(6));
 
         assert_eq!(action, RecoveryAction::Run);
+    }
+
+    #[test]
+    fn recognition_past_the_hung_limit_replaces_a_helper_that_answered_before_at_once() {
+        let start = Instant::now();
+        let mut recovery = started_at(start);
+        recovery.answered();
+        recovery.ran_past_deadline(start + seconds(10));
+
+        let action = recovery.next_action(start + seconds(10) + HUNG_LIMIT);
+
+        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Hung));
+    }
+
+    #[test]
+    fn recognition_past_the_hung_limit_stops_the_helper_until_the_backoff_is_over() {
+        let start = Instant::now();
+        let mut recovery = started_at(start);
+        recovery.helper_stopped();
+        recovery.next_action(start + seconds(60));
+        recovery.helper_stopped();
+        recovery.next_action(start + seconds(180));
+        recovery.ran_past_deadline(start + seconds(180));
+
+        let actions = [
+            recovery.next_action(start + seconds(180) + HUNG_LIMIT),
+            recovery.next_action(start + seconds(419)),
+            recovery.next_action(start + seconds(420)),
+        ];
+
+        assert_eq!(
+            actions,
+            [
+                RecoveryAction::StayDown,
+                RecoveryAction::StayDown,
+                RecoveryAction::StartHelper(StartReason::Hung)
+            ]
+        );
     }
 }
