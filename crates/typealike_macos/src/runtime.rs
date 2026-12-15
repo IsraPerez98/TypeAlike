@@ -51,7 +51,7 @@ use crate::language::ui_language;
 use crate::main_menu;
 use crate::menu_bar::{self, MenuBarItem};
 use crate::mirror::Mirror;
-use crate::ocr::{self, AccurateWarmUp};
+use crate::ocr;
 use crate::operation_clock::OperationClock;
 use crate::overlay::{self, Overlay};
 use crate::permissions;
@@ -107,7 +107,6 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
         shell: AppKitShell {
             focus: FocusTracker::new(),
             screen_text: ScreenTextReader::new(Arc::clone(&deliver), clock.clone()),
-            ocr_warm_up: AccurateWarmUp::new(Arc::clone(&deliver)),
             clipboard: ClipboardWatch::start(),
             menu_bar,
             overlay: Overlay::new(main_thread),
@@ -494,7 +493,6 @@ impl Runtime {
 struct AppKitShell {
     focus: FocusTracker,
     screen_text: ScreenTextReader,
-    ocr_warm_up: AccurateWarmUp,
     clipboard: ClipboardWatch,
     menu_bar: MenuBarItem,
     overlay: Overlay,
@@ -861,7 +859,7 @@ impl Shell for AppKitShell {
     }
 
     fn warm_up_ocr(&mut self) {
-        self.ocr_warm_up.start();
+        self.screen_text.warm_up_ocr();
     }
 
     fn ask_for_permission(&mut self, permission: Permission) {

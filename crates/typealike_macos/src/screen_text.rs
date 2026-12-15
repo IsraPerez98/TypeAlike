@@ -5,7 +5,7 @@
 //! thread as a delivery.
 
 use std::iter;
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
@@ -48,7 +48,14 @@ const MAX_RUN_GAP: CGFloat = 2.0;
 /// the reads after the current one and does not wait for it.
 #[derive(Debug)]
 pub(crate) struct ScreenTextReader {
-    requests: mpsc::Sender<ScreenRequest>,
+    requests: mpsc::Sender<ReaderRequest>,
+}
+
+/// What the reader does next.
+enum ReaderRequest {
+    Read(ScreenRequest),
+    /// Starts the helper process of the OCR, which warms up Vision.
+    WarmUpOcr,
 }
 
 /// A read that core asked for.
@@ -94,12 +101,21 @@ impl ScreenTextReader {
         self.send(read, ReadTarget::AppWindow { window, process });
     }
 
+    /// Starts the helper process of the OCR, which warms up Vision, and gives the end of that
+    /// warm-up to the controller ([`Delivery::OcrWarmUpEnded`]).
+    pub(crate) fn warm_up_ocr(&self) {
+        self.send_request(ReaderRequest::WarmUpOcr);
+    }
+
     fn send(&self, read: ScreenReadId, target: ReadTarget) {
-        let request = ScreenRequest {
+        self.send_request(ReaderRequest::Read(ScreenRequest {
             read,
             target,
             requested: Instant::now(),
-        };
+        }));
+    }
+
+    fn send_request(&self, request: ReaderRequest) {
         if self.requests.send(request).is_err() {
             tracing::warn!("the screen text reader stopped");
         }
@@ -108,12 +124,19 @@ impl ScreenTextReader {
 
 /// Answers the reads until the reader drops. Of the reads that wait together, only the newest
 /// read of the focused field and the newest read of a window of another app get an answer
-/// ([`newest_of_each_target`]). The queue block never returns, so each read drains its own
-/// autorelease pool.
-fn answer_reads(requests: &mpsc::Receiver<ScreenRequest>, deliver: &DeliverySink, clock: &OperationClock) {
-    let mut ocr = Ocr::new();
+/// ([`newest_of_each_target`]). A warm-up of the OCR runs before them. The queue block never
+/// returns, so each read drains its own autorelease pool.
+fn answer_reads(requests: &mpsc::Receiver<ReaderRequest>, deliver: &DeliverySink, clock: &OperationClock) {
+    let mut ocr = Ocr::new(Arc::clone(deliver));
     while let Ok(oldest) = requests.recv() {
-        for request in newest_of_each_target(iter::once(oldest).chain(requests.try_iter())) {
+        let mut reads = Vec::new();
+        for request in iter::once(oldest).chain(requests.try_iter()) {
+            match request {
+                ReaderRequest::Read(read) => reads.push(read),
+                ReaderRequest::WarmUpOcr => autoreleasepool(|_| ocr.warm_up()),
+            }
+        }
+        for request in newest_of_each_target(reads.into_iter()) {
             let started = Instant::now();
             let waited = started - request.requested;
             let answer = clock.time(Operation::ScreenRead, || {

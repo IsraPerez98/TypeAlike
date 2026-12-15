@@ -1,137 +1,170 @@
-//! When the recognizer of the OCR gives up on its worker: after a recognition that hangs past a
-//! hard limit, or after failures in a row. Vision has no call that cancels a recognition or that
-//! resets its state, so the only step is a new worker. This module decides, and the recognizer
-//! runs the actions.
+//! When the recognizer of the OCR starts its helper process, and when it kills it: after a
+//! recognition that hangs, after failures in a row, or after the helper stopped. Vision has no call
+//! that cancels a recognition or that resets its state, so the only step is a new process. This
+//! module decides, and the recognizer runs the actions.
 
 use std::time::{Duration, Instant};
 
-/// The failures in a row after which the recognizer replaces its worker.
-const FAILURES_BEFORE_REPLACEMENT: u32 = 3;
-/// How long a recognition past its deadline runs before the recognizer gives up on it. A load of a
-/// model of Vision took up to 53 s, so a recognition that waits for a load stays below it.
-const HUNG_LIMIT: Duration = Duration::from_secs(120);
-/// The least time from a replacement to the next one. It doubles with each replacement after the
-/// last answer of Vision, up to [`MAX_BACKOFF`].
-const FIRST_BACKOFF: Duration = Duration::from_secs(60);
+/// The failures in a row after which the recognizer starts a new helper.
+const FAILURES_BEFORE_RESTART: u32 = 3;
+/// How long a helper can load the model of Vision before it is ready. The first load of the
+/// model of a new program took up to 53 s. A recognition that runs past its deadline before the
+/// helper is ready can wait for that load, so the recognizer waits for it up to this limit.
+pub(super) const LOAD_LIMIT: Duration = Duration::from_mins(2);
+/// The least time from the start of a helper to the start of the next one, while no helper
+/// answers. It doubles with each start, up to [`MAX_BACKOFF`].
+const FIRST_BACKOFF: Duration = Duration::from_mins(1);
 const MAX_BACKOFF: Duration = Duration::from_mins(30);
-/// The most workers that the recognizer leaves in a hung recognition. Each one keeps its thread
-/// and its image until its recognition ends.
-pub(super) const MAX_HUNG_WORKERS: usize = 2;
 
 /// What the recognizer does before the next recognition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RecoveryAction {
-    /// Runs the recognition on the current worker.
+    /// Runs the recognition on the current helper.
     Run,
-    /// Runs no recognition, because a recognition past its deadline still runs.
+    /// Runs no recognition, because a recognition past its deadline still runs in a helper that
+    /// loads its model.
     StayBusy,
-    /// Runs no recognition, and tells that the recognizer stops to replace the workers that hang,
-    /// because [`MAX_HUNG_WORKERS`] already hang. It comes once for each recognition that hangs.
-    StayOff,
-    /// Replaces the worker, then runs the recognition on the new worker.
-    ReplaceWorker(ReplaceReason),
+    /// Runs no recognition, because no helper runs and the backoff is not over.
+    StayDown,
+    /// Kills the current helper, if one runs, and starts a new one for the recognition.
+    StartHelper(StartReason),
 }
 
-/// Why the recognizer replaces its worker.
+/// Why the recognizer starts a helper.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReplaceReason {
-    /// A recognition ran past [`HUNG_LIMIT`].
+pub(super) enum StartReason {
+    /// No helper ran before.
+    First,
+    /// A recognition ran past its deadline, so the recognizer killed the helper.
     Hung,
-    /// [`FAILURES_BEFORE_REPLACEMENT`] recognitions in a row failed.
+    /// [`FAILURES_BEFORE_RESTART`] recognitions in a row failed.
     Failing,
+    /// The helper stopped by itself, or did not start.
+    Stopped,
 }
 
-/// The state of the recognitions of Vision, and the replacements of the worker since the last
-/// answer of Vision.
+/// What the recognizer does with a recognition past its deadline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum PastDeadlineStep {
+    /// Kills the helper, because it was ready, or it loaded for longer than [`LOAD_LIMIT`].
+    KillHelper,
+    /// Keeps the helper, because the recognition can wait for the load of the model.
+    Wait,
+}
+
+/// The state of the helper, and the starts since the last answer of Vision.
 #[derive(Debug)]
 pub(super) struct Recovery {
     state: State,
-    replacements: u32,
-    next_replacement: Option<Instant>,
+    is_ready: bool,
+    started: Option<Instant>,
+    starts: u32,
+    next_start: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum State {
-    /// The last recognitions ended within their deadline, the last `failures` of them with an
-    /// error.
-    Ending { failures: u32 },
-    /// The recognition that started at `since` ran past its deadline and still runs.
-    Late { since: Instant, has_told_off: bool },
+    /// No helper runs, for this reason.
+    Down(StartReason),
+    /// A helper runs, and the last `failures` recognitions in it failed.
+    Running { failures: u32 },
+    /// A recognition past its deadline still runs in a helper that loads its model.
+    Late,
 }
 
 impl Recovery {
     pub(super) fn new() -> Self {
         Self {
-            state: State::Ending { failures: 0 },
-            replacements: 0,
-            next_replacement: None,
+            state: State::Down(StartReason::First),
+            is_ready: false,
+            started: None,
+            starts: 0,
+            next_start: None,
         }
     }
 
-    /// Decides what the recognizer does at `now` before the next recognition, while
-    /// `hung_workers` workers that it gave up on still run their recognition.
-    pub(super) fn next_action(&mut self, now: Instant, hung_workers: usize) -> RecoveryAction {
-        let is_backoff_over = self.next_replacement.is_none_or(|next| now >= next);
+    /// Decides what the recognizer does at `now` before the next recognition.
+    pub(super) fn next_action(&mut self, now: Instant) -> RecoveryAction {
+        let is_backoff_over = self.next_start.is_none_or(|next| now >= next);
         match self.state {
-            State::Ending { failures } if failures >= FAILURES_BEFORE_REPLACEMENT && is_backoff_over => {
-                self.replace(now, ReplaceReason::Failing)
+            State::Down(reason) if is_backoff_over => self.start(now, reason),
+            State::Down(_) => RecoveryAction::StayDown,
+            State::Running { failures } if failures >= FAILURES_BEFORE_RESTART && is_backoff_over => {
+                self.start(now, StartReason::Failing)
             }
-            State::Ending { .. } => RecoveryAction::Run,
-            State::Late { since, .. } if now.duration_since(since) < HUNG_LIMIT || !is_backoff_over => {
-                RecoveryAction::StayBusy
+            State::Running { .. } => RecoveryAction::Run,
+            State::Late if self.has_loaded_too_long(now) && is_backoff_over => {
+                self.start(now, StartReason::Hung)
             }
-            State::Late { .. } if hung_workers < MAX_HUNG_WORKERS => self.replace(now, ReplaceReason::Hung),
-            State::Late {
-                since,
-                has_told_off: false,
-            } => {
-                self.state = State::Late {
-                    since,
-                    has_told_off: true,
-                };
-                RecoveryAction::StayOff
-            }
-            State::Late { .. } => RecoveryAction::StayBusy,
+            State::Late => RecoveryAction::StayBusy,
         }
+    }
+
+    /// Notes that the helper told that it is ready.
+    pub(super) fn helper_ready(&mut self) {
+        self.is_ready = true;
     }
 
     /// Notes that Vision answered with lines, also with none.
     pub(super) fn answered(&mut self) {
-        *self = Self::new();
+        self.state = State::Running { failures: 0 };
+        self.is_ready = true;
+        self.starts = 0;
+        self.next_start = None;
     }
 
     /// Notes that a recognition failed within its deadline.
     pub(super) fn failed(&mut self) {
-        if let State::Ending { failures } = &mut self.state {
+        if let State::Running { failures } = &mut self.state {
             *failures = failures.saturating_add(1);
         }
     }
 
-    /// Notes that the recognition that started at `started` ran past its deadline.
-    pub(super) fn ran_past_deadline(&mut self, started: Instant) {
-        self.state = State::Late {
-            since: started,
-            has_told_off: false,
-        };
+    /// Notes that a recognition ran past its deadline at `now`, and decides what happens to the
+    /// helper.
+    pub(super) fn ran_past_deadline(&mut self, now: Instant) -> PastDeadlineStep {
+        if self.is_ready || self.has_loaded_too_long(now) {
+            self.stopped(StartReason::Hung);
+            return PastDeadlineStep::KillHelper;
+        }
+        self.state = State::Late;
+        PastDeadlineStep::Wait
     }
 
     /// Notes that the recognition past its deadline ended.
     pub(super) fn late_recognition_ended(&mut self) {
-        self.state = State::Ending { failures: 0 };
+        self.state = State::Running { failures: 0 };
     }
 
-    fn replace(&mut self, now: Instant, reason: ReplaceReason) -> RecoveryAction {
-        self.next_replacement = Some(now + backoff(self.replacements));
-        self.replacements = self.replacements.saturating_add(1);
-        self.state = State::Ending { failures: 0 };
-        RecoveryAction::ReplaceWorker(reason)
+    /// Notes that the helper stopped by itself, or did not start.
+    pub(super) fn helper_stopped(&mut self) {
+        self.stopped(StartReason::Stopped);
+    }
+
+    fn stopped(&mut self, reason: StartReason) {
+        self.state = State::Down(reason);
+        self.is_ready = false;
+    }
+
+    fn has_loaded_too_long(&self, now: Instant) -> bool {
+        self.started
+            .is_some_and(|started| now.duration_since(started) >= LOAD_LIMIT)
+    }
+
+    fn start(&mut self, now: Instant, reason: StartReason) -> RecoveryAction {
+        self.state = State::Running { failures: 0 };
+        self.is_ready = false;
+        self.started = Some(now);
+        self.next_start = Some(now + backoff(self.starts));
+        self.starts = self.starts.saturating_add(1);
+        RecoveryAction::StartHelper(reason)
     }
 }
 
-/// The least time after a replacement that follows `replacements` other replacements.
-fn backoff(replacements: u32) -> Duration {
+/// The least time after a start that follows `starts` other starts without an answer.
+fn backoff(starts: u32) -> Duration {
     FIRST_BACKOFF
-        .saturating_mul(2_u32.saturating_pow(replacements))
+        .saturating_mul(2_u32.saturating_pow(starts))
         .min(MAX_BACKOFF)
 }
 
@@ -143,44 +176,56 @@ mod tests {
         Duration::from_secs(count)
     }
 
+    /// A recovery with a helper that started at `at`.
+    fn started_at(at: Instant) -> Recovery {
+        let mut recovery = Recovery::new();
+        assert_eq!(
+            recovery.next_action(at),
+            RecoveryAction::StartHelper(StartReason::First)
+        );
+        recovery
+    }
+
     fn failed_times(recovery: &mut Recovery, count: u32) {
         (0..count).for_each(|_| recovery.failed());
     }
 
-    fn replace_for_failures(recovery: &mut Recovery, at: Instant) {
-        failed_times(recovery, FAILURES_BEFORE_REPLACEMENT);
+    #[test]
+    fn first_recognition_starts_the_helper_and_the_next_runs_on_it() {
+        let start = Instant::now();
+        let mut recovery = Recovery::new();
+
+        let actions = [recovery.next_action(start), recovery.next_action(start)];
+
         assert_eq!(
-            recovery.next_action(at, 0),
-            RecoveryAction::ReplaceWorker(ReplaceReason::Failing)
+            actions,
+            [
+                RecoveryAction::StartHelper(StartReason::First),
+                RecoveryAction::Run
+            ]
         );
     }
 
     #[test]
-    fn recognitions_run_while_vision_answers() {
+    fn failures_in_a_row_start_a_new_helper() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        recovery.answered();
+        let mut fewer = started_at(start);
+        let mut enough = started_at(start);
+        fewer.answered();
+        enough.answered();
+        failed_times(&mut fewer, FAILURES_BEFORE_RESTART - 1);
+        failed_times(&mut enough, FAILURES_BEFORE_RESTART);
 
-        let action = recovery.next_action(start, 0);
-
-        assert_eq!(action, RecoveryAction::Run);
-    }
-
-    #[test]
-    fn failures_in_a_row_replace_the_worker() {
-        let start = Instant::now();
-        let mut fewer = Recovery::new();
-        let mut enough = Recovery::new();
-        failed_times(&mut fewer, FAILURES_BEFORE_REPLACEMENT - 1);
-        failed_times(&mut enough, FAILURES_BEFORE_REPLACEMENT);
-
-        let actions = [fewer.next_action(start, 0), enough.next_action(start, 0)];
+        let actions = [
+            fewer.next_action(start + seconds(1)),
+            enough.next_action(start + seconds(1)),
+        ];
 
         assert_eq!(
             actions,
             [
                 RecoveryAction::Run,
-                RecoveryAction::ReplaceWorker(ReplaceReason::Failing)
+                RecoveryAction::StartHelper(StartReason::Failing)
             ]
         );
     }
@@ -188,33 +233,32 @@ mod tests {
     #[test]
     fn answer_ends_the_streak_of_failures() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        failed_times(&mut recovery, FAILURES_BEFORE_REPLACEMENT - 1);
+        let mut recovery = started_at(start);
+        failed_times(&mut recovery, FAILURES_BEFORE_RESTART - 1);
         recovery.answered();
         recovery.failed();
 
-        let action = recovery.next_action(start, 0);
+        let action = recovery.next_action(start);
 
         assert_eq!(action, RecoveryAction::Run);
     }
 
     #[test]
-    fn next_replacement_for_failures_waits_for_the_backoff() {
+    fn helper_that_stops_before_an_answer_starts_again_after_the_backoff() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        replace_for_failures(&mut recovery, start);
-        failed_times(&mut recovery, FAILURES_BEFORE_REPLACEMENT);
+        let mut recovery = started_at(start);
+        recovery.helper_stopped();
 
         let actions = [
-            recovery.next_action(start + FIRST_BACKOFF.saturating_sub(seconds(1)), 0),
-            recovery.next_action(start + FIRST_BACKOFF, 0),
+            recovery.next_action(start + FIRST_BACKOFF.saturating_sub(seconds(1))),
+            recovery.next_action(start + FIRST_BACKOFF),
         ];
 
         assert_eq!(
             actions,
             [
-                RecoveryAction::Run,
-                RecoveryAction::ReplaceWorker(ReplaceReason::Failing)
+                RecoveryAction::StayDown,
+                RecoveryAction::StartHelper(StartReason::Stopped)
             ]
         );
     }
@@ -222,21 +266,20 @@ mod tests {
     #[test]
     fn answer_ends_the_backoff() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        replace_for_failures(&mut recovery, start);
+        let mut recovery = started_at(start);
         recovery.answered();
-        failed_times(&mut recovery, FAILURES_BEFORE_REPLACEMENT);
+        recovery.helper_stopped();
 
-        let action = recovery.next_action(start + seconds(1), 0);
+        let action = recovery.next_action(start + seconds(1));
 
-        assert_eq!(action, RecoveryAction::ReplaceWorker(ReplaceReason::Failing));
+        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Stopped));
     }
 
     #[test]
-    fn backoff_doubles_with_each_replacement_up_to_its_limit() {
-        let replacements = [0, 1, 2, 5, u32::MAX];
+    fn backoff_doubles_with_each_start_up_to_its_limit() {
+        let starts = [0, 1, 2, 5, u32::MAX];
 
-        let backoffs = replacements.map(backoff);
+        let backoffs = starts.map(backoff);
 
         assert_eq!(
             backoffs,
@@ -245,73 +288,70 @@ mod tests {
     }
 
     #[test]
-    fn late_recognition_keeps_the_recognizer_busy_within_the_hung_limit() {
+    fn recognition_past_its_deadline_in_a_ready_helper_kills_it() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        recovery.ran_past_deadline(start);
+        let mut recovery = started_at(start);
+        recovery.helper_ready();
 
-        let action = recovery.next_action(start + HUNG_LIMIT.saturating_sub(seconds(1)), 0);
+        let step = recovery.ran_past_deadline(start + seconds(5));
 
-        assert_eq!(action, RecoveryAction::StayBusy);
+        assert_eq!(step, PastDeadlineStep::KillHelper);
     }
 
     #[test]
-    fn recognition_past_the_hung_limit_replaces_the_worker() {
+    fn killed_helper_that_answered_before_starts_again_at_once() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        recovery.ran_past_deadline(start);
+        let mut recovery = started_at(start);
+        recovery.answered();
+        recovery.ran_past_deadline(start + seconds(5));
 
-        let action = recovery.next_action(start + HUNG_LIMIT, 0);
+        let action = recovery.next_action(start + seconds(5));
 
-        assert_eq!(action, RecoveryAction::ReplaceWorker(ReplaceReason::Hung));
+        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Hung));
     }
 
     #[test]
-    fn replacement_of_a_hung_worker_also_waits_for_the_backoff() {
+    fn recognition_past_its_deadline_waits_for_a_helper_that_loads_its_model() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        let third_replacement = start + seconds(180);
-        replace_for_failures(&mut recovery, start);
-        replace_for_failures(&mut recovery, start + seconds(60));
-        replace_for_failures(&mut recovery, third_replacement);
-        recovery.ran_past_deadline(third_replacement);
+        let mut recovery = started_at(start);
 
-        let actions = [
-            recovery.next_action(third_replacement + HUNG_LIMIT, 0),
-            recovery.next_action(third_replacement + backoff(2), 0),
-        ];
+        let step = recovery.ran_past_deadline(start + seconds(5));
 
         assert_eq!(
-            actions,
-            [
-                RecoveryAction::StayBusy,
-                RecoveryAction::ReplaceWorker(ReplaceReason::Hung)
-            ]
+            (step, recovery.next_action(start + seconds(10))),
+            (PastDeadlineStep::Wait, RecoveryAction::StayBusy)
         );
     }
 
     #[test]
-    fn too_many_hung_workers_keep_the_recognizer_off_and_tell_it_once() {
+    fn helper_that_loads_past_the_load_limit_is_replaced() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        recovery.ran_past_deadline(start);
+        let mut recovery = started_at(start);
+        recovery.ran_past_deadline(start + seconds(5));
 
-        let actions = [
-            recovery.next_action(start + HUNG_LIMIT, MAX_HUNG_WORKERS),
-            recovery.next_action(start + HUNG_LIMIT, MAX_HUNG_WORKERS),
-        ];
+        let action = recovery.next_action(start + LOAD_LIMIT);
 
-        assert_eq!(actions, [RecoveryAction::StayOff, RecoveryAction::StayBusy]);
+        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Hung));
+    }
+
+    #[test]
+    fn recognition_past_its_deadline_after_the_load_limit_kills_the_helper() {
+        let start = Instant::now();
+        let mut recovery = started_at(start);
+
+        let step = recovery.ran_past_deadline(start + LOAD_LIMIT);
+
+        assert_eq!(step, PastDeadlineStep::KillHelper);
     }
 
     #[test]
     fn end_of_the_late_recognition_runs_the_next_one() {
         let start = Instant::now();
-        let mut recovery = Recovery::new();
-        recovery.ran_past_deadline(start);
+        let mut recovery = started_at(start);
+        recovery.ran_past_deadline(start + seconds(5));
         recovery.late_recognition_ended();
 
-        let action = recovery.next_action(start + seconds(1), 0);
+        let action = recovery.next_action(start + seconds(6));
 
         assert_eq!(action, RecoveryAction::Run);
     }

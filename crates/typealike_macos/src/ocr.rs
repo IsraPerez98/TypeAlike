@@ -2,20 +2,23 @@
 //! text: `ScreenCaptureKit` captures a band of the window around the focused field, and Vision
 //! recognizes the text in it. This needs the Screen & System Audio Recording permission.
 
+mod frame;
+mod helper;
+mod recognizer;
 mod recovery;
+
+pub use helper::{OCR_HELPER_FLAG, run_ocr_helper};
 
 use std::cmp::Reverse;
 use std::hash::{DefaultHasher, Hasher};
+use std::process::Command;
 use std::ptr::{self, NonNull};
-use std::sync::mpsc::{RecvTimeoutError, TryRecvError};
-use std::sync::{Arc, mpsc};
-use std::thread;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use block2::RcBlock;
-use dispatch2::{DispatchQoS, DispatchQueue, GlobalQueueIdentifier};
 use objc2::AllocAnyThread;
-use objc2::rc::{Retained, autoreleasepool};
+use objc2::rc::Retained;
 use objc2_app_kit::NSWorkspace;
 use objc2_core_foundation::{CFData, CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
@@ -27,7 +30,7 @@ use objc2_screen_capture_kit::{
     SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration, SCWindow,
 };
 use objc2_vision::{VNImageRequestHandler, VNRecognizeTextRequest, VNRequest, VNRequestTextRecognitionLevel};
-use typealike_core::controller::{Delivery, DeliverySink};
+use typealike_core::controller::DeliverySink;
 use typealike_core::desktop::{
     Confidence, CursorLook, EnergySaver, OcrAvailability, OcrRead, PixelColor, ReadArea, ScreenLine,
     ScreenPixels, ScreenRect, ScreenText,
@@ -37,7 +40,7 @@ use crate::accessibility::{self, ROLE_ATTRIBUTE, WEB_AREA_ROLE, WINDOW_ROLE};
 use crate::energy_saver;
 use crate::focus::{self, FocusedField, FrontWindow};
 use crate::geometry::{contains, intersection, moved_by, screen_rect};
-use recovery::{Recovery, RecoveryAction, ReplaceReason};
+use recognizer::{HelperCommand, Recognizer};
 
 /// The height of the window above and below the field that the OCR reads, in points. Core keeps
 /// only the lines nearest to the caret, so an OCR of the lines farther away is wasted work.
@@ -147,10 +150,12 @@ struct RecognitionInput {
 }
 
 /// A line that the OCR recognized, with its frame in points from the top left corner of the band.
+#[derive(Debug, Clone, PartialEq)]
 struct RecognizedLine {
     text: String,
     frame: CGRect,
-    confidence: Confidence,
+    /// How sure Vision is of the text, from 0 to 1.
+    confidence: f32,
 }
 
 /// A capture of a band of a window.
@@ -162,12 +167,19 @@ struct Capture {
 }
 
 impl Ocr {
-    /// Creates the OCR, with the thread that runs Vision.
-    pub(crate) fn new() -> Self {
+    /// Creates the OCR, which runs Vision in a helper process of the same program. It tells
+    /// `deliver` the end of each warm-up of a helper. It starts no helper yet.
+    pub(crate) fn new(deliver: DeliverySink) -> Self {
         Self {
             last: None,
-            recognizer: Recognizer::new(recognize, RECOGNITION_DEADLINE),
+            recognizer: Recognizer::new(helper_command(), deliver, RECOGNITION_DEADLINE),
         }
+    }
+
+    /// Starts the helper unless one runs, so that Vision loads its model before the first read,
+    /// and tells the end of that warm-up ([`typealike_core::controller::Delivery::OcrWarmUpEnded`]).
+    pub(crate) fn warm_up(&mut self) {
+        self.recognizer.warm_up(Instant::now());
     }
 
     /// Reads the text near the focused field of the app of `process` from a capture of the area
@@ -345,7 +357,8 @@ fn milliseconds(duration: Duration) -> f64 {
 enum RecognitionStop {
     /// Vision failed with this error.
     Failed(VisionError),
-    /// The thread of the recognizer did not run, for example because it failed to start.
+    /// No helper process ran: it stopped, it failed to start, or the wait after its stop was not
+    /// over.
     WorkerStopped,
     /// Vision gave no answer within the deadline, and the recognition still runs.
     PastDeadline,
@@ -413,237 +426,16 @@ impl ErrorCode {
 /// What a recognition by Vision gives: its lines, or its error.
 type VisionAnswer = Result<Vec<RecognizedLine>, VisionError>;
 
-/// A function that recognizes the lines of an image, which shows a size in points of the screen.
-type RecognizeFn = dyn Fn(&CGImage, CGSize) -> VisionAnswer + Send + Sync;
-
-/// Runs the recognitions of Vision one at a time on a worker thread, and waits for each at most for
-/// its deadline. A recognition that never returns thus stops no screen read. While a recognition
-/// past its deadline runs, the recognizer starts no other one: Vision runs the recognitions of a
-/// process one after the other, so a new one would wait behind it. After a recognition that hangs
-/// or a streak of failures, the recognizer starts a new worker ([`Recovery`]).
-struct Recognizer {
-    recognize: Arc<RecognizeFn>,
-    jobs: mpsc::Sender<RecognitionJob>,
-    deadline: Duration,
-    /// The answer of the recognition past its deadline, which comes when that recognition ends.
-    late: Option<mpsc::Receiver<VisionAnswer>>,
-    /// The answers of the recognitions of the workers that the recognizer gave up on. Vision cannot
-    /// cancel a recognition, so each of these workers keeps its thread until its recognition ends.
-    hung: Vec<mpsc::Receiver<VisionAnswer>>,
-    recovery: Recovery,
-}
-
-/// One image for the thread of the recognizer, and where its lines go.
-struct RecognitionJob {
-    image: CFRetained<CGImage>,
-    size: CGSize,
-    answer: mpsc::Sender<VisionAnswer>,
-}
-
-impl Recognizer {
-    /// Starts the worker that runs `recognize` for each image, and waits for each answer at most
-    /// for `deadline`.
-    fn new(
-        recognize: impl Fn(&CGImage, CGSize) -> VisionAnswer + Send + Sync + 'static,
-        deadline: Duration,
-    ) -> Self {
-        let recognize: Arc<RecognizeFn> = Arc::new(recognize);
-        Self {
-            jobs: start_worker(&recognize),
-            recognize,
-            deadline,
-            late: None,
-            hung: Vec::new(),
-            recovery: Recovery::new(),
-        }
-    }
-
-    /// Recognizes the lines of `image`, which shows `size` points of the screen, in a recognition
-    /// that starts at `now`.
-    fn recognize(
-        &mut self,
-        image: &CFRetained<CGImage>,
-        size: CGSize,
-        now: Instant,
-    ) -> Result<Vec<RecognizedLine>, RecognitionStop> {
-        self.forget_ended_recognitions();
-        match self.recovery.next_action(now, self.hung.len()) {
-            RecoveryAction::Run => {}
-            RecoveryAction::StayBusy => return Err(RecognitionStop::Busy),
-            RecoveryAction::StayOff => {
-                self.log_stay_off();
-                return Err(RecognitionStop::Busy);
-            }
-            RecoveryAction::ReplaceWorker(reason) => self.replace_worker(reason),
-        }
-        let (answer, answered) = mpsc::channel();
-        let job = RecognitionJob {
-            image: image.clone(),
-            size,
-            answer,
-        };
-        if self.jobs.send(job).is_err() {
-            tracing::warn!("the thread of the OCR stopped");
-            self.recovery.failed();
-            return Err(RecognitionStop::WorkerStopped);
-        }
-        match answered.recv_timeout(self.deadline) {
-            Ok(Ok(lines)) => {
-                self.recovery.answered();
-                Ok(lines)
-            }
-            Ok(Err(error)) => {
-                self.recovery.failed();
-                Err(RecognitionStop::Failed(error))
-            }
-            Err(RecvTimeoutError::Timeout) => {
-                tracing::warn!(deadline = ?self.deadline, "a recognition of Vision ran past its deadline");
-                self.recovery.ran_past_deadline(now);
-                self.late = Some(answered);
-                Err(RecognitionStop::PastDeadline)
-            }
-            Err(RecvTimeoutError::Disconnected) => {
-                self.recovery.failed();
-                Err(RecognitionStop::WorkerStopped)
-            }
-        }
-    }
-
-    /// Forgets the recognition past its deadline and each hung recognition that ended.
-    fn forget_ended_recognitions(&mut self) {
-        if self.late.as_ref().is_some_and(has_ended) {
-            self.late = None;
-            self.recovery.late_recognition_ended();
-            tracing::info!("the recognition past its deadline ended");
-        }
-        let hung_before = self.hung.len();
-        self.hung.retain(|hung| !has_ended(hung));
-        if self.hung.len() < hung_before {
-            tracing::info!(
-                hung_workers = self.hung.len(),
-                "a recognition that the OCR gave up on ended"
-            );
-            #[cfg(feature = "suggestion-log")]
-            tracing::info!(
-                target: typealike_core::SUGGESTION_LOG_TARGET,
-                hung_workers = self.hung.len(),
-                "a hung OCR worker ended"
-            );
-        }
-    }
-
-    /// Starts a new worker for the next recognitions. The old worker ends after its recognition,
-    /// also one that runs past its deadline, because it gets no other job.
-    fn replace_worker(&mut self, reason: ReplaceReason) {
-        self.hung.extend(self.late.take());
-        self.jobs = start_worker(&self.recognize);
-        tracing::warn!(
-            ?reason,
-            hung_workers = self.hung.len(),
-            "replaced the thread of the OCR"
-        );
-        #[cfg(feature = "suggestion-log")]
-        tracing::info!(
-            target: typealike_core::SUGGESTION_LOG_TARGET,
-            ?reason,
-            hung_workers = self.hung.len(),
-            "replaced the OCR worker"
-        );
-    }
-
-    fn log_stay_off(&self) {
-        tracing::error!(
-            hung_workers = self.hung.len(),
-            "the OCR stays off, because too many recognitions of Vision hang"
-        );
-        #[cfg(feature = "suggestion-log")]
-        tracing::info!(
-            target: typealike_core::SUGGESTION_LOG_TARGET,
-            hung_workers = self.hung.len(),
-            "kept the OCR off"
-        );
-    }
-}
-
-/// Starts a thread that runs `recognize` for each job, and returns where its jobs go. When the
-/// thread fails to start, each job fails to send.
-fn start_worker(recognize: &Arc<RecognizeFn>) -> mpsc::Sender<RecognitionJob> {
-    let (jobs, received) = mpsc::channel::<RecognitionJob>();
-    let recognize = Arc::clone(recognize);
-    let worker = thread::Builder::new().name("OCR".to_owned()).spawn(move || {
-        for job in received {
-            let lines = autoreleasepool(|_| recognize(&job.image, job.size));
-            if job.answer.send(lines).is_err() {
-                tracing::debug!("a recognition ended after its read stopped to wait for it");
-            }
-        }
-    });
-    if let Err(error) = worker {
-        tracing::warn!(%error, "failed to start the thread of the OCR");
-    }
-    jobs
-}
-
-/// Whether the recognition that gives its answer to `answer` ended, with or without an answer.
-fn has_ended(answer: &mpsc::Receiver<VisionAnswer>) -> bool {
-    !matches!(answer.try_recv(), Err(TryRecvError::Empty))
-}
-
-/// The warm-up of the Accurate level, once in each process. Vision loads the model of that level
-/// at the first recognition of a process, which took about 24 s in a new build.
-pub(crate) struct AccurateWarmUp {
-    is_started: bool,
-    deliver: DeliverySink,
-}
-
-impl AccurateWarmUp {
-    /// Creates the warm-up, which tells `deliver` when it ends.
-    pub(crate) fn new(deliver: DeliverySink) -> Self {
-        Self {
-            is_started: false,
-            deliver,
-        }
-    }
-
-    /// Starts the warm-up the first time, on a queue with a low priority and off the thread of
-    /// the screen reads. It tells `deliver` when it ends, also when it failed.
-    pub(crate) fn start(&mut self) {
-        if self.is_due() {
-            let deliver = Arc::clone(&self.deliver);
-            DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility))
-                .exec_async(move || {
-                    warm_up_accurate();
-                    deliver(Delivery::OcrWarmUpEnded);
-                });
-        }
-    }
-
-    /// Tells whether the warm-up starts now, and then counts it as started.
-    fn is_due(&mut self) -> bool {
-        !std::mem::replace(&mut self.is_started, true)
-    }
-}
-
-/// Recognizes the letters of a small image at the Accurate level, so that Vision loads its model,
-/// and tells whether the model loaded. A recognition without lines can leave the model unloaded, so
-/// it counts as failed.
-fn warm_up_accurate() -> bool {
-    let started = Instant::now();
-    let lines = warm_up_image().and_then(|image| recognize(&image, CGSize::ZERO).ok());
-    let is_loaded = lines.as_ref().is_some_and(|lines| !lines.is_empty());
-    tracing::debug!(
-        duration = ?started.elapsed(),
-        lines = lines.as_ref().map(Vec::len),
-        "OCR warm-up of the accurate level"
-    );
-    #[cfg(feature = "suggestion-log")]
-    tracing::info!(
-        target: typealike_core::SUGGESTION_LOG_TARGET,
-        duration_ms = milliseconds(started.elapsed()),
-        lines = lines.as_ref().map(Vec::len),
-        "warmed up OCR"
-    );
-    is_loaded
+/// The command that starts this program as the OCR helper process ([`OCR_HELPER_FLAG`]).
+fn helper_command() -> HelperCommand {
+    let program = std::env::current_exe()
+        .inspect_err(|error| tracing::warn!(%error, "found no path to the program for the OCR helper"))
+        .unwrap_or_default();
+    Box::new(move || {
+        let mut command = Command::new(&program);
+        command.arg(OCR_HELPER_FLAG);
+        command
+    })
 }
 
 /// Makes the image of the warm-up from [`warm_up_pixels`].
@@ -819,7 +611,7 @@ fn screen_text_of(
             .map(|line| ScreenLine {
                 text: line.text.clone(),
                 frame: screen_rect(moved_by(line.frame, band_origin)),
-                confidence: line.confidence,
+                confidence: Confidence::from_fraction(line.confidence),
             })
             .collect(),
         caret: caret.map(screen_rect),
@@ -1203,7 +995,7 @@ fn recognize(image: &CGImage, size: CGSize) -> VisionAnswer {
                 text: candidate.string().to_string(),
                 // SAFETY: plain call on a valid observation.
                 frame: frame_in_band(unsafe { observation.boundingBox() }, size),
-                confidence: Confidence::from_fraction(candidate.confidence()),
+                confidence: candidate.confidence(),
             })
         })
         .collect())
@@ -1225,8 +1017,6 @@ fn frame_in_band(bounds: CGRect, size: CGSize) -> CGRect {
 mod tests {
     use std::ffi::c_void;
     use std::fmt::Write as _;
-
-    use std::sync::Mutex;
 
     use objc2::runtime::AnyObject;
     use objc2_core_foundation::{CFType, CFURL};
@@ -1255,10 +1045,6 @@ mod tests {
         assert_eq!(picks, cases.map(|(_, _, pick)| pick));
     }
 
-    /// The longest time that a test recognition runs before it answers.
-    const TEST_DEADLINE: Duration = Duration::from_millis(200);
-    const AN_HOUR: Duration = Duration::from_hours(1);
-
     fn made_up_vision_error() -> VisionError {
         VisionError {
             top: ErrorCode {
@@ -1267,134 +1053,6 @@ mod tests {
             },
             underlying: None,
         }
-    }
-
-    #[test]
-    fn recognizer_gives_the_lines_of_a_recognition_within_its_deadline() {
-        let mut recognizer = Recognizer::new(|_, _| Ok(Vec::new()), Duration::from_secs(60));
-        let image = warm_up_image().expect("the warm-up image");
-
-        let lines = recognizer.recognize(&image, CGSize::ZERO, Instant::now());
-
-        assert_eq!(lines.map(|lines| lines.len()), Ok(0));
-    }
-
-    #[test]
-    fn recognizer_starts_no_recognition_while_one_runs_past_its_deadline() {
-        let (_release, released) = mpsc::channel::<()>();
-        let released = Mutex::new(released);
-        let mut recognizer = Recognizer::new(
-            move |_, _| {
-                let _ = released.lock().expect("no recognition panics").recv(); // The end of the test also ends the wait.
-                Ok(Vec::new())
-            },
-            Duration::from_millis(10),
-        );
-        let image = warm_up_image().expect("the warm-up image");
-        let start = Instant::now();
-
-        let stops = [
-            recognizer.recognize(&image, CGSize::ZERO, start).err(),
-            recognizer.recognize(&image, CGSize::ZERO, start).err(),
-        ];
-
-        assert_eq!(
-            stops,
-            [Some(RecognitionStop::PastDeadline), Some(RecognitionStop::Busy)]
-        );
-    }
-
-    #[test]
-    fn recognizer_runs_the_next_recognition_after_the_late_one_ended() {
-        let (release, released) = mpsc::channel::<()>();
-        let released = Mutex::new(released);
-        let mut recognizer = Recognizer::new(
-            move |_, _| {
-                let _ = released.lock().expect("no recognition panics").recv(); // The drop of the sender ends each wait.
-                Ok(Vec::new())
-            },
-            TEST_DEADLINE,
-        );
-        let image = warm_up_image().expect("the warm-up image");
-        let start = Instant::now();
-        let late = recognizer.recognize(&image, CGSize::ZERO, start).err();
-        drop(release);
-        let (answer, answered) = mpsc::channel();
-        let barrier = RecognitionJob {
-            image: image.clone(),
-            size: CGSize::ZERO,
-            answer,
-        };
-        recognizer.jobs.send(barrier).expect("the thread of the OCR runs");
-        answered
-            .recv()
-            .expect("the thread runs the jobs in order")
-            .expect("the barrier recognition answers");
-
-        let next = recognizer.recognize(&image, CGSize::ZERO, start);
-
-        assert_eq!(
-            (late, next.map(|lines| lines.len())),
-            (Some(RecognitionStop::PastDeadline), Ok(0))
-        );
-    }
-
-    #[test]
-    fn recognizer_replaces_a_worker_whose_recognition_hangs_past_the_limit() {
-        let (_release, released) = mpsc::channel::<()>();
-        let first_wait = Mutex::new(Some(released));
-        let mut recognizer = Recognizer::new(
-            move |_, _| {
-                let wait = first_wait.lock().expect("no recognition panics").take();
-                let _ = wait.map(|released| released.recv()); // Only the first recognition waits, until the end of the test.
-                Ok(Vec::new())
-            },
-            TEST_DEADLINE,
-        );
-        let image = warm_up_image().expect("the warm-up image");
-        let start = Instant::now();
-        let late = recognizer.recognize(&image, CGSize::ZERO, start).err();
-
-        let next = recognizer.recognize(&image, CGSize::ZERO, start + AN_HOUR);
-
-        assert_eq!(
-            (late, next.map(|lines| lines.len())),
-            (Some(RecognitionStop::PastDeadline), Ok(0))
-        );
-    }
-
-    #[test]
-    fn recognizer_replaces_its_worker_after_failures_in_a_row() {
-        let (threads, ran_on) = mpsc::channel();
-        let mut recognizer = Recognizer::new(
-            move |_, _| {
-                threads
-                    .send(thread::current().id())
-                    .expect("the test keeps the receiver");
-                Err(made_up_vision_error())
-            },
-            Duration::from_secs(60),
-        );
-        let image = warm_up_image().expect("the warm-up image");
-        let start = Instant::now();
-        let stops = [
-            recognizer.recognize(&image, CGSize::ZERO, start).err(),
-            recognizer.recognize(&image, CGSize::ZERO, start).err(),
-            recognizer.recognize(&image, CGSize::ZERO, start).err(),
-        ];
-
-        recognizer.recognize(&image, CGSize::ZERO, start).err();
-
-        let first_thread = ran_on.recv().expect("the first recognition ran");
-        let on_first_thread = ran_on
-            .try_iter()
-            .map(|thread| thread == first_thread)
-            .collect::<Vec<_>>();
-        let failed = Some(RecognitionStop::Failed(made_up_vision_error()));
-        assert_eq!(
-            (stops, on_first_thread),
-            ([failed.clone(), failed.clone(), failed], vec![true, true, false])
-        );
     }
 
     #[test]
@@ -1667,34 +1325,13 @@ mod tests {
     }
 
     #[test]
-    fn accurate_warm_up_is_due_only_the_first_time() {
-        let mut warm_up = AccurateWarmUp::new(Arc::new(|_| {}));
-
-        let due = [warm_up.is_due(), warm_up.is_due()];
-
-        assert_eq!(due, [true, false]);
-    }
-
-    #[test]
     #[ignore = "runs Vision at the Accurate level, which loads its model for seconds"]
     fn warm_up_image_loads_the_accurate_level() {
-        assert!(warm_up_accurate());
-    }
+        let image = warm_up_image().expect("the warm-up image");
 
-    #[test]
-    #[ignore = "runs Vision at the Accurate level, which loads its model for seconds"]
-    fn started_warm_up_tells_its_end() {
-        let (sender, receiver) = mpsc::channel();
-        let mut warm_up = AccurateWarmUp::new(Arc::new(move |delivery| {
-            sender.send(delivery).expect("the test keeps the receiver");
-        }));
+        let lines = recognize(&image, CGSize::ZERO).map(|lines| lines.len());
 
-        warm_up.start();
-
-        assert_eq!(
-            receiver.recv_timeout(Duration::from_secs(120)).ok(),
-            Some(Delivery::OcrWarmUpEnded)
-        );
+        assert!(lines.as_ref().is_ok_and(|&count| count > 0), "{lines:?}");
     }
 
     #[test]

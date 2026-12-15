@@ -14,6 +14,9 @@ use typealike_core::release::{Build, BuildKind};
 const COMMIT: &str = env!("TYPEALIKE_COMMIT");
 
 fn main() -> anyhow::Result<()> {
+    if let Some(helper) = platform::run_helper() {
+        return helper;
+    }
     // SAFETY: no other thread runs yet.
     unsafe { typealike_llm::disable_metal_residency_sets() };
     let build = Build {

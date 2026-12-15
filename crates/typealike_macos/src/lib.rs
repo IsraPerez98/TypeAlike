@@ -48,6 +48,7 @@ pub use account::account_name;
 pub use keychain::Keychain;
 pub use language::ui_language;
 pub use launch_agent::LaunchAgent;
+pub use ocr::{OCR_HELPER_FLAG, run_ocr_helper};
 pub use spelling::{MacDictionaries, SpellingDictionary};
 
 use typealike_core::controller::Services;

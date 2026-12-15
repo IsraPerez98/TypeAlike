@@ -69,6 +69,23 @@ const fn installer_suffix() -> &'static str {
     }
 }
 
+/// Runs the OCR helper process instead of the app when the program started with its flag, and
+/// gives its result.
+#[cfg(target_os = "macos")]
+pub(crate) fn run_helper() -> Option<anyhow::Result<()>> {
+    use anyhow::Context as _;
+    let is_helper = std::env::args_os()
+        .nth(1)
+        .is_some_and(|flag| flag == typealike_macos::OCR_HELPER_FLAG);
+    is_helper.then(|| typealike_macos::run_ocr_helper().context("the OCR helper stopped"))
+}
+
+/// Gives nothing: TypeAlike starts no helper process on this OS.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn run_helper() -> Option<anyhow::Result<()>> {
+    None
+}
+
 /// The folder of the settings, the earlier writing, the models and the suggestion log.
 #[cfg(target_os = "macos")]
 pub(crate) fn data_dir() -> anyhow::Result<std::path::PathBuf> {
