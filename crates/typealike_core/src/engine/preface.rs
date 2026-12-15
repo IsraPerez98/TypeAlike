@@ -19,6 +19,9 @@ pub(super) const MAX_CLIPBOARD_AGE: Duration = Duration::from_mins(5);
 /// input picks the examples of the session again, and again each time the text doubles. A new
 /// pick decodes the prompt again from the examples on, so the picks get rarer as the text grows.
 pub(super) const EXAMPLE_STEP_TOKENS: u32 = 16;
+/// The estimated tokens of the first step in a field that shows its text only on the screen, about
+/// 2 words. The first pick there never has the text of the field, and most texts there are short.
+pub(super) const SCREEN_ONLY_EXAMPLE_STEP_TOKENS: u32 = 4;
 
 /// What the engine knows of the text near the field on the screen.
 #[derive(Default)]
@@ -376,7 +379,11 @@ impl Engine {
         let screen = self.screen_reads.text();
         let texts = history::session_texts(&self.history, surroundings, &self.personalization);
         let now = desktop.now();
-        let examples = history::examples(&texts, surroundings, screen, self.matching_examples)
+        let session_text = self
+            .session
+            .as_ref()
+            .map_or("", Session::text_without_screen_text);
+        let examples = history::examples(&texts, surroundings, session_text, screen, self.matching_examples)
             .into_iter()
             .map(|(text, written_at)| Example {
                 text,

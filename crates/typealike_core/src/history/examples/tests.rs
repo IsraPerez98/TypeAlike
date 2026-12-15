@@ -24,8 +24,18 @@ fn examples_with(
     screen: Option<&ScreenText>,
     matching_examples: usize,
 ) -> Vec<String> {
+    examples_after_typing(entries, surroundings, "", screen, matching_examples)
+}
+
+fn examples_after_typing(
+    entries: &[HistoryEntry],
+    surroundings: &Surroundings,
+    typed: &str,
+    screen: Option<&ScreenText>,
+    matching_examples: usize,
+) -> Vec<String> {
     let texts = session_texts(entries, surroundings, &shared());
-    examples(&texts, surroundings, screen, matching_examples)
+    examples(&texts, surroundings, typed, screen, matching_examples)
         .into_iter()
         .map(|(text, _)| text)
         .collect()
@@ -150,6 +160,17 @@ fn title_word_does_not_match_a_text_of_another_typing_context() {
 }
 
 #[test]
+fn title_word_that_names_the_app_matches_no_text() {
+    let mut entries = family_chats();
+    entries.push(entry("Te mando las fotos por WhatsApp.", CHAT_APP, None));
+    let surroundings = chat_in_window("WhatsApp", "Ok ");
+
+    let examples = examples_in(&entries, &surroundings);
+
+    assert_eq!(examples, Vec::<&str>::new());
+}
+
+#[test]
 fn text_of_another_typing_context_matches_the_words_of_the_field() {
     let surroundings = chat_in_window("Mamá", "La mamá llega el sábado a ");
 
@@ -207,6 +228,59 @@ fn text_of_another_app_needs_three_topic_words_of_the_field() {
     assert_eq!(examples, Vec::<&str>::new());
 }
 
+const TERMINAL_APP: &str = "com.example.console";
+const INVOICE_PROMPT: &str = "make the invoice export stream the CSV rows";
+
+fn terminal_texts() -> Vec<HistoryEntry> {
+    [
+        "add my console theme to the dotfiles repo",
+        INVOICE_PROMPT,
+        "git push origin main",
+        "yes, go ahead",
+        "explain the cleanup cron",
+    ]
+    .map(|text| entry(text, TERMINAL_APP, None))
+    .to_vec()
+}
+
+fn terminal_window() -> Surroundings {
+    Surroundings {
+        app_name: Some("Console".to_owned()),
+        app_id: Some(TERMINAL_APP.to_owned()),
+        window_title: Some("Console".to_owned()),
+        has_unreadable_text: true,
+        shows_text_only_on_screen: true,
+        ..Surroundings::default()
+    }
+}
+
+#[test]
+fn typed_text_of_a_screen_only_field_picks_the_matching_text() {
+    let typed = "The invoice export times out. ";
+
+    let examples = examples_after_typing(&terminal_texts(), &terminal_window(), typed, None, 2);
+
+    assert_eq!(examples, [INVOICE_PROMPT]);
+}
+
+#[test]
+fn newest_texts_fill_the_examples_of_a_screen_only_field_without_a_match() {
+    let typed = "Fix the login page. ";
+
+    let examples = examples_after_typing(&terminal_texts(), &terminal_window(), typed, None, 2);
+
+    assert_eq!(examples, ["yes, go ahead", "explain the cleanup cron"]);
+}
+
+#[test]
+fn typed_text_of_a_field_that_the_platform_reads_matches_no_text() {
+    let surroundings = field_in("com.apple.mail", None, "Hi Sam");
+
+    let examples = examples_after_typing(&large_mail_place(), &surroundings, "Bluefin budget", None, 2);
+
+    assert_eq!(examples, Vec::<&str>::new());
+}
+
 #[test]
 fn large_place_without_matching_texts_has_no_examples() {
     let examples = examples_in(&large_mail_place(), &field_in("com.apple.mail", None, "Hi Sam"));
@@ -219,6 +293,28 @@ fn title_of_the_window_tells_the_topic_and_the_newest_text_fills_the_second_plac
     let surroundings = field_with_title("com.apple.mail", "Hi Sam", Some("Launch"));
 
     let examples = examples_in(&bluefin_entries(), &surroundings);
+
+    assert_eq!(
+        examples,
+        [
+            "Bluefin launch plan: the budget goes to the demo.",
+            "Bluefin budget review with Dana tomorrow morning."
+        ]
+    );
+}
+
+#[test]
+fn title_words_beside_the_name_of_the_app_tell_the_topic() {
+    let surroundings = Surroundings {
+        app_name: Some("Mail".to_owned()),
+        ..field_with_title(
+            "com.apple.mail",
+            "Hi Sam",
+            Some("Mail merge for the Bluefin launch"),
+        )
+    };
+
+    let examples = examples_in(&large_mail_place(), &surroundings);
 
     assert_eq!(
         examples,

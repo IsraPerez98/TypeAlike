@@ -475,3 +475,72 @@ fn screen_read_of_a_settle_after_a_new_block_of_typed_words_prepares_the_prompt_
         )))
     );
 }
+
+const CONSOLE_APP: &str = "com.example.console";
+const INVOICE_PROMPT: &str = "make the invoice export stream the CSV rows";
+
+/// A terminal of the console app that gives no text and shows its text only on the screen.
+struct ConsoleWindow;
+
+impl Desktop for ConsoleWindow {
+    fn field(&self) -> Field {
+        Field::Open
+    }
+
+    fn surroundings(&self) -> Surroundings {
+        Surroundings {
+            app_name: Some("Console".to_owned()),
+            app_id: Some(CONSOLE_APP.to_owned()),
+            has_unreadable_text: true,
+            shows_text_only_on_screen: true,
+            ..Surroundings::default()
+        }
+    }
+
+    fn copied_text(&self) -> Option<CopiedText> {
+        None
+    }
+}
+
+fn app_with_four_console_texts() -> App {
+    let mut app = app_with_four_mails();
+    let texts = [
+        INVOICE_PROMPT,
+        "git push origin main",
+        "yes, go ahead",
+        "explain the cleanup cron",
+    ];
+    app.use_history(
+        texts
+            .map(|text| HistoryEntry {
+                app_id: CONSOLE_APP.to_owned(),
+                ..mail_entry(text)
+            })
+            .to_vec(),
+    );
+    app
+}
+
+#[test]
+fn settle_after_the_first_typed_words_in_a_screen_only_field_prepares_the_prompt_with_the_matching_examples()
+{
+    let mut app = app_with_four_console_texts();
+    let typed = "The invoice export times out. ";
+    for character in typed.chars() {
+        app.on_key(Key::Char(character), Press::First, &ConsoleWindow);
+        app.on_completion(Err(InferenceError::Superseded));
+    }
+
+    let work = app.on_input_settled(&ConsoleWindow);
+
+    assert_eq!(
+        work,
+        Some(SettledWork::Prepare(preparation_request(
+            &[
+                "Where I am typing: App: Console",
+                &format!("My earlier writing:\n“{INVOICE_PROMPT}\n”")
+            ],
+            typed
+        )))
+    );
+}

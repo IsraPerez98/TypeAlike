@@ -49,6 +49,7 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
   - A new pick also takes the newest screen text.
   - Before this rule, a new email without screen text or a window title got no examples for its whole session. On 298 cases of the `register` and `stores_*` sets with a session that starts at the first character (`--session-start first-key`, Gemma 4 E4B, Metal), the rule helped 54 cases and harmed 8: 98 matches before it, 144 with it. With the whole text in the field at the first key, these sets match 167 cases. On the CPU (one example), it helped 5 of the 38 cases of `stores_held_out` and harmed 1.
 - A word of the window title matches only a text of the same typing context or of none. A text to a contact seldom holds the name of the contact, but a text about that contact to another person does. Thus in a chat with "Mamá", a text to another contact that names "mamá" is no example for that word.
+- The words of the window title leave out the words of the name of the app. Thus a title that names only the app, such as "WhatsApp" or "Herdr", gives no word, and "Mail merge for the launch" in Mail gives "merge" and "launch". Before, a title word of the app name picked the texts that name the app in each session of that app.
 - When no text of the place matches, the newest text of the typing context of the window is the example.
 - On 38 cases of chats and mail threads (Gemma 4 E4B), these two rules helped 3 cases and harmed none with two examples (Metal), and helped 4 and harmed none with one example (CPU). When all the texts of a place have one title, such as "Untitled", the second rule gives the newest text of the place: on 208 cases of the history sets with such a title, it helped 2 cases and harmed none.
 - In a place with at most 3 texts, its newest texts fill up to two examples.
@@ -62,6 +63,27 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
 - Each example is in curly quotes, with a line break before its closing quote. A quote just after the text makes the model end the typed text with a quote, which then shows at the end of the suggestion.
 - A near copy of a picked example is no example: two texts that differ in at most 2 inserted, deleted or changed characters, or in at most 10 percent of the characters of the shorter text. Thus the spelling that the writer uses most stays.
 - At the prompt of a shell, the examples of a terminal mix prompts to a coding agent and shell commands, and a suggestion can copy such a text. On the first 28 cases of the made-up set `terminal_shell.jsonl`, where each case has 8 such texts (`--session-start first-key --word-choice medium --dictionary macos:en+macos:es`, Gemma 4 E4B on Metal, 2026-12-08), the run without the earlier writing helped 1 case and harmed none. The log probability of the next word changed by −0.052 (95% interval −0.313 to +0.209). A rule without examples at a shell prompt needs to tell a shell from a coding agent, so it was not built.
+
+### Field that shows its text only on the screen
+
+- In a field that shows its text only on the screen, as a terminal of Ghostty or the window of Herdr (`docs/core/prompt.md`, "Field that hides its text"), the read of the field gives no text. Thus these rules apply there:
+  - The pick uses the text that the user typed in the session as the text of the field (`Session::text_without_screen_text`). The text that the session took from the input line is not a part of it, because the OCR can read it wrong.
+  - The steps of a new pick start at 4 estimated tokens, about 2 words (`SCREEN_ONLY_EXAMPLE_STEP_TOKENS`), and a new pick comes each time the text doubles. Most prompts to a coding agent and most shell commands have fewer than 16 tokens.
+  - When no text of the place matches, the newest texts of the place fill up to two examples, as in a small place.
+- Before these rules, the window title was the only query of the pick when the OCR gave no lines. In the suggestion log of a terminal, one pair of old texts that named the app then filled almost each prompt of a whole session, whatever the user typed.
+- Measured with Gemma 4 E4B on Metal (2026-12-15) against the build before these rules, on the made-up set `terminal_history.jsonl` (`--session-start first-key --word-choice medium --dictionary macos:en+macos:es`). Its 54 cases are 27 sessions in Herdr and in Ghostty, with a screen read without lines. In each `long` and `short` case, one earlier text holds the next word. Thus the set shows that the rules work, not the size of the gain in real use.
+  - All 54 prompts changed. The next word matched in 38 of 48 cases against 2: 38 helped (19 sessions) and 2 harmed (1 session), sign test p < 0.001. The log probability of the next word changed by +7.60 (95% interval +5.62 to +9.58).
+  - `long` (a first sentence of 16 tokens or more): 0 to 20 matches of 20. `short` (4 to 15 tokens): 0 to 18 of 20. Without the earlier steps, `short` stayed at 0 matches.
+  - The eval settles only after the end of a sentence, so the `cmd` cases (shell commands) get no new pick. The rules for them are not measured there.
+  - The suggestions got longer (4.4 words against 2.2), and the median time of the first key went from 175 to 221 ms.
+  - `nomatch` and `cmd` have no matching text. The newest texts in place of the old pair harmed 1 Spanish session in both apps, and the log probability changed by −1.40 on `nomatch` and +0.02 on `cmd`. No example in place of the old pair changed it by −0.92 and −1.52.
+- The other sets, on the same day against the same build:
+  - `terminal_shell.jsonl` with `--screen off`: the field gives no text, and the build before gave no example. Now the newest texts fill two examples in all 32 prompts. 11 cases helped and 0 harmed, but they are 3 commands in several sessions (3 against 0, p = 0.25). The right words went from 7 to 18, and the wrong words from 20 to 33. The cases without a suggestion went from 5 to 1. The log probability changed by +0.80 (−0.03 to +1.64). Some suggestions copied a part of an example, and 1 case lost its suggestion.
+  - `terminal_shell.jsonl` with `--screen on`: 2 of 32 prompts changed, 0 helped, 0 harmed, +0.005.
+  - `terminal_agent.jsonl` with `--screen on`: no prompt changed. Its cases with `--screen off` have no earlier writing, thus no prompt can change.
+  - `terminal.jsonl` has no earlier writing, and its fields give their text. Thus it was not run.
+  - `tuning.jsonl` and `stores_held_out.jsonl` (`last-key` and `first-key`): no prompt changed.
+- `--screen off` is not a screen read without lines. It also removes the screen read, the look at the cursor and the previous app. Thus `terminal_history.jsonl` uses a screen read with no lines.
 
 ## Words of the answered messages
 

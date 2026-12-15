@@ -47,21 +47,25 @@ const EXAMPLE_END_TOKENS: TokenCount = TokenCount(EXAMPLE_TOKENS.0 - EXAMPLE_STA
 /// Returns the texts of `texts`, oldest first, that a prompt in `surroundings` shows as examples:
 /// the `matching_examples` best matching texts of the same place. When none matches, the newest
 /// texts of the typing context of the window fill up to [`RECENT_IN_CONTEXT`]. In a place with at
-/// most [`MAX_SMALL_PLACE_TEXTS`] texts, its newest texts fill the examples up to
+/// most [`MAX_SMALL_PLACE_TEXTS`] texts, or when no text of the place matches a field that shows
+/// its text only on the screen, the newest texts of the place fill the examples up to
 /// [`RECENT_IN_PLACE`]. The best matching texts of other places with at least [`MIN_WIDE_WORDS`]
 /// topic words fill the rest of the `matching_examples`. A place without texts gets the newest
 /// texts of other places with the same format in the free examples. A text matches when it shares
-/// rare words with the text near the caret, the window, the labels of the field and the lines of
-/// the `screen` in the column of the field, or when the message that it answers shares such words.
-/// Each example keeps the start and the end of its text. A word of the window title matches only a
-/// text of the same typing context or of none, because a text of another conversation that holds
-/// the name of a contact is about that contact, not to that contact. A text that the field holds
-/// now is no example, and two examples never hold the same text or near copies of one text. Among
-/// texts that match the same, the text with more copies in its place comes first, so that the
-/// spelling that the writer uses most stays. Each example comes with the time of its text.
+/// rare words with the text near the caret, the window title without the words of the app name,
+/// the labels of the field and the lines of the `screen` in the column of the field, or when the
+/// message that it answers shares such words. In a field that shows its text only on the screen,
+/// the text near the caret is `typed`, the text that the user typed in the session. Each example
+/// keeps the start and the end of its text. A word of the window title matches only a text of the
+/// same typing context or of none, because a text of another conversation that holds the name of
+/// a contact is about that contact, not to that contact. A text that the field holds now is no
+/// example, and two examples never hold the same text or near copies of one text. Among texts that
+/// match the same, the text with more copies in its place comes first, so that the spelling that
+/// the writer uses most stays. Each example comes with the time of its text.
 pub(crate) fn examples(
     texts: &SessionTexts<'_>,
     surroundings: &Surroundings,
+    typed: &str,
     screen: Option<&ScreenText>,
     matching_examples: usize,
 ) -> Vec<(String, Option<Timestamp>)> {
@@ -74,7 +78,8 @@ pub(crate) fn examples(
         .chain(&texts.wide)
         .map(|&(_, entry)| entry)
         .collect::<Vec<_>>();
-    let topics = Topics::of(&pool, surroundings, screen);
+    let typed = surroundings.shows_text_only_on_screen.then_some(typed);
+    let topics = Topics::of(&pool, surroundings, typed, screen);
     let mut picked = Vec::new();
     pick(&mut picked, &topics.best_first(&in_place, 1), matching_examples);
     if picked.is_empty() {
@@ -84,7 +89,8 @@ pub(crate) fn examples(
             RECENT_IN_CONTEXT.min(matching_examples),
         );
     }
-    if in_place.len() <= MAX_SMALL_PLACE_TEXTS {
+    let is_screen_only_field_without_match = typed.is_some() && picked.is_empty();
+    if in_place.len() <= MAX_SMALL_PLACE_TEXTS || is_screen_only_field_without_match {
         let missing = RECENT_IN_PLACE.saturating_sub(picked.len());
         pick(&mut picked, &in_place, missing);
     }
@@ -166,8 +172,13 @@ struct TopicMatch {
 }
 
 impl Topics {
-    fn of(entries: &[&HistoryEntry], surroundings: &Surroundings, screen: Option<&ScreenText>) -> Self {
-        let (mut holders_by_word, title_words) = query_words(surroundings, screen);
+    fn of(
+        entries: &[&HistoryEntry],
+        surroundings: &Surroundings,
+        typed: Option<&str>,
+        screen: Option<&ScreenText>,
+    ) -> Self {
+        let (mut holders_by_word, title_words) = query_words(surroundings, typed, screen);
         for entry in entries {
             for word in matched_words(&holders_by_word, entry) {
                 *holders_by_word.entry(word).or_default() += 1;
@@ -257,11 +268,13 @@ fn copy_key(entry: &HistoryEntry) -> (Place<&str>, &str) {
     (entry.place(), entry.text.trim())
 }
 
-/// Returns the topic words of the text near the caret, the window title, the labels of the field
-/// and the lines of the `screen` in the column of the field, each with no holders yet, and the
-/// words of them that only the window title gives.
+/// Returns the topic words of the text near the caret (the field text, else `typed`), the labels
+/// of the field, the lines of the `screen` in the column of the field and the window title without
+/// the words of the name of the app, each with no holders yet, and the words of them that only the
+/// window title gives.
 fn query_words(
     surroundings: &Surroundings,
+    typed: Option<&str>,
     screen: Option<&ScreenText>,
 ) -> (HashMap<String, u32>, HashSet<String>) {
     let labels = place::field_labels(surroundings);
@@ -269,6 +282,7 @@ fn query_words(
     if let Some(field) = &surroundings.field_text {
         texts.extend([field.before_caret.as_str(), field.after_caret.as_str()]);
     }
+    texts.extend(typed);
     texts.extend(labels.iter().map(String::as_str));
     if let Some(screen) = screen {
         texts.extend(
@@ -286,9 +300,13 @@ fn query_words(
     for text in texts {
         each_lowercase_word(text, &mut add_distinctive);
     }
+    let mut app_words = HashSet::new();
+    each_lowercase_word(surroundings.app_name.as_deref().unwrap_or_default(), |word| {
+        app_words.insert(word.to_owned());
+    });
     let mut title_words = HashSet::new();
     each_lowercase_word(surroundings.window_title.as_deref().unwrap_or_default(), |word| {
-        if is_distinctive_word(word) && !query.contains_key(word) {
+        if is_distinctive_word(word) && !query.contains_key(word) && !app_words.contains(word) {
             title_words.insert(word.to_owned());
         }
     });

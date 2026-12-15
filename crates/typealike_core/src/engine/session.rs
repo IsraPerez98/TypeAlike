@@ -10,7 +10,7 @@ use crate::settings::{ScreenTextApp, SuggestionLength, TextLimits, is_terminal};
 
 use super::cursor_anchor::CursorLooks;
 use super::new_line::EnterWait;
-use super::preface::EXAMPLE_STEP_TOKENS;
+use super::preface::{EXAMPLE_STEP_TOKENS, SCREEN_ONLY_EXAMPLE_STEP_TOKENS};
 use super::shown_suggestions::ShownSuggestions;
 
 /// The facts of the field where a session types, which stay the same for the whole session. A
@@ -235,8 +235,14 @@ impl Session {
     }
 
     /// The step of the text before the caret for a new pick of the examples ([`example_step_of`]).
+    /// The steps start sooner in a field that shows its text only on the screen.
     pub(super) fn example_step_now(&self) -> u32 {
-        example_step_of(&self.text_before)
+        let step_tokens = if self.field.text == FieldTextAccess::OnlyOnScreen {
+            SCREEN_ONLY_EXAMPLE_STEP_TOKENS
+        } else {
+            EXAMPLE_STEP_TOKENS
+        };
+        example_step_of(&self.text_before, step_tokens)
     }
 
     /// Whether a read of the field shows the text before the caret of the session: the platform
@@ -458,10 +464,10 @@ pub(super) fn recent_text(text: &str, limits: TextLimits, max_tokens: TokenCount
     last_tokens(last_chars(text, limits.trimmed_chars), trimmed_tokens)
 }
 
-/// Returns the step of `text` for a new pick of the examples: 0 below [`EXAMPLE_STEP_TOKENS`]
-/// estimated tokens, then one more each time the text doubles.
-fn example_step_of(text: &str) -> u32 {
-    let steps = estimated_tokens(text).0 / EXAMPLE_STEP_TOKENS;
+/// Returns the step of `text` for a new pick of the examples: 0 below `step_tokens` estimated
+/// tokens, then one more each time the text doubles.
+fn example_step_of(text: &str, step_tokens: u32) -> u32 {
+    let steps = estimated_tokens(text).0 / step_tokens;
     steps.checked_ilog2().map_or(0, |doublings| doublings + 1)
 }
 
@@ -480,7 +486,7 @@ mod tests {
             "abc ".repeat(48),
         ];
 
-        let steps = texts.map(|text| example_step_of(&text));
+        let steps = texts.map(|text| example_step_of(&text, EXAMPLE_STEP_TOKENS));
 
         assert_eq!(steps, [0, 0, 1, 1, 2, 3]);
     }
