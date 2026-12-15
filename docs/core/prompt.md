@@ -1,6 +1,6 @@
 # Prompt and screen text
 
-What the model reads for each request (`typealike_core`: `prompt`, `place`, `screen`). A change to the strings of the prompt (`crates/typealike_core/src/prompt.rs`) needs a `prompt_eval` run (the `prompt-eval` skill).
+What the model reads for each request (`typealike_core`: `prompt`, `place`, `screen`). A change to the strings of the prompt (`crates/typealike_core/src/prompt.rs`) needs a `prompt_eval` run (the `prompt-eval` skill). A change to a label or to the heading also needs the same change in the copy of `replay_eval` (`crates/typealike_llm/examples/replay_eval/sections.rs` and `rows.rs`), which splits the prompts of a suggestion log into their sections.
 
 ## Sections of the prompt
 
