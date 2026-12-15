@@ -2,6 +2,8 @@
 //! text: `ScreenCaptureKit` captures a band of the window around the focused field, and Vision
 //! recognizes the text in it. This needs the Screen & System Audio Recording permission.
 
+mod recovery;
+
 use std::cmp::Reverse;
 use std::hash::{DefaultHasher, Hasher};
 use std::ptr::{self, NonNull};
@@ -35,6 +37,7 @@ use crate::accessibility::{self, ROLE_ATTRIBUTE, WEB_AREA_ROLE, WINDOW_ROLE};
 use crate::energy_saver;
 use crate::focus::{self, FocusedField, FrontWindow};
 use crate::geometry::{contains, intersection, moved_by, screen_rect};
+use recovery::{Recovery, RecoveryAction, ReplaceReason};
 
 /// The height of the window above and below the field that the OCR reads, in points. Core keeps
 /// only the lines nearest to the caret, so an OCR of the lines farther away is wasted work.
@@ -245,9 +248,11 @@ impl Ocr {
         run.is_unchanged = self.last.as_ref().is_some_and(|last| last.input == input);
         if !run.is_unchanged {
             let vision_started = Instant::now();
-            let lines = self.recognizer.recognize(&capture.image, capture.band.size);
+            let lines = self
+                .recognizer
+                .recognize(&capture.image, capture.band.size, vision_started);
             run.vision = Some(vision_started.elapsed());
-            run.vision_stop = lines.as_ref().err().copied();
+            run.vision_stop = lines.as_ref().err().cloned();
             self.last = Some(Recognition {
                 lines: lines.ok()?,
                 input,
@@ -306,19 +311,27 @@ impl OcrRun {
     fn log(&self, area: ReadArea) {
         tracing::debug!(?area, run = ?self, "OCR read");
         #[cfg(feature = "suggestion-log")]
-        tracing::info!(
-            target: typealike_core::SUGGESTION_LOG_TARGET,
-            ?area,
-            capture_ms = self.capture.map(milliseconds),
-            width = self.pixels.map(|(width, _)| width),
-            height = self.pixels.map(|(_, height)| height),
-            hash_ms = self.hash.map(milliseconds),
-            is_unchanged = self.is_unchanged,
-            vision_ms = self.vision.map(milliseconds),
-            vision_stop = self.vision_stop.map(|stop| format!("{stop:?}")),
-            lines = self.lines,
-            "ran OCR"
-        );
+        {
+            let error = self.vision_stop.as_ref().and_then(RecognitionStop::error);
+            let underlying = error.and_then(|error| error.underlying.as_ref());
+            tracing::info!(
+                target: typealike_core::SUGGESTION_LOG_TARGET,
+                ?area,
+                capture_ms = self.capture.map(milliseconds),
+                width = self.pixels.map(|(width, _)| width),
+                height = self.pixels.map(|(_, height)| height),
+                hash_ms = self.hash.map(milliseconds),
+                is_unchanged = self.is_unchanged,
+                vision_ms = self.vision.map(milliseconds),
+                vision_stop = self.vision_stop.as_ref().map(RecognitionStop::name),
+                vision_error_domain = error.map(|error| error.top.domain.as_str()),
+                vision_error_code = error.map(|error| error.top.code),
+                vision_underlying_domain = underlying.map(|code| code.domain.as_str()),
+                vision_underlying_code = underlying.map(|code| code.code),
+                lines = self.lines,
+                "ran OCR"
+            );
+        }
     }
 }
 
@@ -328,68 +341,140 @@ fn milliseconds(duration: Duration) -> f64 {
 }
 
 /// Why a recognition by Vision gave no lines.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum RecognitionStop {
-    /// Vision failed.
-    Failed,
+    /// Vision failed with this error.
+    Failed(VisionError),
+    /// The thread of the recognizer did not run, for example because it failed to start.
+    WorkerStopped,
     /// Vision gave no answer within the deadline, and the recognition still runs.
     PastDeadline,
     /// A recognition past its deadline still runs, so no other recognition started.
     Busy,
 }
 
-/// Runs the recognitions of Vision one at a time on a thread of its own, and waits for each at
-/// most for its deadline. A recognition that never returns thus stops no screen read. While a
-/// recognition past its deadline runs, the recognizer starts no other one: Vision runs the
-/// recognitions of a process one after the other, so a new one would wait behind it.
+impl RecognitionStop {
+    /// The name of the stop in the logs.
+    #[cfg(feature = "suggestion-log")]
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Failed(_) => "Failed",
+            Self::WorkerStopped => "WorkerStopped",
+            Self::PastDeadline => "PastDeadline",
+            Self::Busy => "Busy",
+        }
+    }
+
+    #[cfg(feature = "suggestion-log")]
+    fn error(&self) -> Option<&VisionError> {
+        match self {
+            Self::Failed(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+/// The error of a failed recognition by Vision: the domain and the code of its `NSError`, and of
+/// the first error under it, which often tells the cause. It holds no text of the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct VisionError {
+    top: ErrorCode,
+    underlying: Option<ErrorCode>,
+}
+
+/// The domain and the code of an `NSError`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ErrorCode {
+    domain: String,
+    code: isize,
+}
+
+impl VisionError {
+    fn of(error: &NSError) -> Self {
+        Self {
+            top: ErrorCode::of(error),
+            underlying: error
+                .underlyingErrors()
+                .firstObject()
+                .map(|underlying| ErrorCode::of(&underlying)),
+        }
+    }
+}
+
+impl ErrorCode {
+    fn of(error: &NSError) -> Self {
+        Self {
+            domain: error.domain().to_string(),
+            code: error.code(),
+        }
+    }
+}
+
+/// What a recognition by Vision gives: its lines, or its error.
+type VisionAnswer = Result<Vec<RecognizedLine>, VisionError>;
+
+/// A function that recognizes the lines of an image, which shows a size in points of the screen.
+type RecognizeFn = dyn Fn(&CGImage, CGSize) -> VisionAnswer + Send + Sync;
+
+/// Runs the recognitions of Vision one at a time on a worker thread, and waits for each at most for
+/// its deadline. A recognition that never returns thus stops no screen read. While a recognition
+/// past its deadline runs, the recognizer starts no other one: Vision runs the recognitions of a
+/// process one after the other, so a new one would wait behind it. After a recognition that hangs
+/// or a streak of failures, the recognizer starts a new worker ([`Recovery`]).
 struct Recognizer {
+    recognize: Arc<RecognizeFn>,
     jobs: mpsc::Sender<RecognitionJob>,
     deadline: Duration,
     /// The answer of the recognition past its deadline, which comes when that recognition ends.
-    late: Option<mpsc::Receiver<Option<Vec<RecognizedLine>>>>,
+    late: Option<mpsc::Receiver<VisionAnswer>>,
+    /// The answers of the recognitions of the workers that the recognizer gave up on. Vision cannot
+    /// cancel a recognition, so each of these workers keeps its thread until its recognition ends.
+    hung: Vec<mpsc::Receiver<VisionAnswer>>,
+    recovery: Recovery,
 }
 
 /// One image for the thread of the recognizer, and where its lines go.
 struct RecognitionJob {
     image: CFRetained<CGImage>,
     size: CGSize,
-    answer: mpsc::Sender<Option<Vec<RecognizedLine>>>,
+    answer: mpsc::Sender<VisionAnswer>,
 }
 
 impl Recognizer {
-    /// Starts the thread that runs `recognize` for each image, and waits for each answer at most
+    /// Starts the worker that runs `recognize` for each image, and waits for each answer at most
     /// for `deadline`.
     fn new(
-        recognize: impl Fn(&CGImage, CGSize) -> Option<Vec<RecognizedLine>> + Send + 'static,
+        recognize: impl Fn(&CGImage, CGSize) -> VisionAnswer + Send + Sync + 'static,
         deadline: Duration,
     ) -> Self {
-        let (jobs, received) = mpsc::channel::<RecognitionJob>();
-        let worker = thread::Builder::new().name("OCR".to_owned()).spawn(move || {
-            for job in received {
-                let lines = autoreleasepool(|_| recognize(&job.image, job.size));
-                if job.answer.send(lines).is_err() {
-                    tracing::debug!("a recognition ended after its read stopped to wait for it");
-                }
-            }
-        });
-        if let Err(error) = worker {
-            tracing::warn!(%error, "failed to start the thread of the OCR");
-        }
+        let recognize: Arc<RecognizeFn> = Arc::new(recognize);
         Self {
-            jobs,
+            jobs: start_worker(&recognize),
+            recognize,
             deadline,
             late: None,
+            hung: Vec::new(),
+            recovery: Recovery::new(),
         }
     }
 
-    /// Recognizes the lines of `image`, which shows `size` points of the screen.
+    /// Recognizes the lines of `image`, which shows `size` points of the screen, in a recognition
+    /// that starts at `now`.
     fn recognize(
         &mut self,
         image: &CFRetained<CGImage>,
         size: CGSize,
+        now: Instant,
     ) -> Result<Vec<RecognizedLine>, RecognitionStop> {
-        if self.is_late_recognition_running() {
-            return Err(RecognitionStop::Busy);
+        self.forget_ended_recognitions();
+        match self.recovery.next_action(now, self.hung.len()) {
+            RecoveryAction::Run => {}
+            RecoveryAction::StayBusy => return Err(RecognitionStop::Busy),
+            RecoveryAction::StayOff => {
+                self.log_stay_off();
+                return Err(RecognitionStop::Busy);
+            }
+            RecoveryAction::ReplaceWorker(reason) => self.replace_worker(reason),
         }
         let (answer, answered) = mpsc::channel();
         let job = RecognitionJob {
@@ -398,31 +483,110 @@ impl Recognizer {
             answer,
         };
         if self.jobs.send(job).is_err() {
-            tracing::debug!("the thread of the OCR stopped");
-            return Err(RecognitionStop::Failed);
+            tracing::warn!("the thread of the OCR stopped");
+            self.recovery.failed();
+            return Err(RecognitionStop::WorkerStopped);
         }
         match answered.recv_timeout(self.deadline) {
-            Ok(lines) => lines.ok_or(RecognitionStop::Failed),
+            Ok(Ok(lines)) => {
+                self.recovery.answered();
+                Ok(lines)
+            }
+            Ok(Err(error)) => {
+                self.recovery.failed();
+                Err(RecognitionStop::Failed(error))
+            }
             Err(RecvTimeoutError::Timeout) => {
                 tracing::warn!(deadline = ?self.deadline, "a recognition of Vision ran past its deadline");
+                self.recovery.ran_past_deadline(now);
                 self.late = Some(answered);
                 Err(RecognitionStop::PastDeadline)
             }
-            Err(RecvTimeoutError::Disconnected) => Err(RecognitionStop::Failed),
+            Err(RecvTimeoutError::Disconnected) => {
+                self.recovery.failed();
+                Err(RecognitionStop::WorkerStopped)
+            }
         }
     }
 
-    /// Whether the recognition past its deadline still runs. Forgets it when it ended.
-    fn is_late_recognition_running(&mut self) -> bool {
-        let is_running = self
-            .late
-            .as_ref()
-            .is_some_and(|late| matches!(late.try_recv(), Err(TryRecvError::Empty)));
-        if !is_running && self.late.take().is_some() {
+    /// Forgets the recognition past its deadline and each hung recognition that ended.
+    fn forget_ended_recognitions(&mut self) {
+        if self.late.as_ref().is_some_and(has_ended) {
+            self.late = None;
+            self.recovery.late_recognition_ended();
             tracing::info!("the recognition past its deadline ended");
         }
-        is_running
+        let hung_before = self.hung.len();
+        self.hung.retain(|hung| !has_ended(hung));
+        if self.hung.len() < hung_before {
+            tracing::info!(
+                hung_workers = self.hung.len(),
+                "a recognition that the OCR gave up on ended"
+            );
+            #[cfg(feature = "suggestion-log")]
+            tracing::info!(
+                target: typealike_core::SUGGESTION_LOG_TARGET,
+                hung_workers = self.hung.len(),
+                "a hung OCR worker ended"
+            );
+        }
     }
+
+    /// Starts a new worker for the next recognitions. The old worker ends after its recognition,
+    /// also one that runs past its deadline, because it gets no other job.
+    fn replace_worker(&mut self, reason: ReplaceReason) {
+        self.hung.extend(self.late.take());
+        self.jobs = start_worker(&self.recognize);
+        tracing::warn!(
+            ?reason,
+            hung_workers = self.hung.len(),
+            "replaced the thread of the OCR"
+        );
+        #[cfg(feature = "suggestion-log")]
+        tracing::info!(
+            target: typealike_core::SUGGESTION_LOG_TARGET,
+            ?reason,
+            hung_workers = self.hung.len(),
+            "replaced the OCR worker"
+        );
+    }
+
+    fn log_stay_off(&self) {
+        tracing::error!(
+            hung_workers = self.hung.len(),
+            "the OCR stays off, because too many recognitions of Vision hang"
+        );
+        #[cfg(feature = "suggestion-log")]
+        tracing::info!(
+            target: typealike_core::SUGGESTION_LOG_TARGET,
+            hung_workers = self.hung.len(),
+            "kept the OCR off"
+        );
+    }
+}
+
+/// Starts a thread that runs `recognize` for each job, and returns where its jobs go. When the
+/// thread fails to start, each job fails to send.
+fn start_worker(recognize: &Arc<RecognizeFn>) -> mpsc::Sender<RecognitionJob> {
+    let (jobs, received) = mpsc::channel::<RecognitionJob>();
+    let recognize = Arc::clone(recognize);
+    let worker = thread::Builder::new().name("OCR".to_owned()).spawn(move || {
+        for job in received {
+            let lines = autoreleasepool(|_| recognize(&job.image, job.size));
+            if job.answer.send(lines).is_err() {
+                tracing::debug!("a recognition ended after its read stopped to wait for it");
+            }
+        }
+    });
+    if let Err(error) = worker {
+        tracing::warn!(%error, "failed to start the thread of the OCR");
+    }
+    jobs
+}
+
+/// Whether the recognition that gives its answer to `answer` ended, with or without an answer.
+fn has_ended(answer: &mpsc::Receiver<VisionAnswer>) -> bool {
+    !matches!(answer.try_recv(), Err(TryRecvError::Empty))
 }
 
 /// The warm-up of the Accurate level, once in each process. Vision loads the model of that level
@@ -465,7 +629,7 @@ impl AccurateWarmUp {
 /// it counts as failed.
 fn warm_up_accurate() -> bool {
     let started = Instant::now();
-    let lines = warm_up_image().and_then(|image| recognize(&image, CGSize::ZERO));
+    let lines = warm_up_image().and_then(|image| recognize(&image, CGSize::ZERO).ok());
     let is_loaded = lines.as_ref().is_some_and(|lines| !lines.is_empty());
     tracing::debug!(
         duration = ?started.elapsed(),
@@ -1009,7 +1173,7 @@ fn colors_at_points(
 
 /// Recognizes the lines of text in `image`, which shows `size` points of the screen, at the
 /// Accurate level. The Fast level reads only a few languages that use the Latin script.
-fn recognize(image: &CGImage, size: CGSize) -> Option<Vec<RecognizedLine>> {
+fn recognize(image: &CGImage, size: CGSize) -> VisionAnswer {
     // SAFETY: plain calls on new objects.
     let request = unsafe { VNRecognizeTextRequest::init(VNRecognizeTextRequest::alloc()) };
     request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
@@ -1026,24 +1190,23 @@ fn recognize(image: &CGImage, size: CGSize) -> Option<Vec<RecognizedLine>> {
     let requests: Retained<NSArray<VNRequest>> =
         NSArray::from_retained_slice(&[Retained::into_super(Retained::into_super(request.clone()))]);
     if let Err(error) = handler.performRequests_error(&requests) {
-        tracing::warn!(code = error.code(), "failed to recognize the text of the window");
-        return None;
+        let error = VisionError::of(&error);
+        tracing::warn!(?error, "failed to recognize the text of the window");
+        return Err(error);
     }
     let observations = request.results().unwrap_or_default();
-    Some(
-        observations
-            .iter()
-            .filter_map(|observation| {
-                let candidate = observation.topCandidates(1).firstObject()?;
-                Some(RecognizedLine {
-                    text: candidate.string().to_string(),
-                    // SAFETY: plain call on a valid observation.
-                    frame: frame_in_band(unsafe { observation.boundingBox() }, size),
-                    confidence: Confidence::from_fraction(candidate.confidence()),
-                })
+    Ok(observations
+        .iter()
+        .filter_map(|observation| {
+            let candidate = observation.topCandidates(1).firstObject()?;
+            Some(RecognizedLine {
+                text: candidate.string().to_string(),
+                // SAFETY: plain call on a valid observation.
+                frame: frame_in_band(unsafe { observation.boundingBox() }, size),
+                confidence: Confidence::from_fraction(candidate.confidence()),
             })
-            .collect(),
-    )
+        })
+        .collect())
 }
 
 /// Turns `bounds`, which Vision gives as fractions of the image from its bottom left corner, into
@@ -1063,7 +1226,11 @@ mod tests {
     use std::ffi::c_void;
     use std::fmt::Write as _;
 
+    use std::sync::Mutex;
+
+    use objc2::runtime::AnyObject;
     use objc2_core_foundation::{CFType, CFURL};
+    use objc2_foundation::NSUnderlyingErrorKey;
 
     use super::*;
     use crate::geometry::frame;
@@ -1088,12 +1255,26 @@ mod tests {
         assert_eq!(picks, cases.map(|(_, _, pick)| pick));
     }
 
+    /// The longest time that a test recognition runs before it answers.
+    const TEST_DEADLINE: Duration = Duration::from_millis(200);
+    const AN_HOUR: Duration = Duration::from_hours(1);
+
+    fn made_up_vision_error() -> VisionError {
+        VisionError {
+            top: ErrorCode {
+                domain: "com.example.vision".to_owned(),
+                code: 9,
+            },
+            underlying: None,
+        }
+    }
+
     #[test]
     fn recognizer_gives_the_lines_of_a_recognition_within_its_deadline() {
-        let mut recognizer = Recognizer::new(|_, _| Some(Vec::new()), Duration::from_secs(60));
+        let mut recognizer = Recognizer::new(|_, _| Ok(Vec::new()), Duration::from_secs(60));
         let image = warm_up_image().expect("the warm-up image");
 
-        let lines = recognizer.recognize(&image, CGSize::ZERO);
+        let lines = recognizer.recognize(&image, CGSize::ZERO, Instant::now());
 
         assert_eq!(lines.map(|lines| lines.len()), Ok(0));
     }
@@ -1101,18 +1282,20 @@ mod tests {
     #[test]
     fn recognizer_starts_no_recognition_while_one_runs_past_its_deadline() {
         let (_release, released) = mpsc::channel::<()>();
+        let released = Mutex::new(released);
         let mut recognizer = Recognizer::new(
             move |_, _| {
-                let _ = released.recv(); // The end of the test also ends the wait.
-                Some(Vec::new())
+                let _ = released.lock().expect("no recognition panics").recv(); // The end of the test also ends the wait.
+                Ok(Vec::new())
             },
             Duration::from_millis(10),
         );
         let image = warm_up_image().expect("the warm-up image");
+        let start = Instant::now();
 
         let stops = [
-            recognizer.recognize(&image, CGSize::ZERO).err(),
-            recognizer.recognize(&image, CGSize::ZERO).err(),
+            recognizer.recognize(&image, CGSize::ZERO, start).err(),
+            recognizer.recognize(&image, CGSize::ZERO, start).err(),
         ];
 
         assert_eq!(
@@ -1124,15 +1307,17 @@ mod tests {
     #[test]
     fn recognizer_runs_the_next_recognition_after_the_late_one_ended() {
         let (release, released) = mpsc::channel::<()>();
+        let released = Mutex::new(released);
         let mut recognizer = Recognizer::new(
             move |_, _| {
-                let _ = released.recv(); // The drop of the sender ends each wait.
-                Some(Vec::new())
+                let _ = released.lock().expect("no recognition panics").recv(); // The drop of the sender ends each wait.
+                Ok(Vec::new())
             },
-            Duration::from_millis(200),
+            TEST_DEADLINE,
         );
         let image = warm_up_image().expect("the warm-up image");
-        let late = recognizer.recognize(&image, CGSize::ZERO).err();
+        let start = Instant::now();
+        let late = recognizer.recognize(&image, CGSize::ZERO, start).err();
         drop(release);
         let (answer, answered) = mpsc::channel();
         let barrier = RecognitionJob {
@@ -1141,13 +1326,108 @@ mod tests {
             answer,
         };
         recognizer.jobs.send(barrier).expect("the thread of the OCR runs");
-        answered.recv().expect("the thread runs the jobs in order");
+        answered
+            .recv()
+            .expect("the thread runs the jobs in order")
+            .expect("the barrier recognition answers");
 
-        let next = recognizer.recognize(&image, CGSize::ZERO);
+        let next = recognizer.recognize(&image, CGSize::ZERO, start);
 
         assert_eq!(
             (late, next.map(|lines| lines.len())),
             (Some(RecognitionStop::PastDeadline), Ok(0))
+        );
+    }
+
+    #[test]
+    fn recognizer_replaces_a_worker_whose_recognition_hangs_past_the_limit() {
+        let (_release, released) = mpsc::channel::<()>();
+        let first_wait = Mutex::new(Some(released));
+        let mut recognizer = Recognizer::new(
+            move |_, _| {
+                let wait = first_wait.lock().expect("no recognition panics").take();
+                let _ = wait.map(|released| released.recv()); // Only the first recognition waits, until the end of the test.
+                Ok(Vec::new())
+            },
+            TEST_DEADLINE,
+        );
+        let image = warm_up_image().expect("the warm-up image");
+        let start = Instant::now();
+        let late = recognizer.recognize(&image, CGSize::ZERO, start).err();
+
+        let next = recognizer.recognize(&image, CGSize::ZERO, start + AN_HOUR);
+
+        assert_eq!(
+            (late, next.map(|lines| lines.len())),
+            (Some(RecognitionStop::PastDeadline), Ok(0))
+        );
+    }
+
+    #[test]
+    fn recognizer_replaces_its_worker_after_failures_in_a_row() {
+        let (threads, ran_on) = mpsc::channel();
+        let mut recognizer = Recognizer::new(
+            move |_, _| {
+                threads
+                    .send(thread::current().id())
+                    .expect("the test keeps the receiver");
+                Err(made_up_vision_error())
+            },
+            Duration::from_secs(60),
+        );
+        let image = warm_up_image().expect("the warm-up image");
+        let start = Instant::now();
+        let stops = [
+            recognizer.recognize(&image, CGSize::ZERO, start).err(),
+            recognizer.recognize(&image, CGSize::ZERO, start).err(),
+            recognizer.recognize(&image, CGSize::ZERO, start).err(),
+        ];
+
+        recognizer.recognize(&image, CGSize::ZERO, start).err();
+
+        let first_thread = ran_on.recv().expect("the first recognition ran");
+        let on_first_thread = ran_on
+            .try_iter()
+            .map(|thread| thread == first_thread)
+            .collect::<Vec<_>>();
+        let failed = Some(RecognitionStop::Failed(made_up_vision_error()));
+        assert_eq!(
+            (stops, on_first_thread),
+            ([failed.clone(), failed.clone(), failed], vec![true, true, false])
+        );
+    }
+
+    #[test]
+    fn vision_error_keeps_the_domain_and_the_code_of_the_error_and_of_the_error_under_it() {
+        let underlying = NSError::new(-1, &NSString::from_str("com.example.engine"));
+        let underlying_object: &AnyObject = &underlying;
+        // SAFETY: the key is a constant of Foundation.
+        let user_info = NSDictionary::from_slices(&[unsafe { NSUnderlyingErrorKey }], &[underlying_object]);
+        // SAFETY: the user info holds an error under the key of an underlying error.
+        let error = unsafe {
+            NSError::initWithDomain_code_userInfo(
+                NSError::alloc(),
+                &NSString::from_str("com.example.vision"),
+                9,
+                Some(&user_info),
+            )
+        };
+        let plain = NSError::new(9, &NSString::from_str("com.example.vision"));
+
+        let vision_errors = [VisionError::of(&error), VisionError::of(&plain)];
+
+        assert_eq!(
+            vision_errors,
+            [
+                VisionError {
+                    underlying: Some(ErrorCode {
+                        domain: "com.example.engine".to_owned(),
+                        code: -1,
+                    }),
+                    ..made_up_vision_error()
+                },
+                made_up_vision_error(),
+            ]
         );
     }
 

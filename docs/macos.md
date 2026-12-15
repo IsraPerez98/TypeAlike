@@ -91,12 +91,23 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The pixels and the search for the blocks took about 14 ms for each capture of a Herdr window of 1512 x 882 pt in a release build, on the queue of the screen reads.
 - The OCR reads at the accurate level of Vision, because the fast level reads only 6 languages (`recognize`, `docs/core/prompt.md`, "Level of the OCR").
 - Vision loads the model of the accurate level at its first recognition in a process. In a new program, such as a new build, the first load took 24 to 53 s. Each later process of that program took about 75 ms. Each screen read waits for the load, at most for the deadline of a recognition.
-- Vision has no time limit for a recognition. Thus the recognitions run one at a time on a thread of their own (`Recognizer`), and the read waits at most 4 s for each (`RECOGNITION_DEADLINE`).
+- Vision has no time limit for a recognition. Thus the recognitions run one at a time on a worker thread (`Recognizer`), and the read waits at most 4 s for each (`RECOGNITION_DEADLINE`).
   - The deadline is shorter than the deadline of a screen read in core (5 s, `docs/core/prompt.md`, "Screen reads"). Thus the read answers without lines, and core keeps the lines of the tree.
   - While a recognition past its deadline runs, the OCR starts no other recognition (`RecognitionStop::Busy`), because Vision runs the recognitions of a process one after the other. Each OCR read then answers without lines at once. A capture and a look at the block cursor still run.
-  - When the late recognition ends, the next OCR read uses Vision again (test `recognizer_runs_the_next_recognition_after_the_late_one_ended`). A recognition that never ends keeps the OCR off until TypeAlike quits, but the reads of the tree go on.
+  - When the late recognition ends, the next OCR read uses Vision again (test `recognizer_runs_the_next_recognition_after_the_late_one_ended`).
   - The log gets a warning for each recognition past its deadline, and a line when it ends.
   - The recognizer does not call `VNRequest::cancel`, because a stuck recognition can ignore it.
+- In 4 days of use, the OCR stopped for the rest of a run on 3 days. Once, a recognition past its deadline did not end in 6 hours, so each read was `Busy`. On other days, each recognition failed in about 12 ms for hours.
+- Thus the recognizer replaces its worker in two cases (`Recovery`, `ocr/recovery.rs`):
+  - A recognition past its deadline still runs 2 min after its start (`HUNG_LIMIT`). A load of a model of Vision took up to 53 s, so a recognition that waits for a load ends before the limit.
+  - 3 recognitions in a row fail (`FAILURES_BEFORE_REPLACEMENT`). Each read still tries Vision, because a failure takes only about 12 ms and only an answer shows that Vision works again.
+- The new worker is a new thread. The old worker gets no other job, so its thread ends when its recognition ends. Vision cannot stop a recognition, so a thread that hangs in Vision stays until TypeAlike quits, with the image of its capture (about 21 MB for a band of 1512 x 882 pt at 2 pixels for each point).
+  - Thus the recognizer gives up on at most 2 workers that hang (`MAX_HUNG_WORKERS`). With the late recognition of the current worker, at most 3 threads and their images stay. When that recognition also hangs past the limit, the OCR stays busy until one of them ends. The log then gets one error.
+  - Vision runs the recognitions of a process one after the other, so the recognition of a new worker can wait behind a hung one. Then it also runs past its deadline, and that read waits 4 s.
+- Between two replacements, the recognizer waits at least 1 min. The wait doubles with each replacement, up to 30 min. A recognition with an answer ends the wait and the count of failures.
+- A new thread resets only the state of the thread. Vision keeps its models and its other state for the whole process, and no call of Vision resets them. When a new thread does not help, only a new process does.
+- Each replacement writes a warning to the log, with the reason (`Hung` or `Failing`) and the count of the workers that hang. A worker that hung and then ended writes a line.
+- A failed recognition writes the domain and the code of the error of Vision to the log, and the domain and the code of the first error under it (`VisionError`). The error under it often tells the cause.
 - Thus the accurate level gets a warm-up (`AccurateWarmUp`): a recognition of the letters "HI", drawn as black bars in a small image, on a dispatch queue with a low priority. A blank image does not load the model that reads the letters.
 - The warm-up starts when the controller asks for it (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR"). It runs once in each process. The log shows its time at the debug level.
 - When it ends, the warm-up tells core (`Delivery::OcrWarmUpEnded`), also when it fails or gives no lines. Such a warm-up can leave the model unloaded, so the next read can load it.
@@ -348,15 +359,19 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - `read the screen`: the id, the source and the lines of each screen read, with the time that it waited for the reader (`waited_ms`) and the time of the read (`duration_ms`). The source tells whether the time is for the Accessibility tree, for the OCR, or for a look at the cursor without OCR (`Cursor`). `cursor_blocks` is the count of the blocks that the look at the cursor of the read found, when the read looked.
     - `line_frames` gives the frame of each line, in the order of `lines`. `field` and `caret` are the frames of the field and of the caret of the read. Thus a later log can tell the row and the pane of each line.
     - `cursor_block_frames` gives the frame of each block that the look found, and `cursor_field` the frame of the field of the look. Thus a later log can tell which block was the cursor.
-  - `ran OCR`: the steps of each OCR, before the `read the screen` record of its read. Its `span` names that read: `"span":{"read":"ScreenReadId(N)","name":"screen read"}`. It holds numbers only.
+  - `ran OCR`: the steps of each OCR, before the `read the screen` record of its read. Its `span` names that read: `"span":{"read":"ScreenReadId(N)","name":"screen read"}`. It holds numbers, names of steps and the error domains of Vision, never text of the screen.
     - `area` is the part of the window.
     - `capture_ms` is the time of the capture by ScreenCaptureKit, also when it failed. `width` and `height` give the size of the image in pixels. Without them, the capture failed, for example after its limit of 3 s.
     - `hash_ms` is the time of the hash of the pixels. `is_unchanged` tells that the last OCR had the same pixels, so that Vision did not run.
     - `vision_ms` is the time of the recognition by Vision, also when it failed. `lines` counts the lines that the OCR gives. Without it, the OCR gave no text.
-    - `vision_stop` tells why the recognition gave no lines: `Failed`, `PastDeadline` (Vision gave no answer within 4 s) or `Busy` (a recognition past its deadline still ran, so Vision did not run).
+    - `vision_stop` tells why the recognition gave no lines: `Failed`, `WorkerStopped` (the thread of the recognizer did not run, for example because it failed to start), `PastDeadline` (Vision gave no answer within 4 s) or `Busy` (a recognition past its deadline still ran, so Vision did not run).
+    - `vision_error_domain` and `vision_error_code` give the error of a `Failed` recognition, and `vision_underlying_domain` and `vision_underlying_code` the first error under it, when Vision gives one.
   - `read the window of the previous app`: the id and the source of each read of the window of the app that the user left, with `waited_ms`, `duration_ms`, and the counts of its `lines` and `words`. It holds no text. The `ran OCR` record of its OCR has the span `app window read`.
   - `screen read got no answer`: core ended a read of the screen at its deadline, with the `source` of the read (`docs/core/prompt.md`, "Screen reads").
   - `warmed up OCR`: the time (`duration_ms`) and the lines of the warm-up of the Accurate level, which loads the model of Vision once.
+  - `replaced the OCR worker`: the recognizer started a new worker before the OCR of a read, with the `reason` (`Hung` or `Failing`) and `hung_workers`, the count of the workers that hang ("Screen text"). It comes before the `ran OCR` record of that read.
+  - `kept the OCR off`: a recognition hangs past its limit, but `hung_workers` workers already hang, so the recognizer starts no new worker. It comes once for each such recognition.
+  - `a hung OCR worker ended`: the recognition of a worker that the recognizer gave up on ended, so its thread ends. `hung_workers` counts the workers that still hang. Without this record, no hung recognition ended.
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret, with its wrapped lines and its placement. Each record comes after the draw:
     - `drawn` tells where the text shows: `Overlay`, `Mirror` (also the card below the caret), or `Nothing` when the field gave no caret and no frame.
     - `mirror_anchor` is where the anchor of the mirror of a field without a caret comes from (`MirrorAnchorKind`: `Cursor`, `Kept` or `FieldBottom`), and `mirror_anchor_frame` is its frame (`GhostView::mirror_anchor`). Without them, the mirror shows next to the field frame.
