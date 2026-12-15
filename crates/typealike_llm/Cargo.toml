@@ -48,5 +48,9 @@ test = true
 name = "spelling_eval"
 test = true
 
+[[example]]
+name = "replay_eval"
+test = true
+
 [lints]
 workspace = true
