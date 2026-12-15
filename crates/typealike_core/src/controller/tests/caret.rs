@@ -785,7 +785,7 @@ fn hidden_completion_gives_the_shell_the_rule_that_hid_it() {
     harness.press(Key::Char('B'));
     harness.take_calls();
 
-    harness.answer(completed(","));
+    harness.answer(completed(" 😊"));
 
     assert!(
         harness

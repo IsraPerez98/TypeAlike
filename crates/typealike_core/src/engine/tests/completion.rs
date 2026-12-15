@@ -128,8 +128,11 @@ fn completion_after_word_keeps_leading_space() {
 #[test]
 fn bad_completion_hides() {
     let cases = [
-        ("Best", ","),
+        ("Best", " 😊"),
+        ("Best regards", " "),
         ("Best regards", " …"),
+        ("Best regards", "---"),
+        ("git commit", " ."),
         ("Best ", ", regards"),
         ("I think", " no no no"),
         ("Thanks.", " Hi S. Hi S. Hi S."),
@@ -144,9 +147,23 @@ fn bad_completion_hides() {
 }
 
 #[test]
+fn completion_of_only_signs_that_end_or_divide_a_sentence_shows() {
+    let cases = [
+        ("See you soon", "."),
+        ("Is it ready", "?!"),
+        ("Best", ","),
+        ("Note", ":"),
+    ];
+
+    let reactions = cases.map(|(context, text)| engine_waiting_for(context).on_completion(completion(text)));
+
+    assert_eq!(reactions, cases.map(|(_, text)| show(text)));
+}
+
+#[test]
 fn bad_completion_names_the_rule_that_hid_it() {
     let cases = [
-        ("Best", ",", HidingRule::NoWord),
+        ("Best", " 😊", HidingRule::NoWord),
         ("Best ", ", regards", HidingRule::ClosesAfterSpace),
         ("I think", " no no no", HidingRule::RepeatsAPattern),
     ];
@@ -820,12 +837,20 @@ fn completion_that_opens_a_parenthesis_after_the_end_of_a_sentence_hides() {
         ("Llamar al banco y pagar la luz. ", "(Call the bank and pay"),
         ("Are you coming?", " (Just checking"),
         ("明天见。", "（See you tomorrow"),
-        ("I can pick you up at seven", ". (This is a casual message"),
     ];
 
     let reactions = cases.map(|(context, text)| engine_waiting_for(context).on_completion(completion(text)));
 
     assert_eq!(reactions, cases.map(|_| Reaction::Hide));
+}
+
+#[test]
+fn completion_that_ends_a_sentence_and_opens_a_note_shows_only_the_end_of_the_sentence() {
+    let mut engine = engine_waiting_for("I can pick you up at seven");
+
+    let reaction = engine.on_completion(completion(". (This is a casual message"));
+
+    assert_eq!(reaction, show("."));
 }
 
 #[test]

@@ -56,10 +56,20 @@ const NOTE_BRACKETS: [char; 2] = ['(', '（'];
 /// The brackets that close a note.
 const NOTE_CLOSING_BRACKETS: [char; 2] = [')', '）'];
 
+/// The signs that end or divide a sentence, which a suggestion without a word can show.
+const SENTENCE_SIGNS: [char; 6] = ['.', ',', ';', ':', '!', '?'];
+
+/// Whether `suggestion` has only [`SENTENCE_SIGNS`] before any whitespace at its end.
+fn is_only_sentence_signs(suggestion: &str) -> bool {
+    let signs = suggestion.trim_end();
+    !signs.is_empty() && signs.chars().all(|character| SENTENCE_SIGNS.contains(&character))
+}
+
 /// The rule that hid a suggestion of the model. The names are the names of the checks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HidingRule {
-    /// The suggestion has no letter and no digit.
+    /// The suggestion has no letter and no digit, and is not only signs that end or divide a
+    /// sentence.
     NoWord,
     /// The suggestion starts with closing punctuation after a space.
     ClosesAfterSpace,
@@ -240,11 +250,11 @@ pub(super) fn is_bad_suggestion(
 }
 
 /// Returns the first rule of the shapes of `suggestion` after `context` that are wrong almost each
-/// time: no letter or digit, closing punctuation after a space, the start of `text_after` again, a
-/// copy of the last words of `context`, a loop of a few words, a copy of a line or of a label of
-/// the frame of `preface`, the name of an empty field at its start, the word of the clipboard
-/// label, the name of the writer after a greeting, or a bracket after the end of a sentence, which opens a note about the text and not
-/// the text.
+/// time: no letter or digit and not only the signs of a sentence, closing punctuation after a
+/// space, the start of `text_after` again, a copy of the last words of `context`, a loop of a few
+/// words, a copy of a line or of a label of the frame of `preface`, the name of an empty field at
+/// its start, the word of the clipboard label, the name of the writer after a greeting, or a
+/// bracket after the end of a sentence, which opens a note about the text and not the text.
 pub(super) fn hiding_rule(
     suggestion: &str,
     context: &str,
@@ -254,7 +264,7 @@ pub(super) fn hiding_rule(
     let suggested = words(suggestion).collect::<Vec<_>>();
     let rules: [(HidingRule, &dyn Fn() -> bool); 12] = [
         (HidingRule::NoWord, &|| {
-            !suggestion.chars().any(char::is_alphanumeric)
+            !suggestion.chars().any(char::is_alphanumeric) && !is_only_sentence_signs(suggestion)
         }),
         (HidingRule::ClosesAfterSpace, &|| {
             context.ends_with(char::is_whitespace) && suggestion.starts_with(CLOSING_PUNCTUATION)
