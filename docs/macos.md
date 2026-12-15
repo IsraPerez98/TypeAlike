@@ -268,6 +268,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - A start of a word (`is_word_start`) is a known word, else a word that `completionsForPartialWordRange` gives in a language (it also gives "después" for "despues").
 - The guesses of a word (`guesses`) are the words that `guessesForWordRange` gives in each language.
   - Core asks for the guesses of a typed word after the key, on the main queue (`Delivery::GuessTurn`). Thus the space reaches the app before `guessesForWordRange` runs (`docs/core/suggestions.md`).
+  - Core also asks for a new start of a word in that turn, never in the key. With English and Spanish, `completionsForPartialWordRange` took 2.6 ms (median), 4.0 ms (95th percentile) and at most 16 ms for 192 new starts (macOS 27).
 - When the controller opens the dictionaries, `SpellingDictionary::with_languages` also puts a warm-up on the main queue: one check of a text that no dictionary knows (`WARM_UP_TEXT`) in each language. It runs on the first free pass of the run loop after the start, never inside a key. The first check after a start can take almost a second while macOS starts its spelling service and loads the dictionaries, and without the warm-up a key waited for it.
   - `NSSpellChecker` stays on the main thread.
   - With the spelling service already running, the first check of a word took 0.6 ms and the next one 0.2 ms (English and Spanish, macOS 27).

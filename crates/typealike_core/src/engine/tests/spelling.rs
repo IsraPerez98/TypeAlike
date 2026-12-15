@@ -535,6 +535,61 @@ fn letters_that_start_a_word_of_the_earlier_writing_keep_only_the_typo_fix_witho
 }
 
 #[test]
+fn answer_with_only_the_fix_that_shows_nothing_below_the_typo_cut_asks_with_the_guesses() {
+    let mut engine = engine_with_history(
+        &shared_pool_settings(WordChoice::Off),
+        on_own_days(vec![mail_entry("The goverment form is due")]),
+    );
+    engine.use_spell_checkers(vec![Box::new(FakeSpellChecker {
+        unknown: vec!["goverment", "goverments"],
+        unknown_starts: vec!["goverment"],
+        guesses: vec![("goverment", vec!["government", "garment"])],
+        ..FakeSpellChecker::default()
+    })]);
+    engine.on_key(
+        Key::Char('t'),
+        Press::First,
+        &FakeDesktop::with_field_text("talk to the govermen").in_app(CHAT_APP),
+    );
+
+    let reaction = engine.on_completion(Ok(Completion {
+        typed_log_probability: LogProbability(-15.0),
+        ..completion("s soon").expect("the completion has text")
+    }));
+
+    let request = match reaction {
+        Reaction::Request(InferenceRequest::Complete {
+            typo_check,
+            dictionary_guesses,
+            ..
+        }) => Some((typo_check, dictionary_guesses.0)),
+        _ => None,
+    };
+    assert_eq!(
+        request,
+        Some((Settings::default().typo_check(), vec!["government".to_owned()]))
+    );
+}
+
+#[test]
+fn answer_with_only_the_fix_that_shows_nothing_for_a_known_start_asks_for_no_guesses() {
+    let mut engine = engine_with(&Settings::default());
+    engine.use_spell_checkers(vec![Box::new(FakeSpellChecker {
+        unknown: vec!["goverment", "goverments"],
+        guesses: vec![("goverment", vec!["government"])],
+        ..FakeSpellChecker::default()
+    })]);
+    type_waiting(&mut engine, "talk to the goverment");
+
+    let reaction = engine.on_completion(Ok(Completion {
+        typed_log_probability: LogProbability(-15.0),
+        ..completion("s soon").expect("the completion has text")
+    }));
+
+    assert_eq!(reaction, Reaction::Hide);
+}
+
+#[test]
 fn answer_below_the_typo_cut_of_a_request_with_only_the_fix_asks_nothing_again() {
     let mut engine = engine_with(&Settings::default());
     engine.use_spell_checkers(vec![Box::new(FakeSpellChecker::without(&["Frid"]))]);

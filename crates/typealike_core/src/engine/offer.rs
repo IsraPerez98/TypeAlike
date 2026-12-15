@@ -190,9 +190,10 @@ impl Engine {
             Ok(Completion {
                 correction: None,
                 text,
+                typed_log_probability,
                 ..
             }) => {
-                if let Some(reaction) = self.grow_or_fix_known_word(&text) {
+                if let Some(reaction) = self.grow_or_fix_known_word(&text, typed_log_probability) {
                     return reaction;
                 }
             }
@@ -256,8 +257,15 @@ impl Engine {
     /// Grows the ghost text from `text`, the completion of the newest request. When that request
     /// continues typed letters that the dictionary knows in `text` and shows nothing, the fix of
     /// the request with the typo rule shows: the fix that an earlier request kept, else the fix of
-    /// a new request with the rule, which this returns.
-    fn grow_or_fix_known_word(&mut self, text: &str) -> Option<Reaction> {
+    /// a new request with the rule, which this returns. A request with [`TypoCheck::FixOnly`] that
+    /// shows nothing for typed letters less likely than its minimum (`typed_log_probability`),
+    /// which the dictionary does not know as the start of a word, asks again with the guesses of
+    /// the dictionary, as after a stop for a typo.
+    fn grow_or_fix_known_word(
+        &mut self,
+        text: &str,
+        typed_log_probability: LogProbability,
+    ) -> Option<Reaction> {
         let step = match &mut self.offer {
             Offer::Growing {
                 typed,
@@ -277,6 +285,16 @@ impl Engine {
             }
             (TypoCheck::Off, KnownWord::First) if self.has_known_word_without_typo_rule() => {
                 Some(self.request_with_known_word(self.typo_check_now(), KnownWord::WithRule))
+            }
+            (TypoCheck::FixOnly(min), _) if typed_log_probability < min => {
+                let (dictionary, session) = (self.dictionary.as_mut()?, self.session.as_ref()?);
+                if dictionary.knows_typed_start(&session.text_before) {
+                    return None;
+                }
+                match typed_letters_fix(dictionary, &session.text_before) {
+                    DictionaryFix::None => None,
+                    guesses => Some(self.request_with_fix(TypoCheck::Fix(min), None, guesses)),
+                }
             }
             _ => None,
         }
