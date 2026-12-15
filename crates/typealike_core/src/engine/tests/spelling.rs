@@ -4,8 +4,8 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use crate::engine::{Engine, HidingRule, Reaction, WordFix};
-use crate::inference::{Completion, Correction, InferenceError, LogProbability, TypoCheck};
+use crate::engine::{AfterAccept, Engine, HidingRule, Reaction, WordFix};
+use crate::inference::{Completion, Correction, InferenceError, InferenceRequest, LogProbability, TypoCheck};
 use crate::key::{Key, Press};
 use crate::settings::{ClipboardAccess, HistoryAccess, HistoryApp, HistoryScope, Settings, WordChoice};
 use crate::test_support::{
@@ -329,20 +329,29 @@ fn request_for_fewer_than_three_typed_characters_with_a_dictionary_has_no_typo_r
     assert_eq!(reactions, texts.map(request_without_typo_rule));
 }
 
+/// The request for a suggestion after `text_before` with only the fix of the typo rule.
+fn request_with_only_the_typo_fix(text_before: &str) -> Reaction {
+    ExpectedRequest {
+        typo_check: Settings::default().typo_check().without_stop(),
+        ..ExpectedRequest::framed(&[], text_before)
+    }
+    .into()
+}
+
 #[test]
-fn request_for_three_unchecked_characters_or_after_a_typed_space_keeps_the_typo_rule() {
-    let texts = ["see you on WEd", "see you on 2O2", "before "];
+fn request_for_three_unchecked_characters_keeps_only_the_typo_fix() {
+    let texts = ["see you on WEd", "see you on 2O2"];
 
     let reactions = texts.map(|text| reaction_to_the_last_key(text, Some(FakeSpellChecker::default())));
 
-    assert_eq!(
-        reactions,
-        [
-            request("see you on WEd"),
-            request("see you on 2O2"),
-            request("before ")
-        ]
-    );
+    assert_eq!(reactions, texts.map(request_with_only_the_typo_fix));
+}
+
+#[test]
+fn request_after_a_typed_space_keeps_the_typo_rule() {
+    let reaction = reaction_to_the_last_key("before ", Some(FakeSpellChecker::default()));
+
+    assert_eq!(reaction, request("before "));
 }
 
 #[test]
@@ -359,12 +368,21 @@ fn request_for_a_typed_word_that_the_dictionary_of_the_text_knows_has_no_typo_ru
     assert_eq!(reaction, request_without_typo_rule("I will see you on Friday"));
 }
 
+/// A dictionary that knows neither the words nor the starts of a word of `unknown`.
+fn dictionary_without_starts(unknown: &[&'static str]) -> FakeSpellChecker {
+    FakeSpellChecker {
+        unknown: unknown.to_vec(),
+        unknown_starts: unknown.to_vec(),
+        ..FakeSpellChecker::default()
+    }
+}
+
 #[test]
-fn request_for_a_typed_word_that_the_dictionary_does_not_know_keeps_the_typo_rule() {
+fn request_for_typed_letters_that_start_no_known_word_keeps_the_typo_rule() {
     let texts = ["I will see you on Fridya", "I will see you on Frid"];
 
     let reactions = texts.map(|text| {
-        let dictionary = FakeSpellChecker::without(&["Fridya", "Frid"]);
+        let dictionary = dictionary_without_starts(&["Fridya", "Frid"]);
         reaction_to_the_last_key(text, Some(dictionary))
     });
 
@@ -372,11 +390,21 @@ fn request_for_a_typed_word_that_the_dictionary_does_not_know_keeps_the_typo_rul
 }
 
 #[test]
+fn request_for_typed_letters_that_only_start_a_known_word_keeps_only_the_typo_fix() {
+    let reaction = reaction_to_the_last_key(
+        "I will see you on Frid",
+        Some(FakeSpellChecker::without(&["Frid"])),
+    );
+
+    assert_eq!(reaction, request_with_only_the_typo_fix("I will see you on Frid"));
+}
+
+#[test]
 fn request_after_fewer_than_three_checked_words_has_no_typo_rule_only_for_a_known_typed_word() {
     let texts = ["see you on Friday", "see you on Fridya"];
 
     let reactions = texts.map(|text| {
-        let dictionary = FakeSpellChecker::without(&["Fridya"]);
+        let dictionary = dictionary_without_starts(&["Fridya"]);
         reaction_to_the_last_key(text, Some(dictionary))
     });
 
@@ -400,7 +428,7 @@ fn reaction_with_two_languages(typed: &str) -> Reaction {
 }
 
 #[test]
-fn request_for_a_typed_word_that_only_another_language_knows_keeps_the_typo_rule() {
+fn request_for_a_typed_word_that_only_another_language_knows_keeps_only_the_typo_fix() {
     let texts = [
         "les recuerdo que mañana tenemos la reunion",
         "les recuerdo que mañana tenemos que esperar hart",
@@ -408,7 +436,7 @@ fn request_for_a_typed_word_that_only_another_language_knows_keeps_the_typo_rule
 
     let reactions = texts.map(reaction_with_two_languages);
 
-    assert_eq!(reactions, texts.map(request));
+    assert_eq!(reactions, texts.map(request_with_only_the_typo_fix));
 }
 
 #[test]
@@ -427,6 +455,114 @@ fn request_with_a_dictionary_without_languages_keeps_the_typo_rule() {
     let reaction = press(&mut engine, Key::Char('y'));
 
     assert_eq!(reaction, request("see you on Friday"));
+}
+
+#[test]
+fn key_asks_about_a_new_start_of_a_word_only_in_the_turn_after_the_key() {
+    let checked_starts = Rc::new(Cell::new(0));
+    let mut engine = engine_waiting_for("I will see you on Fri");
+    engine.use_spell_checkers(vec![Box::new(FakeSpellChecker {
+        unknown: vec!["Frid"],
+        checked_starts: Rc::clone(&checked_starts),
+        ..FakeSpellChecker::default()
+    })]);
+    engine.on_completion(completion(""));
+
+    let at_key = engine.on_key(Key::Char('d'), Press::First, &FakeDesktop::default());
+    let starts_at_key = checked_starts.get();
+    let in_turn = engine.on_guess_turn();
+
+    assert_eq!(
+        (
+            at_key,
+            starts_at_key,
+            in_turn.map(Reaction::Request),
+            checked_starts.get()
+        ),
+        (
+            Reaction::RequestAfterKey,
+            0,
+            Some(request_with_only_the_typo_fix("I will see you on Frid")),
+            1
+        )
+    );
+}
+
+#[test]
+fn letters_after_a_start_that_starts_no_word_keep_the_typo_rule_without_a_new_question() {
+    let checked_starts = Rc::new(Cell::new(0));
+    let mut engine = engine_waiting_for("we met at Zor");
+    engine.use_spell_checkers(vec![Box::new(FakeSpellChecker {
+        unknown: vec!["Zorb", "Zorbl"],
+        unknown_starts: vec!["Zorb"],
+        checked_starts: Rc::clone(&checked_starts),
+        ..FakeSpellChecker::default()
+    })]);
+    engine.on_completion(completion(""));
+    press(&mut engine, Key::Char('b'));
+    engine.on_completion(completion(""));
+
+    let reaction = engine.on_key(Key::Char('l'), Press::First, &FakeDesktop::default());
+
+    assert_eq!((reaction, checked_starts.get()), (request("we met at Zorbl"), 1));
+}
+
+#[test]
+fn letters_that_start_a_word_of_the_earlier_writing_keep_only_the_typo_fix_without_a_question() {
+    let checked_starts = Rc::new(Cell::new(0));
+    let mut engine = engine_with_history(
+        &shared_pool_settings(WordChoice::Off),
+        on_own_days(vec![mail_entry("See you at Zorblax at noon")]),
+    );
+    engine.use_spell_checkers(vec![Box::new(FakeSpellChecker {
+        unknown: vec!["Zorbl"],
+        unknown_starts: vec!["Zorbl"],
+        checked_starts: Rc::clone(&checked_starts),
+        ..FakeSpellChecker::default()
+    })]);
+    let desktop = FakeDesktop::with_field_text("I will be at Zorb").in_app(CHAT_APP);
+
+    let reaction = engine.on_key(Key::Char('l'), Press::First, &desktop);
+
+    let typo_check = match reaction {
+        Reaction::Request(InferenceRequest::Complete { typo_check, .. }) => Some(typo_check),
+        _ => None,
+    };
+    assert_eq!(
+        (typo_check, checked_starts.get()),
+        (Some(Settings::default().typo_check().without_stop()), 0)
+    );
+}
+
+#[test]
+fn answer_below_the_typo_cut_of_a_request_with_only_the_fix_asks_nothing_again() {
+    let mut engine = engine_with(&Settings::default());
+    engine.use_spell_checkers(vec![Box::new(FakeSpellChecker::without(&["Frid"]))]);
+    type_waiting(&mut engine, "I will see you on Frid");
+
+    let reaction = engine.on_completion(Ok(Completion {
+        typed_log_probability: LogProbability(-15.0),
+        ..completion("ay").expect("the completion has text")
+    }));
+
+    assert_eq!(reaction, show("ay"));
+}
+
+#[test]
+fn tab_on_the_last_part_asks_about_a_new_start_in_the_turn_after_the_key() {
+    let mut engine = engine_waiting_for("turjal is open, so ");
+    engine.use_spell_checkers(vec![Box::new(FakeSpellChecker::without(&["Turjal"]))]);
+    engine.on_completion(completion("Turjal"));
+
+    let reaction = engine.on_key(Key::Tab, Press::First, &FakeDesktop::default());
+
+    assert_eq!(
+        reaction,
+        Reaction::Accept {
+            text: "Turjal".to_owned(),
+            then: AfterAccept::Next(Box::new(Reaction::RequestAfterKey)),
+        }
+    );
 }
 
 /// Returns an engine with a dictionary without "Snitra" that typed "We took a day trip to Snit",

@@ -15,7 +15,7 @@ mod shown_suggestions;
 mod spelling;
 mod suggestion;
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 use std::fmt;
 
 use crate::desktop::{AfterCaret, Desktop, LinesBelow, Surroundings, Timestamp};
@@ -89,7 +89,7 @@ pub(crate) struct Engine {
     word_bias_version: u64,
     /// The words of `history` in lowercase, which a suggestion may write although no dictionary
     /// knows them.
-    history_words: HashSet<String>,
+    history_words: BTreeSet<String>,
     /// The newest time of the clock of the desktop, read at the start of each session.
     clock: Option<Timestamp>,
     /// The time of the clock when the engine built `tables`.
@@ -138,7 +138,7 @@ impl Default for Engine {
             has_unsaved_history: false,
             tables: HistoryTables::default(),
             word_bias_version: 0,
-            history_words: HashSet::new(),
+            history_words: BTreeSet::new(),
             clock: None,
             tables_clock: None,
             dictionary: None,
@@ -425,7 +425,8 @@ impl Engine {
     }
 
     /// Returns what follows a part that Tab typed: `rest`, the rest of the suggestion, else what a
-    /// typed key gets. A completion that still runs gets no new request, because it can add words.
+    /// typed key gets, also the turn after the key. A completion that still runs gets no new
+    /// request, because it can add words.
     fn after_accept(&mut self, rest: &str) -> AfterAccept {
         if !rest.is_empty() {
             return AfterAccept::Rest(rest.to_owned());
@@ -433,7 +434,7 @@ impl Engine {
         let next = if matches!(self.offer, Offer::Growing { .. }) {
             Reaction::Hide
         } else {
-            self.suggest()
+            self.suggest_after(Press::First)
         };
         AfterAccept::Next(Box::new(next))
     }

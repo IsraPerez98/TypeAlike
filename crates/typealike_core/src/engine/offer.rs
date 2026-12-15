@@ -294,7 +294,8 @@ impl Engine {
 
     /// Whether the `completion` of the newest request, with nothing typed since, stopped for a typo
     /// in typed letters that the dictionary knows as a word or the start of a word, or fixed a
-    /// known word or fewer than 5 letters at the caret that start a known word.
+    /// known word or fewer than 5 letters at the caret that start a known word. A request with
+    /// [`TypoCheck::FixOnly`] does not stop for a typo.
     fn has_typo_in_known_letters(&mut self, completion: &Completion) -> bool {
         let Offer::Growing {
             typed,
@@ -315,15 +316,15 @@ impl Engine {
             return false;
         };
         let text_before = &session.text_before;
-        match &completion.correction {
-            Some(correction) => {
-                let after_word = typed_after_word(&correction.typed);
-                let is_at_caret = after_word.is_empty();
-                dictionary.knows_typed_word(text_before.strip_suffix(after_word).unwrap_or(text_before))
-                    || (is_at_caret && dictionary.knows_short_typed_start(text_before))
-            }
-            None => completion.typed_log_probability < min && dictionary.knows_typed_start(text_before),
-        }
+        let Some(correction) = &completion.correction else {
+            let is_typo_stop =
+                !matches!(typo_check, TypoCheck::FixOnly(_)) && completion.typed_log_probability < min;
+            return is_typo_stop && dictionary.knows_typed_start(text_before);
+        };
+        let after_word = typed_after_word(&correction.typed);
+        let is_at_caret = after_word.is_empty();
+        dictionary.knows_typed_word(text_before.strip_suffix(after_word).unwrap_or(text_before))
+            || (is_at_caret && dictionary.knows_short_typed_start(text_before))
     }
 
     /// Returns the typo check of the newest request and the guesses of the dictionary for the typed

@@ -178,9 +178,15 @@ pub(super) fn guessed_letters(typed: &[u8], guesses: &[String]) -> Vec<String> {
 /// least [`MIN_GAP_LETTERS`] typed letters, the letters must also be at most [`MAX_GAP_TO_FIX`]
 /// less likely than the fixed letters, when that minimum is higher. The fix is then much more
 /// likely than the typed letters, so they hold a typo, although the model can find a typo after
-/// the first token of a word fairly likely.
+/// the first token of a word fairly likely. [`TypoCheck::FixOnly`] works as [`TypoCheck::Fix`]
+/// with a fix, and checks nothing without one.
 pub(super) fn with_fix_gap(check: TypoCheck, typed: &[u8], fix: Option<&TypoFix>) -> TypoCheck {
     let letters = str::from_utf8(typed).map_or(0, |text| text.trim_start().chars().count());
+    let check = match (check, fix) {
+        (TypoCheck::FixOnly(min), Some(_)) => TypoCheck::Fix(min),
+        (TypoCheck::FixOnly(_), None) => TypoCheck::Off,
+        _ => check,
+    };
     match (check, fix) {
         (TypoCheck::Fix(min), Some(fix)) if letters >= MIN_GAP_LETTERS => {
             TypoCheck::Fix(LogProbability(min.0.max(fix.log_probability.0 - MAX_GAP_TO_FIX)))
@@ -525,6 +531,25 @@ mod tests {
             .map(|(check, fix)| with_fix_gap(*check, b" delvery", fix.as_ref()));
 
         assert_eq!(checks, cases.map(|(check, _)| check));
+    }
+
+    #[test]
+    fn fix_only_check_is_a_fix_check_with_a_fix_and_no_check_without_one() {
+        let min = LogProbability(-11.0);
+        let cases = [
+            (
+                Some(fix_with(-1.0)),
+                TypoCheck::Fix(LogProbability(-1.0 - MAX_GAP_TO_FIX)),
+            ),
+            (Some(fix_with(-10.0)), TypoCheck::Fix(min)),
+            (None, TypoCheck::Off),
+        ];
+
+        let checks = cases
+            .each_ref()
+            .map(|(fix, _)| with_fix_gap(TypoCheck::FixOnly(min), b" delvery", fix.as_ref()));
+
+        assert_eq!(checks, cases.map(|(_, check)| check));
     }
 
     #[test]

@@ -515,6 +515,7 @@ fn rest_after_a_fix_of_the_same_length_shows_at_once_at_the_same_caret() {
     let mut harness = harness_with_later_looks();
     harness.shell.surroundings = field_around("Until te", "");
     harness.press(Key::Char('h'));
+    harness.give_turns_after_key();
     harness.answer(fixed(TYPO, "the", " end"));
     harness.settle_caret();
     harness.answer_caret(&look_at(OLD_CARET));

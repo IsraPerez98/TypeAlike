@@ -127,7 +127,7 @@ fn completion_request(prompt: &str) -> Reaction {
 /// finished word before the last typed space with the same minimum when it asks for fixes.
 fn request_of(prompt: &str, typo_check: TypoCheck) -> Reaction {
     let finished_word_fix = match typo_check {
-        TypoCheck::Fix(min) => Some(min),
+        TypoCheck::Fix(min) | TypoCheck::FixOnly(min) => Some(min),
         TypoCheck::Off | TypoCheck::Hide(_) => None,
     };
     Reaction::Request(InferenceRequest::Complete {

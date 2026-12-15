@@ -2,7 +2,8 @@
 //! does not know and that the writer did not write. Also tells the typed letters that the typo
 //! rule must not take for a typo, and fixes the accents of a finished word.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Bound;
 
 use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
@@ -231,6 +232,28 @@ impl Dictionary {
         typed_letters(text_before).is_none_or(|letters| self.knows_start(letters))
     }
 
+    /// Whether the dictionary knows the typed letters of the last word of `text_before` as a word
+    /// or the start of a word, as [`Dictionary::knows_typed_start`] tells, from its kept answers and
+    /// the check of a whole word only. `None` when only a new question about the start can tell,
+    /// which takes some milliseconds on macOS. Letters after a kept start that starts no word start
+    /// no word either.
+    pub(super) fn kept_typed_start(&mut self, text_before: &str) -> Option<bool> {
+        let Some(letters) = typed_letters(text_before) else {
+            return Some(true);
+        };
+        if let Some(&is_start) = self.word_starts.get(letters) {
+            return Some(is_start);
+        }
+        if self.languages.iter_mut().any(|language| language.knows(letters)) {
+            return Some(true);
+        }
+        let follows_unknown_start = letters
+            .char_indices()
+            .skip(1)
+            .any(|(end, _)| self.word_starts.get(&letters[..end]) == Some(&false));
+        follows_unknown_start.then_some(false)
+    }
+
     /// Whether the dictionary checks the typed letters of the last word of `text_before`, they are
     /// fewer than [`MIN_FIXED_START_LETTERS`], and it knows them as a word or the start of a word.
     pub(super) fn knows_short_typed_start(&mut self, text_before: &str) -> bool {
@@ -405,7 +428,7 @@ pub(super) struct WrittenWords<'session> {
     pub(super) session: &'session Session,
     pub(super) word_bias: Option<&'session WordBias>,
     /// The words of the earlier writing in lowercase.
-    pub(super) history_words: &'session HashSet<String>,
+    pub(super) history_words: &'session BTreeSet<String>,
 }
 
 impl WrittenWords<'_> {
@@ -434,6 +457,32 @@ impl Engine {
     pub(crate) fn use_spell_checkers(&mut self, spell_checkers: Vec<Box<dyn SpellChecker>>) {
         self.dictionary = Some(Dictionary::new(spell_checkers));
     }
+
+    /// Whether the typed letters of the last word before the caret start a word that the
+    /// dictionary or the earlier writing knows, without a new question about a start
+    /// ([`Dictionary::kept_typed_start`]). Letters that the dictionary does not check count as
+    /// known. `None` when only that question can tell, or without a dictionary or a session.
+    pub(super) fn kept_typed_start(&mut self) -> Option<bool> {
+        let (dictionary, session) = (self.dictionary.as_mut()?, self.session.as_ref()?);
+        let text_before = &session.text_before;
+        match dictionary.kept_typed_start(text_before) {
+            Some(true) => Some(true),
+            _ if starts_history_word(&self.history_words, text_before) => Some(true),
+            kept => kept,
+        }
+    }
+}
+
+/// Whether the typed letters of the last word of `text_before` start a word of `history_words`, the
+/// words of the earlier writing in lowercase.
+fn starts_history_word(history_words: &BTreeSet<String>, text_before: &str) -> bool {
+    let Some(start) = typed_letters(text_before).map(str::to_lowercase) else {
+        return false;
+    };
+    history_words
+        .range::<str, _>((Bound::Included(start.as_str()), Bound::Unbounded))
+        .next()
+        .is_some_and(|word| word.starts_with(&start))
 }
 
 /// Returns `suggestion`, the ghost text after `text_before`, up to its first word that the
@@ -584,6 +633,21 @@ mod tests {
         dictionary.knows_typed_start("before Frid");
 
         assert_eq!(checked_words.get(), 1);
+    }
+
+    #[test]
+    fn kept_typed_start_needs_a_question_only_for_a_new_start_that_is_no_word() {
+        let mut dictionary = dictionary_of(FakeSpellChecker {
+            unknown: vec!["Zorb", "Zorbl", "Frid"],
+            unknown_starts: vec!["Zorb"],
+            ..FakeSpellChecker::default()
+        });
+        dictionary.knows_typed_start("at Zorb");
+        let texts = ["at Zorb", "at Zorbl", "the ope", "the 15t", "on Frid"];
+
+        let answers = texts.map(|text| dictionary.kept_typed_start(text));
+
+        assert_eq!(answers, [Some(false), Some(false), Some(true), Some(true), None]);
     }
 
     fn guesses(words: &[&str]) -> Vec<String> {

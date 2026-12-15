@@ -105,6 +105,7 @@ What `typealike_llm` does: it runs GGUF models with llama.cpp (`llama-cpp-2`) on
   - Measured with Gemma 4 E4B (CUDA, Windows en-US and Hunspell es-CL, long, word choice medium): the rule gave 14 more right fixes in `typo_kinds` (21 to 35 of 52, none lost) and 1 more in `varieties`. It gave no wrong fix in 2341 places of `varieties` and 463 of `chat` with a request after each character. The other sets did not change.
 - Then the completion starts again from the fixed letters with that token, and sends no parts.
 - A space or a sign after the letters ends the word: the fix keeps them after the fixed word, and the token of the fix writes no letters after that word.
+- A request with `TypoCheck::FixOnly` asks for the fix without the stop: with a fix, it works as `TypoCheck::Fix`. Without a fix, it works as `TypoCheck::Off`, so less likely letters still get a completion. Core sends it for letters that start a known word (`docs/core/suggestions.md`).
 
 ### Guesses of the dictionary
 

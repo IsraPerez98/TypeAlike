@@ -123,10 +123,13 @@ impl Engine {
     }
 
     /// Requests a completion of the text before the caret with the typo checks that it needs. When
-    /// the request needs new guesses of the dictionary and they come `AfterKey`, the request waits
-    /// for the turn after the key.
+    /// the request needs new answers of the dictionary about the start of a word or new guesses,
+    /// and they come `AfterKey`, the request waits for the turn after the key.
     fn request_at_caret(&mut self, guess_time: GuessTime) -> Reaction {
-        let typo_check = self.typo_check_at_caret();
+        let Some(typo_check) = self.typo_check_at_caret(guess_time) else {
+            self.offer = Offer::Waiting;
+            return Reaction::RequestAfterKey;
+        };
         let finished_word_fix = self.finished_word_fix_at_caret();
         if guess_time == GuessTime::AfterKey && self.asks_new_guesses_at_caret(typo_check) {
             self.offer = Offer::Waiting;
@@ -140,23 +143,47 @@ impl Engine {
     /// [`MIN_FIXED_CHARACTERS`], or when a dictionary of the language of the text knows them as a
     /// word. After a stop for a typo there, core always asks again without the rule, because the
     /// dictionary does not check such letters or knows them, and the runner gives so few letters
-    /// no fix.
-    fn typo_check_at_caret(&mut self) -> TypoCheck {
+    /// no fix. Other typed characters that the dictionary or the earlier writing knows as the
+    /// start of a word, or that the dictionary does not check, keep only the fix
+    /// ([`TypoCheck::without_stop`]), because a stop for a typo there also asks again without the
+    /// rule. `None` when only a new question about the start of a word can tell, which waits for
+    /// the turn after the key when `guess_time` is `AfterKey`.
+    fn typo_check_at_caret(&mut self, guess_time: GuessTime) -> Option<TypoCheck> {
         let typo_check = self.typo_check_now();
         let (Some(dictionary), Some(session)) = (self.dictionary.as_mut(), self.session.as_ref()) else {
-            return typo_check;
+            return Some(typo_check);
         };
         let typed = session
             .text_before
             .rsplit(|character: char| character.is_ascii_whitespace())
             .next()
             .unwrap_or_default();
-        let is_too_short = (1..MIN_FIXED_CHARACTERS).contains(&typed.chars().count());
-        if is_too_short || dictionary.needs_no_typo_check(&session.text_before) {
-            TypoCheck::Off
+        let typed_characters = typed.chars().count();
+        if typo_check == TypoCheck::Off || typed_characters == 0 {
+            return Some(typo_check);
+        }
+        if typed_characters < MIN_FIXED_CHARACTERS || dictionary.needs_no_typo_check(&session.text_before) {
+            return Some(TypoCheck::Off);
+        }
+        let is_known_start = match self.kept_typed_start() {
+            Some(is_known_start) => is_known_start,
+            None if guess_time == GuessTime::Now => self.knows_typed_start(),
+            None => return None,
+        };
+        Some(if is_known_start {
+            typo_check.without_stop()
         } else {
             typo_check
-        }
+        })
+    }
+
+    /// Whether the dictionary knows the typed letters of the last word before the caret as a word
+    /// or the start of a word, with a new question when it has no answer yet.
+    fn knows_typed_start(&mut self) -> bool {
+        let (Some(dictionary), Some(session)) = (self.dictionary.as_mut(), self.session.as_ref()) else {
+            return false;
+        };
+        dictionary.knows_typed_start(&session.text_before)
     }
 
     /// The typo check of the settings, or no check while the last words before the caret hold

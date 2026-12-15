@@ -85,8 +85,12 @@ The length of the suggestions, the typo rule and fix, the languages and their di
   - Two wrong fixes of 4 letters stay. There the answer without the rule makes a word that the dictionary does not know ("qued" with "ate", and the Chilean "caleta"), so the kept fix shows (`KnownWord`).
 - Thus a correct word that the model did not expect, such as "Friday" after "before", gets a suggestion.
 - With a dictionary, a last word of fewer than 3 characters asks without the rule at once (`typo_check_at_caret`). A stop for a typo there always asks again, and the runner gives no fix for so few letters. Thus the answer is the same, without a second request.
-- Other letters that the dictionary does not check keep the rule, because the runner can fix them, such as "WEdnesday" to "Wednesday".
 - Measured with Gemma 4 E4B (Metal, long, macOS English and Spanish dictionaries): no fix changed in 808 such places of `varieties`, 178 of `chat` and in `typo_kinds`, and no suggestion changed because of the rule.
+- Other letters that the dictionary does not check, or that it knows as the start of a word, keep only the typo fix (`TypoCheck::FixOnly`, `TypoCheck::without_stop`). The runner can still fix them, such as "WEdnesday" to "Wednesday" or "despues" to "después". But without a fix, the completion goes on, as the second request after a stop would. Thus one request gives the answer, and the suggestion shows earlier.
+  - Letters that start a word of the earlier writing also count as a known start (`starts_history_word`). Thus slang, names and own words that the dictionary does not know get the same request.
+  - A typed space keeps the rule, because the accent fix and the guesses of the dictionary need it.
+  - The start of a word costs about 5 ms on macOS, and at most about 16 ms. Thus the key never asks it. A whole word, a kept answer, a start that continues letters that start no word, and the earlier writing answer at once (`kept_typed_start`). Else the request waits for the turn after the key, as for the guesses (`Reaction::RequestAfterKey`). A part that Tab types also waits for that turn.
+  - Letters that start no known word keep the rule.
 - A last word that a dictionary that fits the text knows as a word also asks without the rule at once (`needs_no_typo_check`). A request also does not check such a finished word before a typed space. A stop for a typo or a fix there always asked again, so the answer is the same without a second request.
   - A dictionary fits the text when it knows at least half of the last 30 checked words that the writer finished before the caret, and they are at least 3. When no dictionary fits, the word keeps the rule.
   - With fewer than 3 such words, as in the first words of a message, the dictionary of each language counts, as for the request after a stop. Thus the first request gives the answer of that second request. The fit of an earlier text does not count.
@@ -96,7 +100,7 @@ The length of the suggestions, the typo rule and fix, the languages and their di
   - With the rule first, core keeps its fix of the known letters, asks again without the rule, and shows the kept fix.
   - Without the rule first, core asks again with the rule, and shows its fix. This request asks nothing again.
   - Thus the same fixes show in both orders, and only these rare answers need a second request.
-- Core asks for the start of a word only after such a stop or such a fix, because that query costs some milliseconds on macOS. It asks for the last word as a whole word before each request, and keeps each answer. A new word costs about 0.16 ms on macOS with English and Spanish (`spelling_eval`).
+- Core asks for the start of a word in the turn after the key, or after such a stop or such a fix, because that query costs some milliseconds on macOS. It asks for the last word as a whole word before each request, and keeps each answer. A new word costs about 0.16 ms on macOS with English and Spanish (`spelling_eval`).
 - For a fix, only the dictionaries of the language of the text count (`Dictionary::knows_typed_word`).
   - The dictionary of a language fits the text when it knows at least half of the last 30 checked words that the writer finished before the caret. With fewer than 3 such words, or when no dictionary fits, the dictionary of each language counts.
   - Thus "reunion" in a Spanish text, which only the English dictionary knows, keeps its fix "reunión".

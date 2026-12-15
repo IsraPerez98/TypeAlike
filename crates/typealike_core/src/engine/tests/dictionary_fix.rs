@@ -180,7 +180,11 @@ fn known_word_unfinished_word_or_two_spaces_get_no_accent_fix() {
         reactions,
         [
             request("Ayer como "),
-            request("Ayer comi"),
+            ExpectedRequest {
+                typo_check: Settings::default().typo_check().without_stop(),
+                ..ExpectedRequest::framed(&[], "Ayer comi")
+            }
+            .into(),
             request("Ayer comi  ")
         ]
     );

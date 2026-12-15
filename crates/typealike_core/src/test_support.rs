@@ -266,13 +266,14 @@ pub(crate) fn suggestion_site(host: &str, is_on: bool) -> SuggestionSite {
 
 /// A dictionary that knows each word but the `unknown` ones, and each start of a word but the
 /// `unknown_starts`. It offers the `guesses` of a word in place of it. It counts the words and the
-/// starts that it checks, and the words that it gives guesses for.
+/// starts that it checks, the starts alone, and the words that it gives guesses for.
 #[derive(Debug, Default)]
 pub(crate) struct FakeSpellChecker {
     pub(crate) unknown: Vec<&'static str>,
     pub(crate) unknown_starts: Vec<&'static str>,
     pub(crate) guesses: Vec<(&'static str, Vec<&'static str>)>,
     pub(crate) checked_words: Rc<Cell<usize>>,
+    pub(crate) checked_starts: Rc<Cell<usize>>,
     pub(crate) guessed_words: Rc<Cell<usize>>,
 }
 
@@ -293,6 +294,7 @@ impl SpellChecker for FakeSpellChecker {
 
     fn is_word_start(&self, letters: &str) -> bool {
         self.checked_words.set(self.checked_words.get() + 1);
+        self.checked_starts.set(self.checked_starts.get() + 1);
         !self.unknown_starts.contains(&letters)
     }
 

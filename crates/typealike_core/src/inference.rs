@@ -150,9 +150,31 @@ pub enum TypoCheck {
     /// As [`TypoCheck::Hide`], but the runner fixes the typo when the model expects a word one edit
     /// away. The completion then continues the fixed letters.
     Fix(LogProbability),
+    /// As [`TypoCheck::Fix`] when the runner finds a fix, else as [`TypoCheck::Off`]: typed letters
+    /// below the minimum without a fix still get text. For letters that start a known word.
+    FixOnly(LogProbability),
 }
 
 impl TypoCheck {
+    /// The check for typed letters that start a known word: a stop without a fix would only ask
+    /// again without the rule, so the check keeps only the fix.
+    ///
+    /// ```
+    /// use typealike_core::inference::{LogProbability, TypoCheck};
+    ///
+    /// let cut = LogProbability(-11.0);
+    ///
+    /// assert_eq!(TypoCheck::Fix(cut).without_stop(), TypoCheck::FixOnly(cut));
+    /// assert_eq!(TypoCheck::Hide(cut).without_stop(), TypoCheck::Off);
+    /// ```
+    #[must_use]
+    pub fn without_stop(self) -> Self {
+        match self {
+            Self::Off | Self::Hide(_) => Self::Off,
+            Self::Fix(min) | Self::FixOnly(min) => Self::FixOnly(min),
+        }
+    }
+
     /// The least likely that the typed letters can be, or `None` when the runner does not check
     /// them.
     ///
@@ -168,7 +190,7 @@ impl TypoCheck {
     pub fn min_log_probability(self) -> Option<LogProbability> {
         match self {
             Self::Off => None,
-            Self::Hide(min) | Self::Fix(min) => Some(min),
+            Self::Hide(min) | Self::Fix(min) | Self::FixOnly(min) => Some(min),
         }
     }
 }

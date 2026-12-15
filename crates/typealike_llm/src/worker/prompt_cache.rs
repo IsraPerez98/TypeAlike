@@ -508,7 +508,7 @@ impl<'model> PromptCache<'model> {
     /// Returns the best fix of the typed letters of the `healing` text after the prompt, when the
     /// limits of the `decoder` ask for fixes.
     fn typo_fix(&self, decoder: &Decoder<'_>, healing: Healing<'_>) -> Option<TypoFix> {
-        let TypoCheck::Fix(min) = decoder.limits.typo_check else {
+        let (TypoCheck::Fix(min) | TypoCheck::FixOnly(min)) = decoder.limits.typo_check else {
             return None;
         };
         typo_fix(&self.logits, decoder.pieces, healing.text, min, |token| {
