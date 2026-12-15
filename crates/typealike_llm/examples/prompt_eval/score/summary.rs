@@ -289,6 +289,8 @@ pub struct Summary {
     pub hidden_leaks: usize,
     /// The cases that show no ghost text.
     pub without_suggestion: usize,
+    /// The cases whose key needed more than one request to the model.
+    pub repeated_requests: usize,
     /// The milliseconds from the key to the ghost text.
     pub time: MillisSpread,
     /// The milliseconds from the key to the ghost text after the app prepared the prompt, of the
@@ -345,6 +347,7 @@ impl Summary {
                 .iter()
                 .filter(|outcome| outcome.suggestion.is_none())
                 .count(),
+            repeated_requests: outcomes.iter().filter(|outcome| outcome.requests > 1).count(),
             time: MillisSpread::of(outcomes, |outcome| Some(outcome.millis)).unwrap_or_default(),
             warm_time: MillisSpread::of(outcomes, |outcome| outcome.warm_millis),
             median_prompt_tokens: median_of(outcomes, |outcome| outcome.prompt_tokens),
@@ -491,6 +494,25 @@ mod tests {
             ),
             (Score { matches: 1, cases: 3 }, Score { matches: 1, cases: 1 }, 1)
         );
+    }
+
+    #[test]
+    fn summary_counts_the_keys_that_asked_the_model_again() {
+        let outcomes = [
+            outcome("a", CaseKind::NextWord, true, 10),
+            Outcome {
+                requests: 2,
+                ..outcome("b", CaseKind::NextWord, true, 10)
+            },
+            Outcome {
+                requests: 0,
+                ..without_suggestion("c", 10)
+            },
+        ];
+
+        let summary = Summary::of(&outcomes);
+
+        assert_eq!(summary.repeated_requests, 1);
     }
 
     #[test]

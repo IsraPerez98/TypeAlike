@@ -35,6 +35,7 @@ pub fn write_report(
         writeln!(output, "hidden leaks:  {}", summary.hidden_leaks)?;
     }
     writeln!(output, "no suggestion: {}", summary.without_suggestion)?;
+    writeln!(output, "asked again:   {}", summary.repeated_requests)?;
     writeln!(output, "median time:   {}", summary.time)?;
     if let Some(time) = summary.warm_time {
         writeln!(output, "warm time:     {time}")?;

@@ -195,6 +195,10 @@ pub struct Outcome {
     /// hid it or cut it from the ghost text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_raw_leak: bool,
+    /// The requests to the model from the key to the ghost text: more than one when the app asked
+    /// again after a completion, as after a stop for a typo. Results without it give 0.
+    #[serde(default)]
+    pub requests: u32,
 }
 
 /// Returns the word that the fix of a typo writes, from the `word` that the ghost text shows: its

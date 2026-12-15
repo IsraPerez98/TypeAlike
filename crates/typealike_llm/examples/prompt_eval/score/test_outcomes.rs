@@ -20,6 +20,7 @@ pub fn outcome(id: &str, kind: CaseKind, is_match: bool, millis: u64) -> Outcome
         reference: None,
         completion: None,
         has_raw_leak: false,
+        requests: 1,
     }
 }
 

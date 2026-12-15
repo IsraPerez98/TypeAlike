@@ -167,6 +167,7 @@ impl CaseRun {
                         .as_deref()
                         .is_some_and(|completion| holds_leak(completion, &case.leaks)),
                 completion: cold.answer.completion,
+                requests: cold.answer.requests,
             },
             continuation: cold
                 .answer
@@ -240,6 +241,8 @@ struct Answer {
     word_log_probabilities: Vec<LogProbability>,
     typed_log_probability: Option<LogProbability>,
     fixed_word: Option<String>,
+    /// The requests to the model that led to `reaction`.
+    requests: u32,
 }
 
 /// What one key in the field of a case gave.
@@ -369,6 +372,7 @@ impl Typing<'_> {
                 word_log_probabilities: Vec::new(),
                 typed_log_probability: None,
                 fixed_word: None,
+                requests: 0,
             });
         };
         let prompt = match &request {
@@ -390,7 +394,11 @@ impl Typing<'_> {
             .map(|completion| completion.text.lines().next().unwrap_or_default().to_owned());
         let reaction = app.on_completion(completion);
         if matches!(reaction, Reaction::Request(_)) {
-            return self.complete(model, app, reaction);
+            let answer = self.complete(model, app, reaction)?;
+            return Ok(Answer {
+                requests: answer.requests + 1,
+                ..answer
+            });
         }
         let fixed_word = match &reaction {
             Reaction::ShowFix(fix) => Some(fixed_word(&fix.word).to_owned()),
@@ -403,6 +411,7 @@ impl Typing<'_> {
             word_log_probabilities,
             typed_log_probability,
             fixed_word,
+            requests: 1,
         })
     }
 
