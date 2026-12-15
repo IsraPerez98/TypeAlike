@@ -428,11 +428,12 @@ fn main() -> anyhow::Result<()> {
         .iter()
         .map(|run| run.continuation.as_ref())
         .collect::<Vec<_>>();
-    let measures = likelihood::measure(
-        &arguments.model,
-        arguments.backend.context_tokens(),
-        &continuations,
-    )?;
+    let measures = likelihood::with_model(&arguments.model, arguments.backend.context_tokens(), |measure| {
+        continuations
+            .iter()
+            .map(|continuation| continuation.map(&mut *measure).transpose())
+            .collect()
+    })?;
     let outcomes = with_measures(runs, measures);
 
     if let Some(path) = &arguments.save {

@@ -37,15 +37,16 @@ pub struct Measured {
     pub log_probability: Option<f64>,
 }
 
-/// Measures each continuation with the model at `model_path` in a context of `context_tokens`, or
-/// gives `None` for no continuation. Call it only when no other model runner is alive, because
-/// llama.cpp starts once for each process. It loads the model with the lazy reads of the app, so
-/// that the most memory of a run (`/usr/bin/time -l`) stays the memory of the app.
-pub fn measure(
+/// Loads the model at `model_path` with a context of `context_tokens`, then runs `run` with a
+/// function that measures one continuation, and returns what `run` returns. Call it only once for
+/// each process and only when no other model runner is alive, because llama.cpp starts once for
+/// each process. It loads the model with the lazy reads of the app, so that the most memory of a
+/// run (`/usr/bin/time -l`) stays the memory of the app.
+pub fn with_model<T>(
     model_path: &Path,
     context_tokens: TokenCount,
-    continuations: &[Option<&Continuation>],
-) -> anyhow::Result<Vec<Option<Measured>>> {
+    run: impl FnOnce(&mut dyn FnMut(&Continuation) -> anyhow::Result<Measured>) -> anyhow::Result<T>,
+) -> anyhow::Result<T> {
     let llama = LlamaBackend::init()?;
     let model_params = LlamaModelParams::default().with_lazy_mode(LlamaLazyMode::On);
     let model = LlamaModel::load_from_file(&llama, model_path, &model_params)?;
@@ -54,14 +55,7 @@ pub fn measure(
         .with_n_batch(BATCH_TOKENS)
         .with_n_ubatch(BATCH_TOKENS);
     let mut context = model.new_context(&llama, params)?;
-    continuations
-        .iter()
-        .map(|continuation| {
-            continuation
-                .map(|continuation| measure_one(&mut context, &model, continuation))
-                .transpose()
-        })
-        .collect()
+    run(&mut |continuation: &Continuation| measure_one(&mut context, &model, continuation))
 }
 
 /// Returns the tokens of the prompt and the log probability of the continuation text after it.
