@@ -6,7 +6,7 @@ use super::harness::{Call, Harness, completed};
 use crate::controller::{CaretLook, CaretRead, Delivery, FocusChange};
 use crate::desktop::{
     Confidence, CursorLook, OcrAvailability, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
-    ScreenText, Surroundings,
+    ScreenText, Surroundings, Timestamp,
 };
 use crate::engine::{MirrorAnchor, MirrorAnchorKind};
 use crate::inference::InferenceRequest;
@@ -25,6 +25,23 @@ const BOTTOM_EDGE: MirrorAnchor = MirrorAnchor {
     frame: ScreenRect { top: 908, ..WINDOW },
     kind: MirrorAnchorKind::FieldBottom,
 };
+
+/// Small marks that the window draws beside the cursor, smaller than a cell.
+const MARKS: [ScreenRect; 4] = [mark(20, 600), mark(28, 600), mark(40, 600), mark(48, 600)];
+
+const fn mark(left: i32, top: i32) -> ScreenRect {
+    ScreenRect {
+        left,
+        top,
+        right: left + 4,
+        bottom: top + 10,
+    }
+}
+
+/// The blocks of a look that found `cursor` and the [`MARKS`].
+fn with_marks(cursor: ScreenRect) -> Vec<ScreenRect> {
+    [MARKS.as_slice(), &[cursor]].concat()
+}
 
 /// A cell of a terminal font of 9 x 20 points with its top left corner at `left`, `top`.
 const fn cell(left: i32, top: i32) -> ScreenRect {
@@ -473,4 +490,98 @@ fn later_look_without_a_caret_shows_the_mirror_at_the_bottom_edge() {
         .expect("a shown ghost text")
         .mirror_anchor;
     assert_eq!(anchor, Some(BOTTOM_EDGE));
+}
+
+/// Answers the read of the screen at the settle of the input, before a session, with `text` and a
+/// look that found `blocks`. Then it answers the preparation of the prompt that the read starts.
+fn answer_read_at_the_focus(harness: &mut Harness, text: ScreenText, blocks: Vec<ScreenRect>) {
+    harness.settle_input();
+    let (read, _) = screen_reads(harness)
+        .pop()
+        .expect("the settle of the input reads the field");
+    answer_read(harness, read, Some(text), Some(blocks));
+    harness.answer(completed(""));
+}
+
+/// A harness in a terminal whose desktop has a clock, so that the app notes the focused app.
+fn harness_with_a_clock() -> Harness {
+    let mut harness = harness_in(terminal());
+    harness.shell.now = Some(Timestamp(1_795_100_400));
+    harness
+}
+
+#[test]
+fn cell_of_an_earlier_session_finds_the_cursor_among_marks() {
+    let mut harness = harness_in(terminal());
+    anchor_after_a_session_read(&mut harness, Some(vec![CURSOR]));
+    harness.press(Key::Enter);
+    harness.take_calls();
+
+    let anchor = anchor_after_a_session_read(&mut harness, Some(with_marks(CURSOR_ON_THE_NEXT_ROW)));
+
+    assert_eq!(
+        anchor,
+        Some(MirrorAnchor {
+            frame: CURSOR_ON_THE_NEXT_ROW,
+            kind: MirrorAnchorKind::Cursor,
+        })
+    );
+}
+
+#[test]
+fn cell_of_another_app_leaves_the_mirror_at_the_bottom_edge() {
+    let mut harness = harness_in(terminal());
+    anchor_after_a_session_read(&mut harness, Some(vec![CURSOR]));
+    harness.shell.surroundings.app_id = Some("com.mitchellh.ghostty".to_owned());
+    harness.shell.focus_change = FocusChange::Changed;
+    harness.take_calls();
+
+    let anchor = anchor_after_a_session_read(&mut harness, Some(with_marks(CURSOR)));
+
+    assert_eq!(anchor, Some(BOTTOM_EDGE));
+}
+
+#[test]
+fn look_at_the_focus_gives_the_cell_to_the_first_look_of_the_session() {
+    let mut harness = harness_with_a_clock();
+    answer_read_at_the_focus(&mut harness, ScreenText::default(), vec![CURSOR]);
+
+    let anchor = anchor_after_a_session_read(&mut harness, Some(with_marks(CURSOR)));
+
+    assert_eq!(
+        anchor,
+        Some(MirrorAnchor {
+            frame: CURSOR,
+            kind: MirrorAnchorKind::Cursor,
+        })
+    );
+}
+
+#[test]
+fn cursor_among_marks_keeps_only_the_screen_lines_of_its_pane() {
+    let mut harness = harness_in(terminal());
+    anchor_after_a_session_read(&mut harness, Some(vec![CURSOR]));
+    harness.press(Key::Enter);
+    harness.take_calls();
+
+    let prompt = prompt_after_a_session_read(&mut harness, window_with_panes(), Some(with_marks(CURSOR)));
+
+    let shown = [SIDEBAR_LINE, PANE_LINE, PANEL_LINE].map(|line| prompt.contains(line));
+    assert_eq!(shown, [false, true, false]);
+}
+
+#[test]
+fn look_at_the_focus_with_marks_keeps_only_the_screen_lines_of_the_pane() {
+    let mut harness = harness_with_a_clock();
+    answer_read_at_the_focus(&mut harness, ScreenText::default(), vec![CURSOR]);
+    answer_read_at_the_focus(&mut harness, window_with_panes(), with_marks(CURSOR));
+
+    harness.press(Key::Char('D'));
+
+    let prompt = match harness.last_request() {
+        Some(InferenceRequest::Complete { prompt, .. }) => prompt.0,
+        request => panic!("the key asks for a completion: {request:?}"),
+    };
+    let shown = [SIDEBAR_LINE, PANE_LINE, PANEL_LINE].map(|line| prompt.contains(line));
+    assert_eq!(shown, [false, true, false]);
 }

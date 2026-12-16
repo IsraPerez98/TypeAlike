@@ -82,6 +82,11 @@ impl AppScreens {
         self.left = self.focused.replace(app);
     }
 
+    /// The id of the app that had the focus at the last settle of the input.
+    pub(super) fn focused_app_id(&self) -> Option<&str> {
+        self.focused.as_ref().map(|focused| focused.app_id.as_str())
+    }
+
     /// Whether a kept read of `app` came after the focus came to it.
     fn has_read_since_focus(&self, app: &FocusedApp) -> bool {
         [&self.newest, &self.before]

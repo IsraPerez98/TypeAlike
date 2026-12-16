@@ -3,6 +3,8 @@
 //! edge of the field. The cursor is not a line of the screen text, but it tells which screen lines
 //! are in the pane of the field, and it is the caret of the screen text.
 
+use std::collections::BTreeMap;
+
 use crate::desktop::{CursorLook, ScreenRead, ScreenReadId, ScreenRect, ScreenText};
 use crate::screen;
 
@@ -13,6 +15,11 @@ use super::session::{FieldTextAccess, InputLineText, Session};
 /// the typed line can wrap onto the next row.
 // ponytail: a fixed character budget, a wrap check from the width of the row if the looks cost too much
 const MAX_CHARS_AFTER_LOOK: usize = 20;
+
+/// The most that the width and the height of a block can differ from the cell of the cursor, in
+/// the units of [`ScreenRect`]. A frame in points rounds the same cell to one point more or less
+/// on another row.
+const CELL_SIZE_TOLERANCE: u32 = 1;
 
 /// The frame that the mirror shows below, else above, when the platform finds no caret.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +81,71 @@ impl FoundCursor {
     }
 }
 
+/// The size of a cell of a terminal, which its block cursor fills.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct CellSize {
+    width: i32,
+    height: i32,
+}
+
+impl CellSize {
+    fn of(block: ScreenRect) -> Self {
+        Self {
+            width: block.right - block.left,
+            height: block.bottom - block.top,
+        }
+    }
+
+    /// Whether `block` has the size of this cell, give or take [`CELL_SIZE_TOLERANCE`].
+    fn fits(self, block: ScreenRect) -> bool {
+        let size = Self::of(block);
+        size.width.abs_diff(self.width) <= CELL_SIZE_TOLERANCE
+            && size.height.abs_diff(self.height) <= CELL_SIZE_TOLERANCE
+    }
+}
+
+/// The cell of the block cursor in each app: the size of the only block of the newest look in the
+/// app that found exactly one block. The cells outlive the sessions, so that the first look of a
+/// session can tell the cursor from the other blocks of the field.
+#[derive(Debug, Default)]
+pub(super) struct CursorCells {
+    by_app: BTreeMap<String, CellSize>,
+}
+
+impl CursorCells {
+    /// Keeps the size of the block of `look` as the cell of `app_id`, when `look` found exactly
+    /// one block.
+    fn learn(&mut self, app_id: &str, look: &CursorLook) {
+        if let [block] = look.blocks[..] {
+            self.by_app.insert(app_id.to_owned(), CellSize::of(block));
+        }
+    }
+
+    fn of(&self, app_id: &str) -> Option<CellSize> {
+        self.by_app.get(app_id).copied()
+    }
+}
+
+/// The block cursor that `look` shows without an earlier look of the session: its only block, else
+/// its only block with the size of `cell`, the cell of the cursor in the app. Each cell of a
+/// terminal has the same size, and the other blocks of a field, such as the small marks that Herdr
+/// draws in its sidebar, have another size.
+fn cursor_in_look(look: &CursorLook, cell: Option<CellSize>) -> Option<ScreenRect> {
+    if let [block] = look.blocks[..] {
+        return Some(block);
+    }
+    let cell = cell?;
+    only_block(look.blocks.iter().filter(|block| cell.fits(**block)))
+}
+
+/// The block of `blocks` when it has exactly one.
+fn only_block<'a>(mut blocks: impl Iterator<Item = &'a ScreenRect>) -> Option<ScreenRect> {
+    match (blocks.next(), blocks.next()) {
+        (Some(&block), None) => Some(block),
+        _ => None,
+    }
+}
+
 /// How far the user typed: the characters that the user typed in the session
 /// ([`Session::typed_text`]), without the text that the session took from the input line. Enter
 /// ends the session in a field that shows its text only on the screen, so the next session looks
@@ -97,15 +169,20 @@ impl TypedSpot {
 }
 
 impl CursorLooks {
-    /// Keeps `look`, a look after the user typed `typed`. A look that finds the cursor
-    /// ([`CursorLooks::cursor_of`]) on another row moves the anchor to that cursor. On the row of
-    /// the anchor, the anchor stays, so that the mirror does not move sideways while the user
-    /// types. A look without pixels counts as a look that found no block. Returns the cursor that
-    /// the look found.
-    fn keep(&mut self, look: Option<&CursorLook>, spot: TypedSpot) -> Option<ScreenRect> {
+    /// Keeps `look`, a look after the user typed `typed`, in an app whose cursor has the size of
+    /// `cell`. A look that finds the cursor ([`CursorLooks::cursor_of`]) on another row moves the
+    /// anchor to that cursor. On the row of the anchor, the anchor stays, so that the mirror does
+    /// not move sideways while the user types. A look without pixels counts as a look that found
+    /// no block. Returns the cursor that the look found.
+    fn keep(
+        &mut self,
+        look: Option<&CursorLook>,
+        spot: TypedSpot,
+        cell: Option<CellSize>,
+    ) -> Option<ScreenRect> {
         self.typed_at_look = Some(spot);
         let cursor = look.and_then(|look| {
-            self.cursor_of(look, spot).map(|block| FoundCursor {
+            self.cursor_of(look, spot, cell).map(|block| FoundCursor {
                 block,
                 field: look.field,
             })
@@ -123,27 +200,25 @@ impl CursorLooks {
         cursor.map(|found| found.block)
     }
 
-    /// The block cursor of `look`, a look after the user typed up to `spot`: its only block, else
-    /// its only block that moved since the newest look of the session in a field with the same
-    /// frame, when the user typed since that look. A block that keeps its frame, such as a mark of
-    /// a sidebar or the cursor of another pane, is not the cursor. A block that moves while the
-    /// user types nothing, such as a spinner, is not the cursor either.
-    fn cursor_of(&self, look: &CursorLook, spot: TypedSpot) -> Option<ScreenRect> {
-        if let [block] = look.blocks[..] {
+    /// The block cursor of `look`, a look after the user typed up to `spot`, in an app whose
+    /// cursor has the size of `cell`: the cursor that the look shows by itself
+    /// ([`cursor_in_look`]), else its only block that moved since the newest look of the session in
+    /// a field with the same frame, when the user typed since that look. A block that keeps its
+    /// frame, such as a mark of a sidebar or the cursor of another pane, is not the cursor. A block
+    /// that moves while the user types nothing, such as a spinner, is not the cursor either.
+    fn cursor_of(&self, look: &CursorLook, spot: TypedSpot, cell: Option<CellSize>) -> Option<ScreenRect> {
+        if let Some(block) = cursor_in_look(look, cell) {
             return Some(block);
         }
         let earlier = self
             .newest_blocks
             .as_ref()
             .filter(|earlier| earlier.look.field == look.field && earlier.typed != spot)?;
-        let mut moved = look
-            .blocks
-            .iter()
-            .filter(|block| !earlier.look.blocks.contains(block));
-        match (moved.next(), moved.next()) {
-            (Some(&block), None) => Some(block),
-            _ => None,
-        }
+        only_block(
+            look.blocks
+                .iter()
+                .filter(|block| !earlier.look.blocks.contains(block)),
+        )
     }
 
     /// The anchor of the mirror in `field`, the frame of the field now, when a look of the session
@@ -229,9 +304,15 @@ impl Engine {
     /// runs or the newest read of the screen. Returns whether the found block moved. The newest
     /// read of the screen also ends a look that runs, because the platform answers only the
     /// newest of the reads that wait together. The read of the screen of the session also gives
-    /// the session the text before the cursor on the input line ([`take_input_line_text`]).
+    /// the session the text before the cursor on the input line ([`take_input_line_text`]). A look
+    /// with exactly one block also gives its size to the cell of the app ([`CursorCells`]), also
+    /// without a session.
     pub(crate) fn on_cursor_look(&mut self, read: &ScreenRead) -> bool {
         let is_newest_read = self.screen_reads.is_newest_reading(read.id);
+        if is_newest_read || self.is_cursor_look(read.id) {
+            self.learn_cursor_cell(read.cursor.as_ref());
+        }
+        let cell = self.cursor_cell();
         let Some(session) = &mut self.session else {
             return false;
         };
@@ -246,7 +327,7 @@ impl Engine {
             return false;
         }
         let found_before = looks.found;
-        let cursor = looks.keep(read.cursor.as_ref(), spot);
+        let cursor = looks.keep(read.cursor.as_ref(), spot, cell);
         let is_moved = looks.found != found_before;
         if let Some(cursor) = cursor {
             take_input_line_text(session, read, cursor);
@@ -257,28 +338,46 @@ impl Engine {
     /// Returns `read` without the screen lines beside the pane of its field, when the read looked
     /// at the cursor: its field shows its text only on the screen and gives no caret
     /// ([`screen::in_field_pane`]). The pane is the column of the cursor that the session found in
-    /// a field with the frame of the look, else of the single block of the look. That cursor is
-    /// also the caret of the read, so the lines under its row are below the field, also before
-    /// the terminal shows the typed key.
+    /// a field with the frame of the look, else of the cursor that the look shows by itself
+    /// ([`cursor_in_look`]). That cursor is also the caret of the read, so the lines under its row
+    /// are below the field, also before the terminal shows the typed key.
     pub(crate) fn in_field_pane(&self, mut read: ScreenRead) -> ScreenRead {
         let Some(look) = &read.cursor else {
             return read;
-        };
-        let single_block = match look.blocks[..] {
-            [block] => Some(block),
-            _ => None,
         };
         let cursor = self
             .session
             .as_ref()
             .and_then(|session| session.cursor_looks.anchor(look.field))
             .map(|anchor| anchor.frame)
-            .or(single_block);
+            .or_else(|| cursor_in_look(look, self.cursor_cell()));
         read.text = read.text.map(|text| ScreenText {
             caret: text.caret.or(cursor),
             ..screen::in_field_pane(text, cursor)
         });
         read
+    }
+
+    /// The id of the app of the looks at the cursor: the app of the session, else the app that had
+    /// the focus at the last settle of the input.
+    fn look_app_id(&self) -> Option<&str> {
+        self.session_app()
+            .map(|app| app.app_id.as_str())
+            .or_else(|| self.app_screens.focused_app_id())
+    }
+
+    /// The cell of the cursor in the app of the looks.
+    fn cursor_cell(&self) -> Option<CellSize> {
+        self.cursor_cells.of(self.look_app_id()?)
+    }
+
+    /// Gives the size of the block of `look` to the cell of the app of the looks, when `look`
+    /// found exactly one block ([`CursorCells::learn`]).
+    fn learn_cursor_cell(&mut self, look: Option<&CursorLook>) {
+        let (Some(look), Some(app_id)) = (look, self.look_app_id().map(str::to_owned)) else {
+            return;
+        };
+        self.cursor_cells.learn(&app_id, look);
     }
 
     /// Whether the session needs a look at the cursor: its field shows its text only on the
@@ -319,6 +418,7 @@ mod tests {
     const CURSOR_AFTER_TYPING: ScreenRect = rect(456, 713, 465, 733);
     const SPINNER: ScreenRect = rect(30, 120, 39, 140);
     const SPINNER_MOVED: ScreenRect = rect(39, 120, 48, 140);
+    const HERDR: &str = "dev.herdr.app";
     const FIRST_KEY: &str = "D";
     const TYPED: &str = "Deploy the staging server";
 
@@ -339,14 +439,110 @@ mod tests {
         }
     }
 
+    /// A look in [`FIELD`] that found only `block`.
+    fn look_with_only(block: ScreenRect) -> CursorLook {
+        CursorLook {
+            field: FIELD,
+            blocks: vec![block],
+        }
+    }
+
     /// Returns the frame of the anchor in `field` after each look of `looks`, with how far the
     /// user typed at that look.
     fn anchor_after(looks: &[(CursorLook, &str)], field: ScreenRect) -> Option<ScreenRect> {
         let mut cursor_looks = CursorLooks::default();
         for (look, typed) in looks {
-            cursor_looks.keep(Some(look), TypedSpot::of(typed));
+            cursor_looks.keep(Some(look), TypedSpot::of(typed), None);
         }
         cursor_looks.anchor(field).map(|anchor| anchor.frame)
+    }
+
+    /// Returns the frame of the anchor after `look`, the first look of a session, in an app whose
+    /// cursor has the size of `cell`.
+    fn first_look_anchor(look: &CursorLook, cell: ScreenRect) -> Option<ScreenRect> {
+        let mut cursor_looks = CursorLooks::default();
+        cursor_looks.keep(Some(look), TypedSpot::of(FIRST_KEY), Some(CellSize::of(cell)));
+        cursor_looks.anchor(look.field).map(|anchor| anchor.frame)
+    }
+
+    #[test]
+    fn only_block_of_the_cell_size_among_smaller_blocks_is_the_cursor() {
+        let look = look_in(FIELD, &[CURSOR]);
+
+        assert_eq!(first_look_anchor(&look, CURSOR_AFTER_TYPING), Some(CURSOR));
+    }
+
+    #[test]
+    fn block_that_moved_is_the_cursor_when_no_block_has_the_size_of_the_cell() {
+        let mut cursor_looks = CursorLooks::default();
+        let cell_of_another_font = Some(CellSize::of(rect(0, 0, 12, 26)));
+        let first_look = look_in(FIELD, &[CURSOR]);
+        cursor_looks.keep(Some(&first_look), TypedSpot::of(FIRST_KEY), cell_of_another_font);
+
+        let look_after_typing = look_in(FIELD, &[CURSOR_AFTER_TYPING]);
+        cursor_looks.keep(
+            Some(&look_after_typing),
+            TypedSpot::of(TYPED),
+            cell_of_another_font,
+        );
+
+        let anchor = cursor_looks.anchor(FIELD).map(|anchor| anchor.frame);
+        assert_eq!(anchor, Some(CURSOR_AFTER_TYPING));
+    }
+
+    #[test]
+    fn look_with_only_blocks_smaller_than_the_cell_finds_no_cursor() {
+        let fifth_mark = rect(60, 600, 64, 610);
+        let look = look_in(FIELD, &[fifth_mark]);
+
+        assert_eq!(first_look_anchor(&look, CURSOR), None);
+    }
+
+    #[test]
+    fn two_blocks_of_the_cell_size_find_no_cursor() {
+        let other_pane_cursor = rect(1100, 400, 1109, 420);
+        let look = look_in(FIELD, &[other_pane_cursor, CURSOR]);
+
+        assert_eq!(first_look_anchor(&look, CURSOR), None);
+    }
+
+    #[test]
+    fn block_one_point_larger_than_the_cell_is_a_cell_and_two_points_are_not() {
+        let blocks = [rect(276, 713, 286, 734), rect(276, 713, 285, 735)];
+
+        let anchors = blocks.map(|block| first_look_anchor(&look_in(FIELD, &[block]), CURSOR));
+
+        assert_eq!(anchors, [Some(blocks[0]), None]);
+    }
+
+    #[test]
+    fn single_block_of_a_new_size_replaces_the_cell_of_the_app() {
+        let mut cells = CursorCells::default();
+        let larger_font_cursor = rect(276, 713, 288, 739);
+        cells.learn(HERDR, &look_with_only(CURSOR));
+
+        cells.learn(HERDR, &look_with_only(larger_font_cursor));
+
+        assert_eq!(cells.of(HERDR), Some(CellSize::of(larger_font_cursor)));
+    }
+
+    #[test]
+    fn look_with_several_blocks_keeps_the_cell_of_the_app() {
+        let mut cells = CursorCells::default();
+        cells.learn(HERDR, &look_with_only(CURSOR));
+
+        cells.learn(HERDR, &look_in(FIELD, &[]));
+
+        assert_eq!(cells.of(HERDR), Some(CellSize::of(CURSOR)));
+    }
+
+    #[test]
+    fn cell_of_one_app_is_not_the_cell_of_another_app() {
+        let mut cells = CursorCells::default();
+
+        cells.learn(HERDR, &look_with_only(CURSOR));
+
+        assert_eq!(cells.of("com.mitchellh.ghostty"), None);
     }
 
     #[test]

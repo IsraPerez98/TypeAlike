@@ -30,6 +30,7 @@ use crate::settings::{
     SuggestionPlaces, TextLimits, TypoFix, WriterName, WriterNotes,
 };
 
+use cursor_anchor::CursorCells;
 use earlier_writing::needs_new_tables;
 use ended_session::KeyEndedSession;
 use offer::Offer;
@@ -71,6 +72,8 @@ pub(crate) struct Engine {
     screen_reads: ScreenReads,
     /// The newest screen reads of the last apps, for the screen text of the previous app.
     app_screens: AppScreens,
+    /// The cell of the block cursor in each app whose field shows its text only on the screen.
+    cursor_cells: CursorCells,
     /// Where TypeAlike reads the screen text, and whether a session uses the screen text of the
     /// previous app.
     screen_text: ScreenTextSettings,
@@ -131,6 +134,7 @@ impl Default for Engine {
             text_limits: settings.text_limits(),
             screen_reads: ScreenReads::default(),
             app_screens: AppScreens::default(),
+            cursor_cells: CursorCells::default(),
             screen_text: ScreenTextSettings::default(),
             suggestion_places: SuggestionPlaces::default(),
             personalization: PersonalizationSettings::default(),
