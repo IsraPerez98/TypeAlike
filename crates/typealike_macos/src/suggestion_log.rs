@@ -8,7 +8,7 @@ use objc2_application_services::AXUIElement;
 use tracing::Span;
 use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView};
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
-use typealike_core::engine::HidingRule;
+use typealike_core::engine::{HidingRule, NoGhostReason};
 use typealike_core::inference::InferenceEvent;
 use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
@@ -109,9 +109,7 @@ impl Drawn {
 fn gives_text(event: &InferenceEvent) -> bool {
     match event {
         InferenceEvent::Partial(_) => true,
-        InferenceEvent::Completed(Ok(completion)) => {
-            !completion.text.is_empty() || completion.correction.is_some()
-        }
+        InferenceEvent::Completed(Ok(completion)) => completion.gives_text(),
         InferenceEvent::Completed(Err(_))
         | InferenceEvent::Loaded { .. }
         | InferenceEvent::GpuMemory { .. } => false,
@@ -286,6 +284,16 @@ impl ShellRecords {
             parent: &self.completion,
             ?rule,
             "hid the suggestion"
+        );
+    }
+
+    /// Writes the `reason` why the answer of the newest completion with text shows no ghost text.
+    pub(crate) fn no_ghost(&self, reason: NoGhostReason) {
+        tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            parent: &self.completion,
+            ?reason,
+            "drew no ghost text"
         );
     }
 

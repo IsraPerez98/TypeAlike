@@ -9,7 +9,7 @@ use crate::controller::{
     GhostPlacement, Timer,
 };
 use crate::desktop::{AfterCaret, Field};
-use crate::engine::{HidingRule, WordFix};
+use crate::engine::{HidingRule, NoGhostReason, WordFix};
 use crate::inference::{InferenceError, InferenceEvent, InferenceRequest};
 use crate::key::{Disposition, Key, Press};
 use crate::settings::{Settings, SuggestionDisplay};
@@ -122,7 +122,10 @@ fn completion_that_asks_again_during_caret_wait_keeps_timer() {
 
     let calls = harness.take_calls();
 
-    assert_eq!(calls, vec![Call::HideGhost]);
+    assert_eq!(
+        calls,
+        vec![Call::NoGhost(NoGhostReason::AskedAgain), Call::HideGhost]
+    );
 }
 
 #[test]

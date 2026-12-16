@@ -291,6 +291,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - `Tab inserted text`: the text that Tab types, and the number of characters that it deletes first.
   - `Tab went to the app`: a Tab that took no suggestion, with `ghost_at_key` (`Shown` or `Hidden`), whether a ghost text showed when the Tab came (`docs/core/typing.md`, "Tab"). It holds no text.
   - `hid the suggestion`: the rule of core that hid the suggestion of the newest completion (`rule`, `HidingRule` in `docs/core/suggestions.md`).
+  - `drew no ghost text`: the reason of core why the answer of a completion with text shows no ghost text, when no rule hid it (`reason`, `NoGhostReason` in `docs/core/suggestions.md`). As the other ghost records of Windows, it names no completion.
   - `resource usage`: the resources of the process when TypeAlike starts, then each minute (`RECORD_INTERVAL`, a window timer), and after each model load. It holds numbers only.
     - `private_mb` is the memory that only the process uses, which Task Manager shows. `working_set_mb` and `peak_working_set_mb` are the working set and its highest value since the start (`GetProcessMemoryInfo`). A megabyte has 1024 × 1024 bytes.
     - `user_cpu_s` and `system_cpu_s` are the CPU times since the start (`GetProcessTimes`). `cpu_percent` is the percent of one core since the record before, so it can be above 100. The first record of a run has none (`CpuWindow`).

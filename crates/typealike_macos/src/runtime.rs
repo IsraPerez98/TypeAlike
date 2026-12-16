@@ -729,6 +729,11 @@ impl Shell for AppKitShell {
     }
 
     #[cfg(feature = "suggestion-log")]
+    fn record_no_ghost(&mut self, reason: typealike_core::engine::NoGhostReason) {
+        self.records.no_ghost(reason);
+    }
+
+    #[cfg(feature = "suggestion-log")]
     fn record_passed_tab(&mut self, ghost: typealike_core::controller::GhostAtKey) {
         self.records.passed_tab(ghost);
     }

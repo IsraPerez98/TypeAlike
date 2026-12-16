@@ -41,6 +41,7 @@ use spelling::Dictionary;
 use suggestion::{ends_with_typo, fix_after_delimiter, typed_after_letters};
 
 pub use cursor_anchor::{MirrorAnchor, MirrorAnchorKind};
+pub use offer::NoGhostReason;
 pub(crate) use preface::ScreenAnswer;
 pub use reaction::{AfterAccept, Reaction, WordFix};
 pub use suggestion::HidingRule;
@@ -110,6 +111,8 @@ pub(crate) struct Engine {
     last_key: Option<Key>,
     /// The rule that hid the suggestion of the completion of the newest request.
     hiding_rule: Option<HidingRule>,
+    /// Why the answer of the last completion shows no ghost text, when no rule hid it.
+    no_ghost_reason: Option<NoGhostReason>,
 }
 
 impl Default for Engine {
@@ -150,6 +153,7 @@ impl Default for Engine {
             is_suggestion_due: false,
             last_key: None,
             hiding_rule: None,
+            no_ghost_reason: None,
         };
         engine.use_settings(&settings);
         engine

@@ -20,7 +20,7 @@ use crate::desktop::{
     TreeRead,
 };
 use crate::diagnostics::KeptItems;
-use crate::engine::{Engine, HidingRule, MirrorAnchor, Reaction, ScreenAnswer};
+use crate::engine::{Engine, HidingRule, MirrorAnchor, NoGhostReason, Reaction, ScreenAnswer};
 use crate::history::HistoryEntry;
 use crate::inference::{Completion, InferenceError, InferenceRequest};
 use crate::key::{Key, Press};
@@ -899,6 +899,12 @@ impl App {
     /// Returns the rule that hid the suggestion of the completion of the newest request, once.
     pub fn take_hiding_rule(&mut self) -> Option<HidingRule> {
         self.engine.take_hiding_rule()
+    }
+
+    /// Returns why the answer of the last completion shows no ghost text, once. `None` when its
+    /// ghost text shows, or a rule hid its suggestion.
+    pub fn take_no_ghost_reason(&mut self) -> Option<NoGhostReason> {
+        self.engine.take_no_ghost_reason()
     }
 
     /// Handles `text`, the text that the completion of the last [`Reaction::Request`] added so far.

@@ -254,6 +254,11 @@ impl Shell for Win32Shell {
     }
 
     #[cfg(feature = "suggestion-log")]
+    fn record_no_ghost(&mut self, reason: typealike_core::engine::NoGhostReason) {
+        crate::suggestion_log::no_ghost(reason);
+    }
+
+    #[cfg(feature = "suggestion-log")]
     fn record_passed_tab(&mut self, ghost: typealike_core::controller::GhostAtKey) {
         crate::suggestion_log::passed_tab(ghost);
     }

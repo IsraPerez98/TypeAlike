@@ -8,7 +8,7 @@ use crate::desktop::{
     AfterCaret, AppWindow, Desktop, Permission, ScreenPixels, ScreenReadId, ScreenRect, ScreenSource,
     ScreenText,
 };
-use crate::engine::HidingRule;
+use crate::engine::{HidingRule, NoGhostReason};
 use crate::settings::ClipboardAccess;
 use crate::settings_window::view::SettingsView;
 use crate::setup::SetupView;
@@ -159,6 +159,11 @@ pub trait Shell: Desktop {
     /// Notes the `rule` that hid the suggestion of the newest completion, so that a missing ghost
     /// text has a known cause. The default does nothing, for a shell without a suggestion log.
     fn record_hidden_suggestion(&mut self, _rule: HidingRule) {}
+
+    /// Notes the `reason` why the answer of a completion with text shows no ghost text, when no
+    /// rule hid its suggestion, so that a missing ghost text has a known cause. The default does
+    /// nothing, for a shell without a suggestion log.
+    fn record_no_ghost(&mut self, _reason: NoGhostReason) {}
 
     /// Notes a Tab that went to the app, with the `ghost` text that showed when the Tab came, so
     /// that a Tab that took no suggestion has a known state. The default does nothing, for a shell

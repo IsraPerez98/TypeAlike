@@ -33,7 +33,7 @@ use crate::desktop::{
     Surroundings, Timestamp,
 };
 use crate::diagnostics::KeptItems;
-use crate::engine::{AfterAccept, Reaction};
+use crate::engine::{AfterAccept, NoGhostReason, Reaction};
 use crate::history::{HistoryEntry, HistorySink, WritingHistory};
 use crate::hub::ModelFile;
 use crate::hub::{HubEvent, HubEventSink, HubRequest, ModelHub};
@@ -155,6 +155,9 @@ pub struct Controller {
     /// Gives the controller the turns that it asks for after an event.
     deliver: DeliverySink,
     caret_wait: CaretWait,
+    /// The reason that the shell gets when the wait for the caret stops before the ghost text of
+    /// the newest answer of a completion shows. `None` when no such ghost text waits.
+    undrawn_answer: Option<NoGhostReason>,
     tab_hold: TabHold,
     /// The delay of the running [`Timer::StopUnload`], while a game or an app in full screen waits
     /// before the suggestion model unloads.
@@ -265,6 +268,7 @@ impl Controller {
             download_sink: delivering_sink(deliver, Delivery::ReleaseDownload),
             deliver: Arc::clone(deliver),
             caret_wait: CaretWait::default(),
+            undrawn_answer: None,
             tab_hold: TabHold::default(),
             unload_delay: None,
             has_unsaved_app: false,
@@ -564,6 +568,7 @@ impl Controller {
                 shell.render_at_caret(None, badge);
             }
             LookOutcome::Nothing => {
+                self.note_no_place_for_answer();
                 shell.hide_ghost();
                 shell.hide_badge();
             }
@@ -1145,6 +1150,7 @@ impl Controller {
                 Disposition::Pass
             }
             Reaction::Accept { text, then } => {
+                self.undrawn_answer = None;
                 self.caret_wait.stop(shell);
                 self.caret_wait.on_tab_part(&text);
                 shell.replace_before_caret(0, text);
@@ -1198,6 +1204,8 @@ impl Controller {
 
     fn on_suggestion_event(&mut self, event: InferenceEvent, shell: &mut dyn Shell) {
         let is_completed = matches!(event, InferenceEvent::Completed(_));
+        let gives_text =
+            matches!(&event, InferenceEvent::Completed(Ok(completion)) if completion.gives_text());
         let reaction = match event {
             InferenceEvent::Partial(text) => self.app.on_partial_completion(&text),
             InferenceEvent::Completed(result) => Some(self.app.on_completion(result)),
@@ -1208,6 +1216,9 @@ impl Controller {
             && let Some(rule) = self.app.take_hiding_rule()
         {
             shell.record_hidden_suggestion(rule);
+        }
+        if gives_text {
+            self.note_answer(reaction.as_ref(), shell);
         }
         match reaction {
             // A completion does not move the caret, so it must not change the wait for the caret.
@@ -1233,6 +1244,27 @@ impl Controller {
         }
         if !self.app.has_offer() {
             self.tab_hold.end(shell);
+        }
+    }
+
+    /// Notes in the shell why the answer of a completion with text shows no ghost text, when core
+    /// knows it at the answer. When `reaction` shows the answer and no ghost text shows yet, the
+    /// controller waits for its draw, so that a hide before the draw also gets its reason.
+    fn note_answer(&mut self, reaction: Option<&Reaction>, shell: &mut dyn Shell) {
+        let reason = self.app.take_no_ghost_reason();
+        let is_undrawn = reason.is_none()
+            && matches!(reaction, Some(Reaction::Show(_) | Reaction::ShowFix(_)))
+            && !shell.is_ghost_shown();
+        self.undrawn_answer = is_undrawn.then_some(NoGhostReason::HiddenBeforeDraw);
+        if let Some(reason) = reason {
+            shell.record_no_ghost(reason);
+        }
+    }
+
+    /// Notes that a look at the caret gave the waiting ghost text of the newest answer no place.
+    fn note_no_place_for_answer(&mut self) {
+        if let Some(reason) = &mut self.undrawn_answer {
+            *reason = NoGhostReason::NoPlaceAtCaret;
         }
     }
 
@@ -1468,6 +1500,11 @@ impl Controller {
         let badge_frame = badge.as_ref().and_then(|badge| badge.frame);
         let ghost = self.ghost_view_at(read, &room, badge_frame, &*shell);
         self.caret_wait.note_view(ghost.as_ref(), read.caret);
+        if ghost.is_some() {
+            self.undrawn_answer = None;
+        } else {
+            self.note_no_place_for_answer();
+        }
         shell.render_at_caret(ghost.as_ref(), badge);
         let is_suggestion_shown = ghost.is_some() && shell.is_ghost_shown();
         if is_suggestion_shown {
@@ -1596,6 +1633,9 @@ impl Controller {
     }
 
     fn hide_ghost(&mut self, shell: &mut dyn Shell) {
+        if let Some(reason) = self.undrawn_answer.take() {
+            shell.record_no_ghost(reason);
+        }
         self.caret_wait.stop(shell);
         shell.hide_ghost();
     }

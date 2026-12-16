@@ -322,6 +322,14 @@ pub struct Completion {
     pub correction: Option<Correction>,
 }
 
+impl Completion {
+    /// Whether the completion gives text that a ghost text can show: added text or a fix.
+    #[must_use]
+    pub fn gives_text(&self) -> bool {
+        !self.text.is_empty() || self.correction.is_some()
+    }
+}
+
 /// A fix of the typed letters at the end of a prompt. `Debug` shows only the lengths, so logs
 /// never hold what the user wrote.
 ///

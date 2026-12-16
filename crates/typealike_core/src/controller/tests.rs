@@ -18,6 +18,7 @@ mod input_settle;
 mod key_repeat;
 mod languages;
 mod mirror_anchor;
+mod no_ghost;
 mod passed_tab;
 mod pixels_after_caret;
 mod previous_app;

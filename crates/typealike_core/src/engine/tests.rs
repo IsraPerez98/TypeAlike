@@ -10,6 +10,7 @@ mod input_line;
 mod kept_completion;
 mod key_repeat;
 mod new_line;
+mod no_ghost;
 mod request;
 mod screen_read;
 mod session;

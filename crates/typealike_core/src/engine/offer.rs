@@ -12,6 +12,32 @@ use super::suggestion::{
 };
 use super::{Engine, HidingRule, Reaction, WordFix};
 
+/// Why the answer of a completion with text shows no ghost text, when no rule hid its suggestion
+/// ([`HidingRule`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoGhostReason {
+    /// A newer request runs, or waits for the turn after its key, so only the completion of that
+    /// request can show.
+    NewerRequest,
+    /// The answer asked for a new completion: again without the typo rule, with the typo rule,
+    /// with the guesses of the dictionary, or for the text that the user typed or accepted since
+    /// the request. The ghost text of that completion shows.
+    AskedAgain,
+    /// No suggestion waited for the answer, because a key, a click or a move of the focus ended it
+    /// first, such as Enter, Escape or a key that ends the session.
+    SuggestionEnded,
+    /// The answer gives no ghost text: it has no text on the line of the caret, or it fixes a typo
+    /// with a fix that cannot show.
+    NothingToShow,
+    /// The ghost text of the answer waited for the caret, and a key, a click or a move of the focus
+    /// hid it before the caret settled.
+    HiddenBeforeDraw,
+    /// The ghost text of the answer waited for the caret, but each look at the caret gave it no
+    /// place, such as selected text after the caret or a caret far from its field. Then a key, a
+    /// click or a move of the focus ended the wait.
+    NoPlaceAtCaret,
+}
+
 #[derive(Default)]
 pub(super) enum Offer {
     #[default]
@@ -129,22 +155,39 @@ impl Engine {
     /// turn after the key. When the user typed or accepted text after the newest request and its
     /// completion gives no ghost text after that text, it returns what a typed key gets, because
     /// the completion ended before the text that the user waits for. A failed completion gets
-    /// nothing.
+    /// nothing. Notes why the answer shows no ghost text, when no rule hid it.
     pub(crate) fn on_completion(&mut self, result: Result<Completion, InferenceError>) -> Reaction {
         self.unanswered_requests = self.unanswered_requests.saturating_sub(1);
         self.hiding_rule = None;
         if self.unanswered_requests > 0 || matches!(self.offer, Offer::Waiting) {
+            self.no_ghost_reason = Some(NoGhostReason::NewerRequest);
             return self.offer.reaction();
         }
         if result.is_ok() {
             self.note_checked_word();
         }
+        let reason_if_hidden = if matches!(self.offer, Offer::Idle) {
+            NoGhostReason::SuggestionEnded
+        } else {
+            NoGhostReason::NothingToShow
+        };
         let reaction = self.answer_completion(result);
         if let (Offer::Fix(fix), Some(session)) = (&self.offer, &mut self.session)
             && !typed_after_word(&fix.typo).is_empty()
         {
             session.checked_word.clear();
         }
+        self.no_ghost_reason = match reaction {
+            Reaction::Request(_) | Reaction::RequestAfterKey => Some(NoGhostReason::AskedAgain),
+            Reaction::Hide if self.hiding_rule.is_none() => Some(reason_if_hidden),
+            Reaction::Hide
+            | Reaction::Show(_)
+            | Reaction::ShowFix(_)
+            | Reaction::Accept { .. }
+            | Reaction::Replace { .. }
+            | Reaction::Swallow
+            | Reaction::PauseField => None,
+        };
         reaction
     }
 
@@ -530,6 +573,12 @@ impl Engine {
     /// Returns the rule that hid the suggestion of the completion of the newest request, once.
     pub(crate) fn take_hiding_rule(&mut self) -> Option<HidingRule> {
         self.hiding_rule.take()
+    }
+
+    /// Returns why the answer of the last completion shows no ghost text, once. `None` when its
+    /// ghost text shows, or a rule hid its suggestion.
+    pub(crate) fn take_no_ghost_reason(&mut self) -> Option<NoGhostReason> {
+        self.no_ghost_reason.take()
     }
 
     pub(super) fn dismiss(&mut self) -> Reaction {

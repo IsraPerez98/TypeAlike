@@ -1,6 +1,6 @@
 //! Tests the fix of a typo before the caret and how Tab accepts it.
 
-use crate::engine::{AfterAccept, Engine, Reaction, WordFix};
+use crate::engine::{AfterAccept, Engine, NoGhostReason, Reaction, WordFix};
 use crate::inference::{Completion, Correction, InferenceError};
 use crate::key::{Key, Press};
 use crate::settings::{Settings, TypoFix};
@@ -252,6 +252,19 @@ fn fix_with_typo_fixes_off_hides() {
     let reaction = engine.on_completion(correction(" dlei", " deli", "very soon"));
 
     assert_eq!(reaction, Reaction::Hide);
+}
+
+#[test]
+fn fix_with_typo_fixes_off_names_nothing_to_show() {
+    let settings = Settings {
+        typo_fix: TypoFix::Off,
+        ..Settings::default()
+    };
+    let mut engine = engine_waiting_with(&settings, "the dlei");
+
+    engine.on_completion(correction(" dlei", " deli", "very soon"));
+
+    assert_eq!(engine.take_no_ghost_reason(), Some(NoGhostReason::NothingToShow));
 }
 
 #[test]

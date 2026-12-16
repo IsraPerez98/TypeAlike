@@ -16,7 +16,7 @@ use crate::desktop::{
     OcrAvailability, OcrStart, Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource,
     Surroundings, Timestamp,
 };
-use crate::engine::HidingRule;
+use crate::engine::{HidingRule, NoGhostReason};
 use crate::history::{HistoryEntry, HistorySink, WritingHistory};
 use crate::hub::{ByteSize, HubEvent, HubEventSink, HubRequest, ModelFile, ModelHub, SizedFile};
 use crate::inference::{
@@ -61,6 +61,7 @@ pub(super) enum Call {
     },
     HideGhost,
     HiddenSuggestion(HidingRule),
+    NoGhost(NoGhostReason),
     PassedTab(GhostAtKey),
     UnansweredScreenRead(ScreenSource),
     HideBadge,
@@ -190,6 +191,10 @@ impl Shell for FakeShell {
 
     fn record_hidden_suggestion(&mut self, rule: HidingRule) {
         self.calls.push(Call::HiddenSuggestion(rule));
+    }
+
+    fn record_no_ghost(&mut self, reason: NoGhostReason) {
+        self.calls.push(Call::NoGhost(reason));
     }
 
     fn record_passed_tab(&mut self, ghost: GhostAtKey) {

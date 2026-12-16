@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use crate::engine::{Engine, Reaction, WordFix};
+use crate::engine::{Engine, NoGhostReason, Reaction, WordFix};
 use crate::inference::{Completion, DictionaryGuesses, InferenceError, LogProbability, TypoCheck};
 use crate::key::{Key, Press};
 use crate::settings::{Settings, TypoFix};
@@ -78,6 +78,16 @@ fn turn_after_the_key_asks_for_the_accented_word() {
         (request, guessed_words.get()),
         (Some(request_with_accent_fix("Ayer comí ")), 1)
     );
+}
+
+#[test]
+fn answer_while_a_request_waits_for_the_turn_after_its_key_names_the_newer_request() {
+    let (mut engine, _) = engine_counting_guesses("Ayer comi");
+    press_without_turn(&mut engine, Key::Char(' '));
+
+    engine.on_completion(completion("do"));
+
+    assert_eq!(engine.take_no_ghost_reason(), Some(NoGhostReason::NewerRequest));
 }
 
 #[test]
