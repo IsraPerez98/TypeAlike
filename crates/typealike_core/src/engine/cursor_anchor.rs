@@ -16,6 +16,11 @@ use super::session::{FieldTextAccess, InputLineText, Session};
 // ponytail: a fixed character budget, a wrap check from the width of the row if the looks cost too much
 const MAX_CHARS_AFTER_LOOK: usize = 20;
 
+/// The looks of a session, its read of the screen included, in which a session without a cursor
+/// looks again at the next typed character. Then it waits for [`MAX_CHARS_AFTER_LOOK`] characters,
+/// so that a field without a block cursor makes at most one extra capture in a session.
+const MAX_LOOKS_WITHOUT_CURSOR: usize = 2;
+
 /// The most that the width and the height of a block can differ from the cell of the cursor, in
 /// the units of [`ScreenRect`]. A frame in points rounds the same cell to one point more or less
 /// on another row.
@@ -56,6 +61,8 @@ pub(super) struct CursorLooks {
     running: Option<ScreenReadId>,
     /// The blocks of the newest look of the session with pixels.
     newest_blocks: Option<LookedBlocks>,
+    /// The number of looks of the session.
+    look_count: usize,
 }
 
 /// The blocks that a look found, and how far the user typed at the look.
@@ -162,9 +169,8 @@ impl TypedSpot {
         }
     }
 
-    /// Whether the row of the caret can be another row at `other` than at this spot.
-    fn is_far_from(self, other: Self) -> bool {
-        self.chars.abs_diff(other.chars) >= MAX_CHARS_AFTER_LOOK
+    fn chars_to(self, other: Self) -> usize {
+        self.chars.abs_diff(other.chars)
     }
 }
 
@@ -181,6 +187,7 @@ impl CursorLooks {
         cell: Option<CellSize>,
     ) -> Option<ScreenRect> {
         self.typed_at_look = Some(spot);
+        self.look_count = self.look_count.saturating_add(1);
         let cursor = look.and_then(|look| {
             self.cursor_of(look, spot, cell).map(|block| FoundCursor {
                 block,
@@ -246,12 +253,24 @@ impl CursorLooks {
     }
 
     /// Whether the session needs a new look after the user typed `typed`: no look runs, and the
-    /// typed line can be on another row since the newest look.
+    /// user typed [`CursorLooks::chars_between_looks`] since the newest look.
     fn is_due(&self, typed: &str) -> bool {
         self.running.is_none()
             && self
                 .typed_at_look
-                .is_some_and(|spot| spot.is_far_from(TypedSpot::of(typed)))
+                .is_some_and(|spot| spot.chars_to(TypedSpot::of(typed)) >= self.chars_between_looks())
+    }
+
+    /// The characters between two looks: one in the first [`MAX_LOOKS_WITHOUT_CURSOR`] looks of a
+    /// session whose looks found no cursor, because the next look finds a cursor that blinked off
+    /// or that moved among marks. Else [`MAX_CHARS_AFTER_LOOK`], because the typed line can wrap
+    /// onto the next row.
+    fn chars_between_looks(&self) -> usize {
+        if self.found.is_none() && self.look_count < MAX_LOOKS_WITHOUT_CURSOR {
+            1
+        } else {
+            MAX_CHARS_AFTER_LOOK
+        }
     }
 }
 
@@ -381,8 +400,8 @@ impl Engine {
     }
 
     /// Whether the session needs a look at the cursor: its field shows its text only on the
-    /// screen, no read of the screen runs, and the user typed far enough since the newest look for
-    /// the typed line to be on another row.
+    /// screen, no read of the screen runs, and the user typed far enough since the newest look
+    /// ([`CursorLooks::chars_between_looks`]).
     pub(crate) fn is_cursor_look_due(&self) -> bool {
         !self.screen_reads.is_reading()
             && self.session.as_ref().is_some_and(|session| {
@@ -414,6 +433,8 @@ mod tests {
         rect(40, 600, 44, 610),
         rect(48, 600, 52, 610),
     ];
+    /// Marks with the size of a cell that a terminal program draws and keeps in place.
+    const CELL_MARKS: [ScreenRect; 2] = [rect(20, 100, 29, 120), rect(20, 140, 29, 160)];
     const CURSOR: ScreenRect = rect(276, 713, 285, 733);
     const CURSOR_AFTER_TYPING: ScreenRect = rect(456, 713, 465, 733);
     const SPINNER: ScreenRect = rect(30, 120, 39, 140);
@@ -441,9 +462,14 @@ mod tests {
 
     /// A look in [`FIELD`] that found only `block`.
     fn look_with_only(block: ScreenRect) -> CursorLook {
+        look_with_blocks(&[block])
+    }
+
+    /// A look in [`FIELD`] that found only `blocks`.
+    fn look_with_blocks(blocks: &[ScreenRect]) -> CursorLook {
         CursorLook {
             field: FIELD,
-            blocks: vec![block],
+            blocks: blocks.to_vec(),
         }
     }
 
@@ -455,6 +481,51 @@ mod tests {
             cursor_looks.keep(Some(look), TypedSpot::of(typed), None);
         }
         cursor_looks.anchor(field).map(|anchor| anchor.frame)
+    }
+
+    /// Returns whether a look is due after each `typed` of `typed_now`, after each look of
+    /// `looks`, with how far the user typed at that look.
+    fn is_due_after<const N: usize>(looks: &[(CursorLook, &str)], typed_now: [&str; N]) -> [bool; N] {
+        let mut cursor_looks = CursorLooks::default();
+        for (look, typed) in looks {
+            cursor_looks.keep(Some(look), TypedSpot::of(typed), None);
+        }
+        typed_now.map(|typed| cursor_looks.is_due(typed))
+    }
+
+    #[test]
+    fn look_without_a_block_makes_a_look_due_at_the_next_key() {
+        let looks = [(look_with_blocks(&[]), FIRST_KEY)];
+
+        assert_eq!(is_due_after(&looks, [FIRST_KEY, "De"]), [false, true]);
+    }
+
+    #[test]
+    fn look_with_several_blocks_of_the_cell_size_makes_a_look_due_at_the_next_key() {
+        let marks_and_cursor = look_with_blocks(&[CELL_MARKS.as_slice(), &[CURSOR]].concat());
+        let looks = [(marks_and_cursor, FIRST_KEY)];
+
+        assert_eq!(is_due_after(&looks, ["De"]), [true]);
+    }
+
+    #[test]
+    fn two_looks_without_a_cursor_wait_for_twenty_typed_characters() {
+        let looks = [(look_with_blocks(&[]), "D"), (look_with_blocks(&[]), "De")];
+
+        assert_eq!(
+            is_due_after(&looks, ["Dep", "Deploy the staging se", "Deploy the staging ser"]),
+            [false, false, true]
+        );
+    }
+
+    #[test]
+    fn kept_cursor_waits_for_twenty_typed_characters() {
+        let looks = [
+            (look_with_only(CURSOR), FIRST_KEY),
+            (look_with_blocks(&[]), TYPED),
+        ];
+
+        assert_eq!(is_due_after(&looks, ["Deploy the staging servers"]), [false]);
     }
 
     /// Returns the frame of the anchor after `look`, the first look of a session, in an app whose

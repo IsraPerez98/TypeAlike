@@ -962,7 +962,8 @@ impl App {
 
     /// Starts a look at the block cursor of the field of the session, a capture of its pixels
     /// without OCR, when its field shows its text only on the screen, `desktop` can capture it,
-    /// and the typed line can be on another row since the newest look. The session looks again
+    /// and the user typed far enough since the newest look: the next key while no look of the
+    /// session found the cursor, else enough keys to wrap the typed line. The session looks again
     /// only after the look of its read of the screen, which the screen text setting of its app
     /// allows. Give the answer to [`App::on_cursor_look`].
     pub fn start_cursor_look(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {

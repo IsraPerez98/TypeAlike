@@ -311,6 +311,92 @@ fn look_starts_after_twenty_typed_characters() {
     assert_eq!(looks.map(|looks| looks.len()), [0, 1]);
 }
 
+/// Types `text`, shows a suggestion, and answers the look at the cursor that the shown suggestion
+/// asked for, if any, with `blocks`. Returns the number of looks that it asked for.
+fn answer_look_after_typing(harness: &mut Harness, text: &str, blocks: Vec<ScreenRect>) -> usize {
+    harness.type_text(text);
+    shown_anchor(harness);
+    let looks = cursor_looks(harness);
+    if let Some(&look) = looks.first() {
+        answer_read(harness, look, None, Some(blocks));
+    }
+    looks.len()
+}
+
+fn shown_mirror_anchor(harness: &Harness) -> Option<MirrorAnchor> {
+    harness
+        .shell
+        .ghost_view
+        .clone()
+        .expect("a shown ghost text")
+        .mirror_anchor
+}
+
+#[test]
+fn ghost_of_the_next_key_moves_from_the_bottom_edge_to_the_cursor_that_blinked_off() {
+    let mut harness = harness_in(terminal());
+    anchor_after_a_session_read(&mut harness, Some(vec![]));
+    harness.type_text("e");
+    let anchor_before_the_look = shown_anchor(&mut harness);
+    let look = cursor_looks(&mut harness)[0];
+
+    answer_read(&mut harness, look, None, Some(vec![CURSOR]));
+
+    assert_eq!(
+        [anchor_before_the_look, shown_mirror_anchor(&harness)],
+        [
+            Some(BOTTOM_EDGE),
+            Some(MirrorAnchor {
+                frame: CURSOR,
+                kind: MirrorAnchorKind::Cursor,
+            })
+        ]
+    );
+}
+
+#[test]
+fn look_at_the_next_key_asks_for_no_other_prompt() {
+    let mut harness = harness_in(terminal());
+    anchor_after_a_session_read(&mut harness, Some(vec![]));
+    harness.type_text("e");
+    shown_anchor(&mut harness);
+    let requests_before_the_look = harness.requests();
+    let look = cursor_looks(&mut harness)[0];
+
+    answer_read(&mut harness, look, None, Some(vec![CURSOR]));
+
+    assert_eq!(harness.requests(), requests_before_the_look);
+}
+
+#[test]
+fn look_at_the_next_key_finds_the_cursor_that_moved_among_marks_of_the_cell_size() {
+    let mut harness = harness_in(terminal());
+    let marks = [cell(20, 100), cell(20, 140), cell(20, 180)];
+    let cursor_after_the_key = cell(CURSOR.left + 9, CURSOR.top);
+    let blocks_after_the_key = [marks.as_slice(), &[cursor_after_the_key]].concat();
+    anchor_after_a_session_read(&mut harness, Some([marks.as_slice(), &[CURSOR]].concat()));
+
+    answer_look_after_typing(&mut harness, "e", blocks_after_the_key);
+
+    assert_eq!(
+        shown_mirror_anchor(&harness),
+        Some(MirrorAnchor {
+            frame: cursor_after_the_key,
+            kind: MirrorAnchorKind::Cursor,
+        })
+    );
+}
+
+#[test]
+fn looks_at_the_next_key_stop_after_two_looks_without_a_cursor() {
+    let mut harness = harness_in(terminal());
+    anchor_after_a_session_read(&mut harness, Some(vec![]));
+
+    let looks = ["e", "p"].map(|key| answer_look_after_typing(&mut harness, key, vec![]));
+
+    assert_eq!(looks, [1, 0]);
+}
+
 #[test]
 fn look_of_the_next_prompt_after_enter_moves_the_mirror() {
     let mut harness = harness_in(terminal());
