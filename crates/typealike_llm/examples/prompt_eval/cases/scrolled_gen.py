@@ -12,7 +12,7 @@ read is another chat of the same app with a conflicting fact, and the fact of th
 on the screen), stale (as scrolled, but the earlier read came 15 minutes before) and visible
 (control, the fact is in the last read, after an earlier read of the same chat).
 
-Three groups give the same message twice, as text recognition reads it in some reads:
+Four groups give the same message twice, as text recognition reads it in some reads:
 
 - timed: the bubble chats of scrolled, with each message time joined to the end of the last row of
   its message in some reads, and as a line of its own in the other reads. In timed-01 to timed-04
@@ -21,6 +21,10 @@ Three groups give the same message twice, as text recognition reads it in some r
   its first words, as if the top edge of the chat cut it.
 - quote: a reply quotes the start of an earlier message, which the earlier reads show, and the next
   word needs the fact of that message.
+- ticked: the bubble chats of scrolled, with each message time joined to the end of the last row of
+  its message in each read, and the check marks after each time of the writer as text recognition
+  reads them: the marks of a sent message in the earlier reads ("10:40 V"), the marks of a read
+  message in the last read ("10:40 V/").
 
 The layout and the port of the line pick of the prompt come from conversation_gen.py.
 """
@@ -299,6 +303,29 @@ def timed_cases():
     ]
 
 
+def ticked_screen(screen, marks):
+    """Returns `screen` with the message times joined to their rows, and one of `marks` after each
+    time of the writer."""
+    marked = message_times.marked_screen(screen, lambda time_text: time_text, marks)
+    return message_times.joined_screen(marked, message_times.MARKED_TIME)[0]
+
+
+def ticked_cases():
+    """Returns the ticked cases where a message of the writer shows in an earlier read and in the
+    last read."""
+    cases = [case for case in scrolled_cases() if case["app"] != "Messages" and case["app"] != "Slack"]
+    ticked = [
+        {
+            **case,
+            "screen": ticked_screen(case["screen"], message_times.READ_MARKS),
+            "earlier_screens": [ticked_screen(earlier, message_times.SENT_MARKS) for earlier in case["earlier_screens"]],
+        }
+        for case in cases
+    ]
+    changed = [case for case in ticked if changes_mark(case)]
+    return [{**case, "id": f"scr-ticked-{index + 1:02}"} for index, case in enumerate(changed)]
+
+
 def top_cut_screen(screen):
     """Returns `screen` with only the end of its top row in the chat, without its first words."""
     rows = [
@@ -341,7 +368,7 @@ def quote_cases():
 
 
 def build():
-    cases = scrolled_cases() + switched_cases() + stale_cases() + visible_cases() + timed_cases() + top_cut_cases() + quote_cases()
+    cases = scrolled_cases() + switched_cases() + stale_cases() + visible_cases() + timed_cases() + top_cut_cases() + quote_cases() + ticked_cases()
     with CASES_PATH.open("w", encoding="utf-8") as file:
         for case in cases:
             file.write(json.dumps(case, ensure_ascii=False) + "\n")
@@ -352,6 +379,34 @@ def build():
 # port of the line pick in conversation_gen.py.
 
 CASE_KEYS = conversation.CASE_KEYS | {"earlier_screens", "screen_gap_seconds"}
+HALVES_OF_DAY = {"am", "pm"}
+
+
+def is_time(word):
+    hours, separator, rest = word.partition(":")
+    minutes, half_of_day = rest[:2], rest[2:]
+    digits = hours + minutes
+    return bool(separator) and 1 <= len(hours) <= 2 and len(minutes) == 2 and digits.isascii() and digits.isdigit() and half_of_day.lower() in HALVES_OF_DAY | {""}
+
+
+def is_mark(word):
+    is_lowercase_word = len(word) == 2 and word.isalpha() and any(character.islower() for character in word)
+    return 1 <= len(word) <= 2 and not any(character.isdigit() for character in word) and not is_lowercase_word
+
+
+def ends_with_time(text):
+    words = text.split(" ")
+    if words[-1].lower() in HALVES_OF_DAY:
+        words.pop()
+    return bool(words) and is_time(words[-1])
+
+
+def without_mark_after_time(text):
+    """The text that tells that two reads show the same line: `text` without the check marks after
+    the time at its end."""
+    rest, separator, last = text.rpartition(" ")
+    is_mark_after_time = separator and is_mark(last) and last.lower() not in HALVES_OF_DAY and ends_with_time(rest)
+    return rest if is_mark_after_time else text
 
 
 def lines_above_caret(screen):
@@ -385,17 +440,18 @@ def follow_reads(case):
     for index, screen in enumerate(reads):
         now = (index + 1 - len(reads)) * gap
         shown = lines_above_caret(screen)
-        texts = {line["text"] for line in shown}
+        texts = {without_mark_after_time(line["text"]) for line in shown}
         seen = [(line, seen_at) for line, seen_at in seen if now - seen_at <= MAX_LINE_AGE]
-        shared = {line["text"] for line, _ in seen if len(line["text"]) >= MIN_SHARED_LINE_CHARS and line["text"] in texts}
+        seen_texts = {without_mark_after_time(line["text"]) for line, _ in seen}
+        shared = {text for text in seen_texts if len(text) >= MIN_SHARED_LINE_CHARS and text in texts}
         if index:
             continued.append(len(shared) >= MIN_SHARED_LINES)
         if len(shared) < MIN_SHARED_LINES:
             seen = []
-        seen = [(line, seen_at) for line, seen_at in seen if line["text"] not in texts] + [(line, now) for line in shown]
+        seen = [(line, seen_at) for line, seen_at in seen if without_mark_after_time(line["text"]) not in texts] + [(line, now) for line in shown]
     screen = case["screen"]
-    texts = {line["text"] for line in lines_above_caret(screen)}
-    scrolled_past = [line for line, seen_at in seen if -seen_at <= MAX_LINE_AGE and line["text"] not in texts]
+    texts = {without_mark_after_time(line["text"]) for line in lines_above_caret(screen)}
+    scrolled_past = [line for line, seen_at in seen if -seen_at <= MAX_LINE_AGE and without_mark_after_time(line["text"]) not in texts]
     bottom = min([line["frame"][1] for line in screen["lines"]] + [screen["field"][1]])
     stacked = []
     for line in reversed(scrolled_past):
@@ -403,6 +459,14 @@ def follow_reads(case):
         stacked.append({"text": line["text"], "frame": [frame[0], bottom - (frame[3] - frame[1]), frame[2], bottom]})
         bottom -= frame[3] - frame[1]
     return {**screen, "lines": stacked + screen["lines"]}, continued
+
+
+def changes_mark(case):
+    """Whether a line of the last read of `case` shows a line of an earlier read with other check
+    marks after its time."""
+    last = {(without_mark_after_time(line["text"]), line["text"]) for line in case["screen"]["lines"]}
+    earlier = {(without_mark_after_time(line["text"]), line["text"]) for screen in case["earlier_screens"] for line in screen["lines"]}
+    return any(key == other_key and text != other_text for key, text in last for other_key, other_text in earlier)
 
 
 def holds_fact(case, lines):
@@ -428,6 +492,7 @@ def check_case(group, case, problems):
         "timed": not is_in_last and is_in_earlier and all(continued) and kept,
         "topcut": not is_in_last and is_in_earlier and all(continued) and kept,
         "quote": is_in_last and is_in_earlier and all(continued) and adds_lines and kept,
+        "ticked": not is_in_last and is_in_earlier and all(continued) and kept and changes_mark(case),
     }[group]
     if not earlier or not expected:
         problems.append(f"{case['id']}: in last {is_in_last}, in earlier {is_in_earlier}, continued {continued}, adds lines {adds_lines}, kept at {SCREEN_TOKENS} {kept}")
