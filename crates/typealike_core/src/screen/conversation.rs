@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::desktop::{ScreenLine, ScreenRect, ScreenText, Timestamp};
 
-use super::{FieldContent, LineScope, caret_of, is_above, is_inside};
+use super::{FieldContent, LineScope, caret_of, is_above, is_inside, without_check_marks};
 
 /// The time that a line stays after the newest read that showed it.
 const MAX_LINE_AGE: Duration = Duration::from_mins(10);
@@ -33,7 +33,8 @@ pub(crate) struct ConversationLines {
 impl ConversationLines {
     /// Adds the lines of `screen` that a read gave at `now`. When the read shares fewer than
     /// [`MIN_SHARED_LINES`] lines of [`MIN_SHARED_LINE_CHARS`] characters with the earlier reads,
-    /// it shows another conversation, so the earlier lines go. Without a clock, no line stays.
+    /// it shows another conversation, so the earlier lines go. Without a clock, no line stays. A
+    /// line is the same line without the check marks after its time ([`same_line_text`]).
     pub(crate) fn add_read(&mut self, screen: &ScreenText, now: Option<Timestamp>) {
         let Some(now) = now else {
             self.lines.clear();
@@ -42,14 +43,14 @@ impl ConversationLines {
         let shown = lines_above_caret(screen);
         let shown_texts = shown
             .iter()
-            .map(|line| line.text.as_str())
+            .map(|line| same_line_text(line))
             .collect::<HashSet<_>>();
         self.lines.retain(|seen| is_recent(seen, now));
         if !self.shares_lines_with(&shown_texts) {
             self.lines.clear();
         }
         self.lines
-            .retain(|seen| !shown_texts.contains(seen.line.text.as_str()));
+            .retain(|seen| !shown_texts.contains(same_line_text(&seen.line)));
         self.lines.extend(shown.into_iter().map(|line| SeenLine {
             line: line.clone(),
             seen_at: now,
@@ -68,12 +69,12 @@ impl ConversationLines {
         let now = now?;
         let shown_texts = lines_above_caret(screen)
             .into_iter()
-            .map(|line| line.text.as_str())
+            .map(same_line_text)
             .collect::<HashSet<_>>();
         let scrolled_past = self
             .lines
             .iter()
-            .filter(|seen| is_recent(seen, now) && !shown_texts.contains(seen.line.text.as_str()))
+            .filter(|seen| is_recent(seen, now) && !shown_texts.contains(same_line_text(&seen.line)))
             .map(|seen| &seen.line)
             .collect::<Vec<_>>();
         if scrolled_past.is_empty() {
@@ -97,7 +98,7 @@ impl ConversationLines {
         let shared = self
             .lines
             .iter()
-            .map(|seen| seen.line.text.as_str())
+            .map(|seen| same_line_text(&seen.line))
             .filter(|text| text.chars().count() >= MIN_SHARED_LINE_CHARS && texts.contains(text))
             .collect::<HashSet<_>>();
         shared.len() >= MIN_SHARED_LINES
@@ -116,6 +117,12 @@ fn lines_above_caret(screen: &ScreenText) -> Vec<&ScreenLine> {
         .collect::<Vec<_>>();
     lines.sort_by_key(|line| (line.frame.top, line.frame.left));
     lines
+}
+
+/// Returns the text that tells that two reads show `line`: its text without the check marks after
+/// its time, because they change when the other person reads the message.
+fn same_line_text(line: &ScreenLine) -> &str {
+    without_check_marks(&line.text)
 }
 
 fn is_recent(seen: &SeenLine, now: Timestamp) -> bool {

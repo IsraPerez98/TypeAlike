@@ -380,6 +380,7 @@ def build():
 
 CASE_KEYS = conversation.CASE_KEYS | {"earlier_screens", "screen_gap_seconds"}
 HALVES_OF_DAY = {"am", "pm"}
+FIRST_MESSAGE_SYMBOL = 0x2600
 
 
 def is_time(word):
@@ -389,9 +390,14 @@ def is_time(word):
     return bool(separator) and 1 <= len(hours) <= 2 and len(minutes) == 2 and digits.isascii() and digits.isdigit() and half_of_day.lower() in HALVES_OF_DAY | {""}
 
 
+def is_mark_character(character):
+    is_sign = not character.isalnum() and character not in conversation.PLAIN_PUNCTUATION and ord(character) < FIRST_MESSAGE_SYMBOL
+    return character.isupper() or character.islower() or is_sign
+
+
 def is_mark(word):
     is_lowercase_word = len(word) == 2 and word.isalpha() and any(character.islower() for character in word)
-    return 1 <= len(word) <= 2 and not any(character.isdigit() for character in word) and not is_lowercase_word
+    return 1 <= len(word) <= 2 and not is_lowercase_word and all(is_mark_character(character) for character in word)
 
 
 def ends_with_time(text):

@@ -32,6 +32,12 @@ const PLAIN_PUNCTUATION: [char; 15] = [
 const MAX_HEADER_NAME_WORDS: usize = 2;
 /// The words after a time that give the half of the day.
 const HALVES_OF_DAY: [&str; 2] = ["am", "pm"];
+/// The most characters of the check marks of a sent or read message as text recognition reads
+/// them after its time, as "V/" or "VV".
+const MAX_CHECK_MARK_CHARS: usize = 2;
+/// The first of the symbols of Unicode that a message can end with, such as "☀", "❤" or the emoji
+/// from U+1F000 on. Text recognition does not read check marks as such symbols.
+const FIRST_MESSAGE_SYMBOL: char = '\u{2600}';
 /// The words of a day before the time of a chat header, as in "`chips_dev` — Today at 21:03".
 const DAY_WORDS: [&str; 4] = ["today", "yesterday", "hoy", "ayer"];
 /// The words between a day word and its time, as in "Today at 21:03" or "Hoy a las 21:03".
@@ -780,45 +786,109 @@ fn header_name(line: &str) -> Option<String> {
     (words.len() <= MAX_HEADER_NAME_WORDS).then(|| words.join(" "))
 }
 
-/// The frames of the lines of a chat or an email app that hold only a time. Such lines show that
-/// the app gives the time of each message at the end of its bubble, as chats on a phone do.
-/// Text recognition reads that time as a line of its own when a gap divides it from the message,
-/// else as the end of the last line of the message.
-struct MessageTimes(Vec<ScreenRect>);
+/// Whether a chat or an email app gives the time of each message at the end of its bubble, as
+/// chats on a phone do. Text recognition reads that time as a line of its own when a gap divides
+/// it from the message, else as the end of the last line of the message.
+enum MessageTimes {
+    /// No line shows such a time.
+    Hidden,
+    /// A line holds only a time, or ends with a time and the check marks of a sent or read message.
+    Shown {
+        /// The frames of the lines that hold only a time, maybe with the check marks after it.
+        time_lines: Vec<ScreenRect>,
+    },
+}
 
 impl MessageTimes {
     fn of(lines: &[&ScreenLine], scope: LineScope) -> Self {
-        let frames = match scope {
-            LineScope::Window => Vec::new(),
-            LineScope::Column => lines
-                .iter()
-                .filter(|line| {
-                    without_time_at_end(&plain_text(&line.text)).is_some_and(|rest| rest.is_empty())
-                })
-                .map(|line| line.frame)
-                .collect(),
-        };
-        Self(frames)
+        if scope == LineScope::Window {
+            return Self::Hidden;
+        }
+        let texts = lines
+            .iter()
+            .map(|line| (plain_text(&line.text), line.frame))
+            .collect::<Vec<_>>();
+        let time_lines = texts
+            .iter()
+            .filter(|(text, _)| without_time_at_end(text).is_some_and(|rest| rest.is_empty()))
+            .map(|&(_, frame)| frame)
+            .collect::<Vec<_>>();
+        let has_check_marks = texts
+            .iter()
+            .any(|(text, _)| without_check_marks(text).len() < text.len());
+        if time_lines.is_empty() && !has_check_marks {
+            return Self::Hidden;
+        }
+        Self::Shown { time_lines }
     }
 
     /// Returns `text` of the line at `frame` without the time of its message at its end. The line
     /// keeps its time when the app shows no times of messages, or when the time of its message is
-    /// a line of its own on the same row: then the time at its end is a part of the message.
+    /// another line on the same row: then the time at its end is a part of the message.
     fn without_time_of_message(&self, text: String, frame: ScreenRect) -> String {
-        if self.0.is_empty() || self.0.iter().any(|&time| is_on_the_row_of(time, frame)) {
+        let Self::Shown { time_lines } = self else {
+            return text;
+        };
+        if time_lines
+            .iter()
+            .any(|&time| time != frame && is_on_the_row_of(time, frame))
+        {
             return text;
         }
         without_time_at_end(&text).unwrap_or(text)
     }
 }
 
-/// Returns `line` without the time at its end, as "9:57 PM" or "21:57". `None` when `line` does
-/// not end with a time.
+/// Returns `line` without the time at its end and the check marks after it, as "9:57 PM",
+/// "21:57" or "9:57 PM V/". `None` when `line` does not end with a time.
 fn without_time_at_end(line: &str) -> Option<String> {
-    let mut words = line.split(' ').collect::<Vec<_>>();
+    let mut words = without_check_marks(line).split(' ').collect::<Vec<_>>();
     words.pop_if(|word| is_any_of(word, &HALVES_OF_DAY));
     words.pop_if(|word| is_time(word))?;
     Some(words.join(" ").trim_end().to_owned())
+}
+
+/// Returns `line` without the check marks of a sent or read message after the time at its end
+/// ([`is_check_mark`]), as text recognition reads them in "9:57 PM V/".
+fn without_check_marks(line: &str) -> &str {
+    line.rsplit_once(' ')
+        .filter(|&(rest, last)| {
+            is_check_mark(last) && !is_any_of(last, &HALVES_OF_DAY) && ends_with_time(rest)
+        })
+        .map_or(line, |(rest, _)| rest)
+}
+
+/// Whether `word` has the form of the check marks of a sent or read message, as text recognition
+/// reads them: at most [`MAX_CHECK_MARK_CHARS`] letters with a case and signs, as "V/", "VV", "//"
+/// or "v". Two letters with a lowercase letter, as "ok", are a word of the message.
+fn is_check_mark(word: &str) -> bool {
+    let characters = word.chars().collect::<Vec<_>>();
+    let is_lowercase_word = characters.len() > 1
+        && characters.iter().all(|character| character.is_alphabetic())
+        && characters.iter().any(|character| character.is_lowercase());
+    (1..=MAX_CHECK_MARK_CHARS).contains(&characters.len())
+        && !is_lowercase_word
+        && characters
+            .iter()
+            .all(|&character| is_check_mark_character(character))
+}
+
+/// Whether text recognition can read `character` in the check marks of a message: a letter with
+/// a case, or a sign that is not plain punctuation and comes before [`FIRST_MESSAGE_SYMBOL`]. A
+/// letter without a case, as in Chinese, is a word of the message.
+fn is_check_mark_character(character: char) -> bool {
+    let is_cased_letter = character.is_uppercase() || character.is_lowercase();
+    let is_sign = !character.is_alphanumeric()
+        && !PLAIN_PUNCTUATION.contains(&character)
+        && character < FIRST_MESSAGE_SYMBOL;
+    is_cased_letter || is_sign
+}
+
+/// Whether `text` ends with a time, maybe with the half of the day after it.
+fn ends_with_time(text: &str) -> bool {
+    let mut words = text.rsplit(' ').peekable();
+    words.next_if(|word| is_any_of(word, &HALVES_OF_DAY));
+    words.next().is_some_and(is_time)
 }
 
 /// Whether the middle of `line` is between the top and the bottom of `row`.
@@ -1605,6 +1675,101 @@ mod tests {
         assert_eq!(lines, above_the_field(&["nos vemos en la plaza a las 21:30"]));
     }
 
+    /// Returns the lines above the field of a chat that shows the time of each message at the end
+    /// of its bubble, with `message` as the last line above the field.
+    fn chat_lines_with_message_times(message: &str) -> Vec<String> {
+        let screen = screen(vec![
+            above(CABIN, 3),
+            message_time("9:41 PM", 2),
+            above(message, 1),
+        ]);
+        nearby_lines(&screen, FieldContent::Read(None), BUDGET, LineScope::Column).above
+    }
+
+    #[test]
+    fn message_loses_the_time_and_the_check_marks_that_the_chat_shows_at_its_end() {
+        let messages = [
+            "Yes, it is ours from Friday on 9:57 PM V/",
+            "Yes, it is ours from Friday on 21:57 VV",
+            "Yes, it is ours from Friday on 9:57PM //",
+            "Yes, it is ours from Friday on 9:57 pm v/",
+            "Yes, it is ours from Friday on 21:57 W",
+            "Yes, it is ours from Friday on 21:57 √√",
+            "Yes, it is ours from Friday on 21:57 v",
+        ];
+
+        let lines = messages.map(chat_lines_with_message_times);
+
+        assert_eq!(lines, messages.map(|_| texts(&[CABIN, FRIDAY])));
+    }
+
+    #[test]
+    fn message_keeps_a_word_of_its_own_after_a_time_in_a_chat_that_shows_message_times() {
+        let messages = [
+            "llegamos a las 9:30 ok",
+            "nos vemos a las 9:41 p. m.",
+            "On se voit à 21:30 ?",
+            "nos vemos 21:30 Ok",
+            "the flight still lands at 14:25 👍",
+            "see you at 9:30 ❤️",
+            "明天 9:30 见",
+        ];
+
+        let lines = messages.map(chat_lines_with_message_times);
+
+        assert_eq!(lines, messages.map(|message| texts(&[CABIN, message])));
+    }
+
+    #[test]
+    fn one_letter_or_two_capital_letters_after_a_time_count_as_check_marks() {
+        let messages = [
+            ("see you at 21:30 OK", "see you at"),
+            ("nos vemos a las 9:30 y", "nos vemos a las"),
+        ];
+
+        let lines = messages.map(|(message, _)| chat_lines_with_message_times(message));
+
+        assert_eq!(lines, messages.map(|(_, kept)| texts(&[CABIN, kept])));
+    }
+
+    #[test]
+    fn line_with_only_a_time_and_check_marks_shows_that_the_chat_shows_message_times() {
+        let screen = screen(vec![
+            above(CABIN, 3),
+            message_time("9:41 PM V/", 2),
+            above("Yes, it is ours from Friday on 9:57 PM", 1),
+        ]);
+
+        let lines = nearby_lines(&screen, FieldContent::Read(None), BUDGET, LineScope::Column);
+
+        assert_eq!(lines, above_the_field(&[CABIN, FRIDAY]));
+    }
+
+    #[test]
+    fn line_that_ends_with_a_time_and_check_marks_shows_that_the_chat_shows_message_times() {
+        let screen = screen(vec![
+            above(CABIN, 3),
+            above("Yes, it is ours from Friday on 9:57 PM V/", 2),
+            above("Great, I can bring the kayaks. 9:58 PM", 1),
+        ]);
+
+        let lines = nearby_lines(&screen, FieldContent::Read(None), BUDGET, LineScope::Column);
+
+        assert_eq!(lines, above_the_field(&[CABIN, FRIDAY, KAYAKS]));
+    }
+
+    #[test]
+    fn message_keeps_the_time_at_its_end_when_its_own_time_with_check_marks_is_beside_it() {
+        let screen = screen(vec![
+            above("nos vemos en la plaza a las 21:30", 1),
+            message_time("21:52 V/", 1),
+        ]);
+
+        let lines = nearby_lines(&screen, FieldContent::Read(None), BUDGET, LineScope::Column);
+
+        assert_eq!(lines, above_the_field(&["nos vemos en la plaza a las 21:30"]));
+    }
+
     #[test]
     fn chat_header_keeps_its_name_in_a_chat_that_shows_message_times() {
         let screen = screen(vec![
@@ -1675,6 +1840,22 @@ mod tests {
         let lines = chat_lines_after(&[FRIDAY, KAYAKS, COOLER, DRIVER], &messages);
 
         assert_eq!(lines, above_the_field(&[FRIDAY, KAYAKS, COOLER, DRIVER, SIX]));
+    }
+
+    #[test]
+    fn lines_of_the_last_prompt_stay_first_when_the_check_marks_after_a_time_change() {
+        let messages = [
+            (CABIN, 6),
+            (FRIDAY, 5),
+            ("Sure 9:41 PM V/", 4),
+            (COOLER, 3),
+            (DRIVER, 2),
+            (SIX, 1),
+        ];
+
+        let lines = chat_lines_after(&[FRIDAY, "Sure", COOLER, DRIVER], &messages);
+
+        assert_eq!(lines, above_the_field(&[FRIDAY, "Sure", COOLER, DRIVER, SIX]));
     }
 
     #[test]

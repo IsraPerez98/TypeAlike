@@ -663,6 +663,30 @@ fn scroll_keeps_the_lines_that_left_the_screen_above_the_new_lines() {
 }
 
 #[test]
+fn scroll_keeps_one_copy_of_a_message_whose_check_marks_changed() {
+    let sent = format!("{CAKE} 9:41 PM V");
+    let read = format!("{CAKE} 9:41 PM V/");
+    let mut engine = Engine::default();
+    read_screens(
+        &mut engine,
+        [
+            (
+                chat_with(&[(BOOKING, 40), (&sent, 80), (FLOWERS, 120), (KIDS, 160)]),
+                chat_at(0),
+            ),
+            (
+                chat_with(&[(&read, 40), (FLOWERS, 80), (KIDS, 120), (QUESTION, 160)]),
+                chat_at(MINUTE),
+            ),
+        ],
+    );
+
+    let lines = lines_above_after_key(&mut engine, &chat_at(MINUTE));
+
+    assert_eq!(lines, texts(&[BOOKING, CAKE, FLOWERS, KIDS, QUESTION]));
+}
+
+#[test]
 fn read_that_shares_fewer_than_two_long_lines_starts_a_new_conversation() {
     let short_lines = chat_with(&[("Sounds good", 40), ("See you then", 80), (BOOKING, 120)]);
     let reads = [
