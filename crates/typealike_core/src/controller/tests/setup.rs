@@ -1,6 +1,8 @@
 //! Tests of the setup window: when it shows, how it ends, and the reset of the settings that
 //! opens it again.
 
+use std::time::Duration;
+
 use super::first_run::finish_download;
 use super::harness::{Call, Harness, first_start_settings, loaded, model_file};
 use crate::app::TrayCommand;
@@ -74,7 +76,7 @@ fn launch_shows_the_setup_until_the_user_finishes_it() {
 }
 
 #[test]
-fn launch_after_the_setup_only_waits_for_the_check_for_a_new_version() {
+fn launch_after_the_setup_only_starts_the_update_check_and_idle_timers() {
     let mut harness = Harness::new(Settings::default());
     harness.take_calls();
 
@@ -82,7 +84,10 @@ fn launch_after_the_setup_only_waits_for_the_check_for_a_new_version() {
 
     assert_eq!(
         harness.take_calls(),
-        [Call::StartTimer(Timer::UpdateCheck, FIRST_UPDATE_CHECK_DELAY)]
+        [
+            Call::StartTimer(Timer::UpdateCheck, FIRST_UPDATE_CHECK_DELAY),
+            Call::StartTimer(Timer::Idle, Duration::from_mins(30)),
+        ]
     );
 }
 
@@ -486,6 +491,49 @@ fn finish_during_a_download_selects_the_model_when_the_download_ends() {
                 backend: Backend::Cpu
             })
         )
+    );
+}
+
+#[test]
+fn idle_timeout_during_the_first_download_sends_no_model_request() {
+    let mut harness = Harness::new(needed());
+    download_in_the_setup(&mut harness);
+
+    harness.run_out_idle_timeout();
+
+    assert_eq!(harness.requests(), []);
+}
+
+#[test]
+fn first_download_after_the_idle_timeout_loads_the_model() {
+    let mut harness = Harness::new(needed());
+    let file = download_in_the_setup(&mut harness);
+    harness.run_out_idle_timeout();
+
+    finish_download(&mut harness, file.clone());
+
+    assert_eq!(
+        harness.last_request(),
+        Some(InferenceRequest::Load {
+            file,
+            backend: Backend::Cpu
+        })
+    );
+}
+
+#[test]
+fn first_download_starts_the_idle_timer_again() {
+    let mut harness = Harness::new(needed());
+    let file = download_in_the_setup(&mut harness);
+    harness.run_out_idle_timeout();
+    harness.take_calls();
+
+    finish_download(&mut harness, file);
+
+    assert!(
+        harness
+            .take_calls()
+            .contains(&Call::StartTimer(Timer::Idle, Duration::from_mins(30)))
     );
 }
 

@@ -363,10 +363,11 @@ impl Controller {
     }
 
     /// Shows the setup when TypeAlike starts, until the user finishes it, and starts the wait for
-    /// the first check for a new version. The platform calls this one time, after it can show
-    /// windows.
+    /// the first check for a new version and the idle timeout. The platform calls this one time,
+    /// after it can show windows.
     pub fn on_launch(&mut self, shell: &mut dyn Shell) {
         shell.start_timer(Timer::UpdateCheck, FIRST_UPDATE_CHECK_DELAY);
+        self.restart_idle_timer(shell);
         if self.needs_setup() {
             self.open_setup(shell);
         }
@@ -1270,7 +1271,7 @@ impl Controller {
 
     /// Gives `event` to the Models pane, and sends the downloads of missing drafters that it asks
     /// for. When the first model download finishes and no suggestion model is selected, the model
-    /// becomes the suggestion model.
+    /// becomes the suggestion model, and the idle timeout starts again for it.
     fn on_hub_event(&mut self, event: HubEvent, shell: &mut dyn Shell) {
         let finished = match &event {
             HubEvent::DownloadFinished { file, result: Ok(_) } => Some(file.clone()),
@@ -1285,6 +1286,7 @@ impl Controller {
             finished.filter(|file| is_first_model && self.models.installed_files().contains(file));
         if let Some(file) = first_model {
             self.on_general_action(GeneralAction::SelectSuggestionModel(file), shell);
+            self.restart_idle_timer(shell);
             if let Some(flow) = &mut self.setup {
                 flow.on_first_model_downloaded();
             }

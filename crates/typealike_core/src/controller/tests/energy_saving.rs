@@ -195,6 +195,33 @@ fn input_starts_no_idle_timer_when_the_timeout_is_off() {
 }
 
 #[test]
+fn launch_starts_the_idle_timer() {
+    let mut harness = Harness::new(suggestion_settings());
+
+    harness.controller.on_launch(&mut harness.shell);
+
+    assert!(
+        harness
+            .take_calls()
+            .contains(&Call::StartTimer(Timer::Idle, THIRTY_MINUTES))
+    );
+}
+
+#[test]
+fn launch_starts_no_idle_timer_when_the_timeout_is_off() {
+    let mut harness = Harness::new(settings_without_idle_timeout());
+
+    harness.controller.on_launch(&mut harness.shell);
+
+    assert!(
+        !harness
+            .take_calls()
+            .iter()
+            .any(|call| matches!(call, Call::StartTimer(Timer::Idle, _)))
+    );
+}
+
+#[test]
 fn idle_timeout_unloads_the_suggestion_model() {
     let mut harness = Harness::new(suggestion_settings());
 
