@@ -40,7 +40,7 @@ const CHILDREN_ATTRIBUTE: &str = "AXChildren";
 const QUERY_TIMEOUT_SECONDS: f32 = 0.1;
 /// The roles of the controls that take no typed text. Chromium gives some of them text, as if they
 /// were fields. A cell is not one, because it can be the cell of a spreadsheet.
-const CONTROL_ROLES: [&str; 10] = [
+const CONTROL_ROLES: [&str; 11] = [
     "AXButton",
     "AXCheckBox",
     "AXLink",
@@ -48,13 +48,15 @@ const CONTROL_ROLES: [&str; 10] = [
     "AXMenuItem",
     "AXOutline",
     "AXPopUpButton",
+    "AXProgressIndicator",
     "AXRadioButton",
     "AXRow",
     "AXSlider",
 ];
 /// The roles of the elements that take no typed text when they give no text range: a list, as
 /// the icons of Finder, a heading and a stepper. Chromium gives a text range to such an element
-/// that gives text, as a list in an editor.
+/// that gives text, as a list in an editor. A heading with a text range also needs a settable
+/// value (`RANGE_WITHOUT_EDIT_ROLES` in `focus/surroundings.rs`).
 const TEXT_RANGE_CONTROL_ROLES: [&str; 3] = ["AXHeading", "AXIncrementor", "AXList"];
 
 /// Returns whether TypeAlike may use Accessibility, without a prompt.
@@ -357,10 +359,16 @@ mod tests {
     }
 
     #[test]
-    fn slider_outline_button_and_row_take_no_typed_text() {
-        let roles = ["AXSlider", "AXOutline", "AXButton", "AXRow"];
+    fn slider_outline_button_row_and_progress_indicator_take_no_typed_text() {
+        let roles = [
+            "AXSlider",
+            "AXOutline",
+            "AXButton",
+            "AXRow",
+            "AXProgressIndicator",
+        ];
 
-        assert_eq!(roles.map(|role| is_control(Some(role), || true)), [true; 4]);
+        assert_eq!(roles.map(|role| is_control(Some(role), || true)), [true; 5]);
     }
 
     #[test]

@@ -32,8 +32,8 @@ const MAX_WEB_AREA_DISTANCE: usize = 64;
 /// while the screen reader mode of VS Code is on.
 const EDIT_CONTEXT_CLASS: &str = "native-edit-context";
 /// The roles of the elements that Chromium gives a text range also when the user cannot edit them:
-/// a web page, a group and static text, as a video player or the body of a chat page.
-const RANGE_WITHOUT_EDIT_ROLES: [&str; 3] = ["AXWebArea", "AXGroup", "AXStaticText"];
+/// a web page, a group, static text and a heading, as a video player or the body of a chat page.
+const RANGE_WITHOUT_EDIT_ROLES: [&str; 4] = ["AXWebArea", "AXGroup", "AXStaticText", "AXHeading"];
 
 /// Whether `element` is an editor whose tree can leave out its text, as the editor of VS Code.
 pub(super) fn has_unreadable_text(element: &AXUIElement) -> bool {
@@ -179,8 +179,9 @@ fn is_read_only(
 }
 
 /// Whether the user can edit an element with a text range and `role`. Chromium lets an assistive
-/// app set the value of a web area, a group or static text only when the user can edit it
-/// ([`RANGE_WITHOUT_EDIT_ROLES`]). The read of `is_value_settable` runs only for these roles.
+/// app set the value of a web area, a group or static text only when the user can edit it, and a
+/// heading must also give a settable value ([`RANGE_WITHOUT_EDIT_ROLES`]). The read of
+/// `is_value_settable` runs only for these roles.
 fn is_editable(role: Option<&str>, is_value_settable: impl FnOnce() -> bool) -> bool {
     !role.is_some_and(|role| RANGE_WITHOUT_EDIT_ROLES.contains(&role)) || is_value_settable()
 }
@@ -337,21 +338,21 @@ mod tests {
     }
 
     #[test]
-    fn web_area_group_and_static_text_with_a_fixed_value_are_not_editable() {
-        let roles = ["AXWebArea", "AXGroup", "AXStaticText"];
+    fn web_area_group_static_text_and_heading_with_a_fixed_value_are_not_editable() {
+        let roles = ["AXWebArea", "AXGroup", "AXStaticText", "AXHeading"];
 
         let editable = roles.map(|role| is_editable(Some(role), || false));
 
-        assert_eq!(editable, [false; 3]);
+        assert_eq!(editable, [false; 4]);
     }
 
     #[test]
-    fn web_area_group_and_static_text_with_a_settable_value_are_editable() {
-        let roles = ["AXWebArea", "AXGroup", "AXStaticText"];
+    fn web_area_group_static_text_and_heading_with_a_settable_value_are_editable() {
+        let roles = ["AXWebArea", "AXGroup", "AXStaticText", "AXHeading"];
 
         let editable = roles.map(|role| is_editable(Some(role), || true));
 
-        assert_eq!(editable, [true; 3]);
+        assert_eq!(editable, [true; 4]);
     }
 
     #[test]
@@ -368,12 +369,12 @@ mod tests {
     }
 
     #[test]
-    fn web_area_group_and_static_text_with_a_range_and_a_fixed_value_are_read_only() {
-        let roles = ["AXWebArea", "AXGroup", "AXStaticText"];
+    fn web_area_group_static_text_and_heading_with_a_range_and_a_fixed_value_are_read_only() {
+        let roles = ["AXWebArea", "AXGroup", "AXStaticText", "AXHeading"];
 
         let read_only = roles.map(|role| is_read_only(true, read(role), || false));
 
-        assert_eq!(read_only, [true; 3]);
+        assert_eq!(read_only, [true; 4]);
     }
 
     #[test]
