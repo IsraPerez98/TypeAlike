@@ -158,6 +158,9 @@ pub struct Controller {
     /// The reason that the shell gets when the wait for the caret stops before the ghost text of
     /// the newest answer of a completion shows. `None` when no such ghost text waits.
     undrawn_answer: Option<NoGhostReason>,
+    /// Whether a ghost text of a part of the oldest running completion drew. The answer of that
+    /// completion then gives the shell no reason for a missing ghost text.
+    has_drawn_running_part: bool,
     tab_hold: TabHold,
     /// The delay of the running [`Timer::StopUnload`], while a game or an app in full screen waits
     /// before the suggestion model unloads.
@@ -269,6 +272,7 @@ impl Controller {
             deliver: Arc::clone(deliver),
             caret_wait: CaretWait::default(),
             undrawn_answer: None,
+            has_drawn_running_part: false,
             tab_hold: TabHold::default(),
             unload_delay: None,
             has_unsaved_app: false,
@@ -1221,6 +1225,9 @@ impl Controller {
         if gives_text {
             self.note_answer(reaction.as_ref(), shell);
         }
+        if is_completed {
+            self.has_drawn_running_part = false;
+        }
         match reaction {
             // A completion does not move the caret, so it must not change the wait for the caret.
             Some(Reaction::Show(text)) if self.caret_wait.is_timer_pending() => {
@@ -1250,9 +1257,14 @@ impl Controller {
 
     /// Notes in the shell why the answer of a completion with text shows no ghost text, when core
     /// knows it at the answer. When `reaction` shows the answer and no ghost text shows yet, the
-    /// controller waits for its draw, so that a hide before the draw also gets its reason.
+    /// controller waits for its draw, so that a hide before the draw also gets its reason. An
+    /// answer whose part drew gets no reason, because the user saw that part.
     fn note_answer(&mut self, reaction: Option<&Reaction>, shell: &mut dyn Shell) {
         let reason = self.app.take_no_ghost_reason();
+        if self.has_drawn_running_part {
+            self.undrawn_answer = None;
+            return;
+        }
         let is_undrawn = reason.is_none()
             && matches!(reaction, Some(Reaction::Show(_) | Reaction::ShowFix(_)))
             && !shell.is_ghost_shown();
@@ -1509,6 +1521,7 @@ impl Controller {
         }
         shell.render_at_caret(ghost.as_ref(), badge);
         let is_suggestion_shown = ghost.is_some() && shell.is_ghost_shown();
+        self.has_drawn_running_part |= is_suggestion_shown && self.app.shows_running_part();
         if is_suggestion_shown {
             self.add_suggested_place();
         } else {

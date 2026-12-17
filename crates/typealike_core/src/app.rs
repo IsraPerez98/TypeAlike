@@ -1017,6 +1017,13 @@ impl App {
         self.engine.has_offer()
     }
 
+    /// Whether the ghost text is a part of the completion of the newest [`Reaction::Request`],
+    /// which still runs.
+    #[must_use]
+    pub fn shows_running_part(&self) -> bool {
+        self.engine.shows_running_part()
+    }
+
     /// Whether the badge shows at the caret: while the user types in a field that TypeAlike
     /// watches.
     #[must_use]

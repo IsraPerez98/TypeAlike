@@ -204,3 +204,90 @@ fn accepted_ghost_text_gives_the_shell_no_reason() {
 
     assert!(!has_no_ghost_reason(&harness.take_calls()));
 }
+
+/// Presses a key whose request gives `part` as the first part of its completion, and shows that
+/// part at the settled caret.
+fn harness_with_drawn_part(part: &str) -> Harness {
+    let mut harness = Harness::new(Settings::default());
+    harness.press(Key::Char('B'));
+    harness.answer(InferenceEvent::Partial(part.to_owned()));
+    harness.settle_caret();
+    harness
+}
+
+#[test]
+fn answer_after_a_key_that_hid_its_drawn_part_gives_the_shell_no_reason() {
+    let keys = [Key::Char('x'), Key::Escape, Key::Enter];
+
+    let has_reason = keys.map(|key| {
+        let mut harness = harness_with_drawn_part("est regards");
+        harness.press(key);
+        harness.take_calls();
+        harness.answer(completed("est regards"));
+        has_no_ghost_reason(&harness.take_calls())
+    });
+
+    assert_eq!(has_reason, [false; 3]);
+}
+
+#[test]
+fn shorter_answer_after_typed_text_of_its_drawn_part_gives_the_shell_no_reason() {
+    let mut harness = harness_with_drawn_part("est regards");
+    harness.type_text("est r");
+    harness.take_calls();
+
+    harness.answer(completed("est"));
+
+    assert!(!has_no_ghost_reason(&harness.take_calls()));
+}
+
+#[test]
+fn answer_whose_part_never_drew_gives_the_shell_its_reason() {
+    let mut harness = Harness::new(Settings::default());
+    harness.press(Key::Char('B'));
+    harness.answer(InferenceEvent::Partial("est regards".to_owned()));
+    harness.press(Key::Char('x'));
+    harness.take_calls();
+
+    harness.answer(completed("est regards"));
+
+    assert!(
+        harness
+            .take_calls()
+            .contains(&Call::NoGhost(NoGhostReason::NewerRequest))
+    );
+}
+
+#[test]
+fn answer_after_the_empty_answer_of_a_drawn_part_gives_the_shell_its_reason() {
+    let mut harness = harness_with_drawn_part("est regards");
+    harness.press(Key::Char('x'));
+    harness.answer(InferenceEvent::Completed(Err(InferenceError::Superseded)));
+    harness.press(Key::Char('y'));
+    harness.take_calls();
+
+    harness.answer(completed("es"));
+
+    assert!(
+        harness
+            .take_calls()
+            .contains(&Call::NoGhost(NoGhostReason::NewerRequest))
+    );
+}
+
+#[test]
+fn answer_after_a_drawn_full_answer_gives_the_shell_its_reason() {
+    let mut harness = Harness::new(Settings::default());
+    harness.show("est");
+    harness.press(Key::Char('x'));
+    harness.press(Key::Char('y'));
+    harness.take_calls();
+
+    harness.answer(completed("es"));
+
+    assert!(
+        harness
+            .take_calls()
+            .contains(&Call::NoGhost(NoGhostReason::NewerRequest))
+    );
+}

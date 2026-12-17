@@ -323,6 +323,13 @@ impl Engine {
         !matches!(self.offer, Offer::Idle)
     }
 
+    /// Whether the ghost text is a part of the completion of the newest request, which still
+    /// runs.
+    #[must_use]
+    pub(crate) fn shows_running_part(&self) -> bool {
+        matches!(&self.offer, Offer::Growing { shown, .. } if !shown.is_empty())
+    }
+
     /// Whether a suggestion runs or shows, and the user pressed no key after its request.
     fn has_untouched_offer(&self) -> bool {
         self.has_offer()

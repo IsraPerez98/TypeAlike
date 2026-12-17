@@ -68,3 +68,22 @@ fn answer_that_a_rule_hid_names_no_reason() {
 
     assert_eq!(engine.take_no_ghost_reason(), None);
 }
+
+#[test]
+fn shown_part_of_the_running_completion_is_a_running_part() {
+    let mut engine = engine_waiting_for("hel");
+
+    engine.on_partial_completion("lo big wor");
+
+    assert!(engine.shows_running_part());
+}
+
+#[test]
+fn shown_answer_is_no_running_part() {
+    let mut engine = engine_waiting_for("hel");
+    engine.on_partial_completion("lo big wor");
+
+    engine.on_completion(completion("lo big world"));
+
+    assert!(!engine.shows_running_part());
+}
