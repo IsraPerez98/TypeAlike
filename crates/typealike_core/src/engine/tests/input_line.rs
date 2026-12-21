@@ -14,6 +14,8 @@ use crate::test_support::{WINDOW_TREE_READ, history_app};
 use super::support::{FakeDesktop, engine_with, history_settings, type_text_in};
 
 const TERMINAL_APP: &str = "dev.herdr.app";
+/// An app outside the terminal apps whose window shows its text only on the screen.
+const CANVAS_APP: &str = "com.example.canvas";
 const FIELD: ScreenRect = rect(0, 0, 1500, 900);
 const INPUT_LINE_LEFT: i32 = 240;
 /// The width of a cell of the terminal.
@@ -154,6 +156,31 @@ fn earlier_writing_keeps_only_the_words_typed_after_the_input_line_text() {
         .history_to_save()
         .map(|entries| entries.iter().map(|entry| entry.text.clone()).collect::<Vec<_>>());
     assert_eq!(kept, Some(vec!["in the parser".to_owned()]));
+}
+
+const FIELD_TEXT_AFTER_TYPING: &str = "the release notes of the week and fix the bug in the parser today";
+
+#[test]
+fn field_that_a_read_shows_after_input_line_text_keeps_only_the_words_typed_after_it() {
+    let mut settings = history_settings(HistoryAccess::On, Vec::new());
+    settings.personalization.kept_texts = KeptTexts::All;
+    let mut engine = engine_with(&settings);
+    let mut window = terminal();
+    window.surroundings.app_id = Some(CANVAS_APP.to_owned());
+    session_after_read_of(
+        &mut engine,
+        &window,
+        "❯ the release notes of the week and fix the bu",
+    );
+    type_text_in(&mut engine, &window, " in the parser today");
+    engine.follow_field(&FakeDesktop::with_field_text(FIELD_TEXT_AFTER_TYPING).in_app(CANVAS_APP));
+
+    engine.reset();
+
+    let kept = engine
+        .history_to_save()
+        .map(|entries| entries.iter().map(|entry| entry.text.clone()).collect::<Vec<_>>());
+    assert_eq!(kept, Some(vec!["in the parser today".to_owned()]));
 }
 
 #[test]

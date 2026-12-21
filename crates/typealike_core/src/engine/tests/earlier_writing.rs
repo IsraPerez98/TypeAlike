@@ -5,7 +5,7 @@ use crate::engine::Engine;
 use crate::history::HistoryEntry;
 use crate::key::{Key, Press};
 use crate::settings::{HistoryAccess, HistoryScope, KeptTexts, ReplyWords, Settings};
-use crate::test_support::{MAIL_APP, WINDOW_TREE_READ, mail_entry, mail_history_app};
+use crate::test_support::{MAIL_APP, WINDOW_TREE_READ, history_app, mail_entry, mail_history_app};
 
 use super::support::{
     FakeDesktop, GREETING, Suggestion, TYPED_TEXT, engine_with, engine_with_history, finish_typing,
@@ -329,6 +329,55 @@ fn terminal_of_an_editor() -> FakeDesktop {
     let mut desktop = editor_with_hidden_text();
     desktop.surroundings.is_caret_line_hidden = true;
     desktop
+}
+
+const SCREEN_TERMINAL_APP: &str = "dev.herdr.app";
+const CANVAS_APP: &str = "com.example.canvas";
+
+/// The focused element of `app_id` that shows its text only on the screen: the window of a
+/// terminal app that draws its text itself, or such a window of any other app.
+fn screen_only_field(app_id: &str) -> FakeDesktop {
+    let mut desktop = FakeDesktop::default().in_app(app_id);
+    desktop.surroundings.has_unreadable_text = true;
+    desktop.surroundings.shows_text_only_on_screen = true;
+    desktop
+}
+
+#[test]
+fn text_of_a_field_that_shows_it_only_on_the_screen_is_kept_only_in_a_terminal_app() {
+    let mut settings = kept_settings(KeptTexts::All);
+    settings.personalization.apps = vec![history_app(
+        SCREEN_TERMINAL_APP,
+        "Terminal app",
+        HistoryScope::AllApps,
+    )];
+    let fields = [
+        screen_only_field(SCREEN_TERMINAL_APP),
+        screen_only_field(CANVAS_APP),
+    ];
+
+    let saved = fields.map(|field| {
+        finish_typing(&mut engine_with(&settings), &field, Suggestion::Ignored).map(|entries| entries.len())
+    });
+
+    assert_eq!(saved, [Some(1), None]);
+}
+
+#[test]
+fn session_in_a_window_without_a_field_takes_the_field_that_a_read_shows() {
+    let mut engine = engine_with(&kept_settings(KeptTexts::All));
+    type_text_in(&mut engine, &screen_only_field(CANVAS_APP), TYPED_TEXT);
+    engine.follow_field(&FakeDesktop::with_field_text(TYPED_TEXT).in_app(CANVAS_APP));
+
+    engine.reset();
+
+    assert_eq!(
+        engine.history_to_save().map(<[HistoryEntry]>::to_vec),
+        Some(vec![HistoryEntry {
+            app_id: CANVAS_APP.to_owned(),
+            ..mail_entry(TYPED_TEXT)
+        }])
+    );
 }
 
 fn long_field() -> String {

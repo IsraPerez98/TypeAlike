@@ -39,10 +39,12 @@ How `typealike_core` follows the typing of the user: the key rules, the session,
 ### Field without text at the start
 
 - A session can start in a field without text: the grid of a spreadsheet before the editor of the cell opens, or a new browser window before the browser builds its accessibility tree.
+  - A window that shows its text only on the screen outside a terminal app (`SessionField::is_window_without_field`) counts the same way here. A window whose tree is not complete yet can look like that window.
 - A key in such a field still gets a suggestion, because some apps keep the focus on the window while the user types. Only the prepared prompt waits for a field with text (`docs/core/prompt.md`, "Preparation of the prompt").
 - When the input settles, core reads the field again. When that read shows a field with text in the same app, the session takes that field (`Session::take_field_of`).
   - The session gets the facts of that field (`SessionField`): its place, its text access and its typing context. It also gets its text around the caret.
   - Only the end of the field text that the session typed counts as typed. The text before that end counts as text of the field (`field_chars`), so a prefilled text does not count as typed.
+  - The text that the session took from the input line of the screen (`docs/core/prompt.md`, "Field that hides its text") also counts as text of the field.
   - When the field text changes the text before the caret, core asks for the suggestion again, as after an autocorrect ("Read of the field when the input settles").
 - When suggestions are off in the place of that field, as in a private window, the session ends, and the earlier writing keeps none of its text.
 - A session in a field that shows text that the platform cannot read (`FieldTextAccess::Unreadable`) keeps its field.

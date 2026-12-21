@@ -213,8 +213,7 @@ fn schedule_usage_records() {
 fn with_runtime<Output>(action: impl FnOnce(&mut Runtime) -> Output) -> Option<Output> {
     RUNTIME.with(|cell| {
         cell.try_borrow_mut().ok()?.as_mut().map(|runtime| {
-            runtime.shell.field_read = OnceCell::new();
-            runtime.shell.field_class = OnceCell::new();
+            runtime.shell.forget_field_reads();
             action(runtime)
         })
     })
@@ -535,6 +534,13 @@ struct AppKitShell {
 }
 
 impl AppKitShell {
+    /// Drops the reads of the focused field, so that the next use reads the field again.
+    fn forget_field_reads(&mut self) {
+        self.field_read = OnceCell::new();
+        self.field_class = OnceCell::new();
+        self.focus.forget_search();
+    }
+
     fn show_at_caret(&mut self, view: &GhostView, caret: Caret) {
         if view.placement == GhostPlacement::BelowCaret {
             self.overlay.hide();
@@ -660,16 +666,14 @@ impl Desktop for AppKitShell {
 
 impl Shell for AppKitShell {
     fn refresh_focus(&mut self) -> FocusChange {
-        self.field_read = OnceCell::new();
-        self.field_class = OnceCell::new();
+        self.forget_field_reads();
         self.focus.refresh()
     }
 
     fn wake_field_text(&mut self) {
         self.clock
             .time(Operation::WindowWalk, || self.focus.wake_field_text());
-        self.field_read = OnceCell::new();
-        self.field_class = OnceCell::new();
+        self.forget_field_reads();
     }
 
     /// Reads the caret and the frame of the focused field through Accessibility, and keeps them
