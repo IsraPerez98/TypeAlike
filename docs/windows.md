@@ -207,6 +207,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
 - The card is the hardware adapter with the most memory of its own that has the counter of all apps. DXGI can list a second adapter for one card, and that adapter has no counter. When no adapter has the counter, the watch logs a warning, sends nothing and stops.
 - Windows makes the counter of TypeAlike only after TypeAlike first uses the card. Until then, the memory of TypeAlike is zero, and the watch adds the counter again at each read.
 - When the budget or the counter of all apps has no value, the watch sends no read.
+- The log tells each read at the debug level ("read the memory of the graphics card"), and each change of the state at the info level ("the memory of the graphics card changed"). Both lines give the budget, the memory of all apps and the memory of TypeAlike in MiB.
 
 ### Energy saver
 

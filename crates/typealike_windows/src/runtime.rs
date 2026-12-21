@@ -74,6 +74,7 @@ const ENERGY_SAVER_MESSAGE: u32 = WM_APP + 9;
 const FRONT_APP_MESSAGE: u32 = WM_APP + 10;
 const CLIPBOARD_READ_MESSAGE: u32 = WM_APP + 11;
 const GPU_MEMORY_MESSAGE: u32 = WM_APP + 12;
+const MEBIBYTE: u64 = 1024 * 1024;
 const SWALLOW_EVENT: LRESULT = LRESULT(1);
 const HANDLED: LRESULT = LRESULT(0);
 const QUIT_RECEIVED: i32 = 0;
@@ -533,8 +534,25 @@ impl Runtime {
     /// Gives the newest read of the memory of the graphics card to the controller. A read that a
     /// newer read follows in the channel changes nothing.
     fn take_gpu_memory_reads(&mut self) {
-        if let Some(read) = self.gpu_memory_reads.try_iter().last() {
-            self.controller.on_gpu_memory(read, &mut self.shell);
+        let Some(read) = self.gpu_memory_reads.try_iter().last() else {
+            return;
+        };
+        let [budget_mib, used_mib, own_mib] =
+            [read.budget, read.used, read.own].map(|memory| memory.0 / MEBIBYTE);
+        tracing::debug!(
+            budget_mib,
+            used_mib,
+            own_mib,
+            "read the memory of the graphics card"
+        );
+        if let Some(state) = self.controller.on_gpu_memory(read, &mut self.shell) {
+            tracing::info!(
+                ?state,
+                budget_mib,
+                used_mib,
+                own_mib,
+                "the memory of the graphics card changed"
+            );
         }
     }
 }
