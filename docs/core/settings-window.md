@@ -145,11 +145,12 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - `GpuMemoryWatch` decides whether the card is full:
   - While the model is in memory, the card is full after 3 reads in a row with less than 512 MiB free (`LOW_GPU_MEMORY_READS`, `LOW_GPU_MEMORY`). A game that loads a level takes memory for a short time, and one low read does not unload the model.
   - A low read counts only after a read with at least 1 GiB free since the load (`GPU_MEMORY_MARGIN`). The model itself can fill a small card, and the stop must not take suggestions from a computer that had them before. 1 GiB is also the free memory that the card needs again before the model loads again.
-  - While the model is not in memory, the card is full when its free memory is less than the memory of the model and 1 GiB. The memory of the model is the memory of TypeAlike at the last read with the model in memory, less the memory of TypeAlike now.
+  - While the model is not in memory, a card with room becomes full when its free memory is less than the memory of the model. A full card has room again when its free memory is at least the memory of the model and 1 GiB. Thus a model that only just fits does not stop after another unload, such as the idle timeout.
+  - The memory of the model is the largest memory of TypeAlike since the load, less the memory of TypeAlike now. Windows can move the memory of a background app off a full card, but the model needs the same memory when it loads again.
   - A read without memory of TypeAlike while the model is in memory changes nothing, because the counter of TypeAlike has no value then.
   - Each load of the model starts the watch again (`App::on_model_load`).
 - When the card becomes full, the model unloads at once, without a delay. The card is full only after several reads already.
-- When the card has room again, the tray icon goes back to the paused robot in the color of the taskbar. The model stays unloaded until the next request that adds text, as after a game.
+- When the card has room again, the tray and the badge show TypeAlike as active again, because the next key gets a suggestion. The model stays unloaded until the next request that adds text, as after a game.
 - A change of the backend ends the watch and its stop (`App::end_gpu_memory_watch`).
 - When the card is already full when TypeAlike starts, the model loads, because the watch does not know the memory of the model yet. After the load, the card is full only after a read with 1 GiB free.
 

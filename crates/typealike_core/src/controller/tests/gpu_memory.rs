@@ -1,7 +1,7 @@
 //! Tests of the stop while other apps need the memory of the graphics card.
 
 use super::harness::{Call, Harness, loaded, model_file, suggestion_settings};
-use crate::app::LOW_GPU_MEMORY_READS;
+use crate::app::{GpuMemoryState, LOW_GPU_MEMORY_READS};
 use crate::desktop::GpuMemory;
 use crate::hub::ByteSize;
 use crate::inference::{Backend, InferenceRequest};
@@ -9,6 +9,7 @@ use crate::key::Key;
 use crate::settings::{EnergySavingSettings, GpuMemoryRule, Settings};
 use crate::settings_window::energy_saving::GPU_MEMORY;
 use crate::settings_window::general::BACKEND;
+use crate::test_support::{UiText, writing_rule_breaks};
 
 const MEBIBYTE: u64 = 1024 * 1024;
 const BUDGET: u64 = 15_000 * MEBIBYTE;
@@ -281,4 +282,35 @@ fn change_to_the_cpu_on_a_full_card_loads_the_model() {
         (harness.last_request(), harness.controller.tray_view().tooltip),
         (Some(load_request(Backend::Cpu)), "TypeAlike".to_owned())
     );
+}
+
+#[test]
+fn read_that_fills_the_card_gives_the_new_state() {
+    let mut harness = loaded_harness(graphics_card_settings());
+    read_low_memory(&mut harness, LOW_GPU_MEMORY_READS - 1);
+
+    let change = harness.read_gpu_memory(read(LOW, WITH_MODEL));
+
+    assert_eq!(change, Some(GpuMemoryState::Full));
+}
+
+#[test]
+fn read_that_keeps_the_state_gives_nothing() {
+    let mut harness = loaded_harness(graphics_card_settings());
+
+    let change = harness.read_gpu_memory(read(ROOM, WITH_MODEL));
+
+    assert_eq!(change, None);
+}
+
+#[test]
+fn settings_window_and_tray_on_a_full_card_follow_the_writing_rules() {
+    let mut harness = loaded_harness(graphics_card_settings());
+    harness.install(model_file());
+    read_low_memory(&mut harness, LOW_GPU_MEMORY_READS);
+
+    let mut texts = harness.shown_settings().texts();
+    texts.push(UiText::prose(harness.controller.tray_view().tooltip));
+
+    assert_eq!(writing_rule_breaks(&texts), Vec::<String>::new());
 }

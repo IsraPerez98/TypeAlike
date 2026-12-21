@@ -25,7 +25,7 @@ pub enum ModelPresence {
 
 /// Whether the graphics card has room for the suggestion model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum GpuMemoryState {
+pub enum GpuMemoryState {
     /// The card has room for the model, or TypeAlike cannot tell.
     #[default]
     HasRoom,
@@ -39,9 +39,13 @@ pub(super) enum GpuMemoryState {
 ///   with less than [`LOW_GPU_MEMORY`] free. A low read counts only after a read with at least
 ///   [`GPU_MEMORY_MARGIN`] free since the load, because the model itself can fill a small card.
 ///   This is the free memory that the card needs again before the model loads again.
-/// - While the model is not in memory, the card is full when its free memory is less than the
+/// - While the model is not in memory, a card with room becomes full when its free memory is less
+///   than the memory of the model. A full card has room again when its free memory is at least the
 ///   memory of the model and [`GPU_MEMORY_MARGIN`]. Before a read with the model in memory, the
 ///   watch does not know that memory, and the card has room.
+/// - The memory of the model is the largest memory of TypeAlike since the load, less the memory
+///   of TypeAlike now. Windows can move the memory of a background app off a full card, and the
+///   memory that the model needs stays the same.
 /// - A read without memory of TypeAlike while the model is in memory changes nothing: the OS did
 ///   not count the memory of TypeAlike.
 #[derive(Debug, Default)]
@@ -49,7 +53,7 @@ pub(super) struct GpuMemoryWatch {
     state: GpuMemoryState,
     has_had_room_since_load: bool,
     low_reads: u32,
-    /// The memory that TypeAlike used at the last read with the model in memory.
+    /// The largest memory that TypeAlike used with the model in memory since the load.
     memory_with_model: Option<ByteSize>,
 }
 
@@ -77,7 +81,7 @@ impl GpuMemoryWatch {
         if read.own == ByteSize(0) {
             return self.state;
         }
-        self.memory_with_model = Some(read.own);
+        self.memory_with_model = self.memory_with_model.max(Some(read.own));
         if read.free() >= GPU_MEMORY_MARGIN {
             self.has_had_room_since_load = true;
         }
@@ -101,7 +105,10 @@ impl GpuMemoryWatch {
             return GpuMemoryState::HasRoom;
         };
         let model_memory = memory_with_model.0.saturating_sub(read.own.0);
-        let needed = model_memory.saturating_add(GPU_MEMORY_MARGIN.0);
+        let needed = match self.state {
+            GpuMemoryState::HasRoom => model_memory,
+            GpuMemoryState::Full => model_memory.saturating_add(GPU_MEMORY_MARGIN.0),
+        };
         if read.free().0 >= needed {
             GpuMemoryState::HasRoom
         } else {
@@ -282,7 +289,31 @@ mod tests {
     fn card_that_cannot_fit_the_last_model_is_full_after_another_stop() {
         let mut watch = watch_after_reads(&[read_with_model(3000)]);
 
-        watch.on_read(read_without_model(4000), ModelPresence::NotInMemory);
+        watch.on_read(read_without_model(3500), ModelPresence::NotInMemory);
+
+        assert_eq!(watch.state(), GpuMemoryState::Full);
+    }
+
+    #[test]
+    fn card_that_fits_the_last_model_without_the_margin_has_room_after_another_stop() {
+        let mut watch = watch_after_reads(&[read_with_model(800)]);
+
+        watch.on_read(read_without_model(4500), ModelPresence::NotInMemory);
+
+        assert_eq!(watch.state(), GpuMemoryState::HasRoom);
+    }
+
+    #[test]
+    fn smaller_memory_of_typealike_keeps_the_largest_memory_of_the_model() {
+        let mut watch = watch_after_reads(&[
+            read_with_model(3000),
+            GpuMemory {
+                own: ByteSize(1000 * MEBIBYTE),
+                ..read_with_model(3000)
+            },
+        ]);
+
+        watch.on_read(read_without_model(3500), ModelPresence::NotInMemory);
 
         assert_eq!(watch.state(), GpuMemoryState::Full);
     }

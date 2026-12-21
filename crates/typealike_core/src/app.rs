@@ -7,7 +7,7 @@ mod gpu_memory;
 mod tray;
 
 pub use badge::{BadgeCommand, BadgeEntry, BadgeItem, BadgeMenu, BadgeSettings, BadgeView};
-pub use gpu_memory::{LOW_GPU_MEMORY, LOW_GPU_MEMORY_READS, ModelPresence};
+pub use gpu_memory::{GpuMemoryState, LOW_GPU_MEMORY, LOW_GPU_MEMORY_READS, ModelPresence};
 pub use tray::{TrayCommand, TrayGlyph, TrayItem, TrayOutcome, TrayView};
 
 use std::collections::HashSet;
@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use badge::place_entries;
 use field_place::{FieldPlace, ReadField};
-use gpu_memory::{GpuMemoryState, GpuMemoryWatch};
+use gpu_memory::GpuMemoryWatch;
 
 use crate::desktop::{
     AfterCaret, AppWindow, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, GpuMemory,
@@ -333,14 +333,14 @@ impl App {
     /// Uses `read`, the memory of the graphics card that runs the suggestion model, with `model`,
     /// whether the model is in memory. When the card becomes full and the Energy saving pane stops
     /// suggestions then, the session ends, and [`StopReason::GpuMemory`] applies until the next
-    /// request that adds text after the card has room again. Returns whether the card became full
-    /// or got room again.
-    pub fn on_gpu_memory(&mut self, read: GpuMemory, model: ModelPresence) -> bool {
+    /// request that adds text after the card has room again. Returns the new state when the card
+    /// became full or got room again.
+    pub fn on_gpu_memory(&mut self, read: GpuMemory, model: ModelPresence) -> Option<GpuMemoryState> {
         let state = self.gpu_memory.state();
         let was_stopped = self.stops_for_gpu_memory();
         self.gpu_memory.on_read(read, model);
         self.start_gpu_memory_stop_when_due(was_stopped);
-        self.gpu_memory.state() != state
+        Some(self.gpu_memory.state()).filter(|new_state| *new_state != state)
     }
 
     /// Starts the watch of the memory of the graphics card again after a load of the suggestion

@@ -24,8 +24,8 @@ use services::delivering_sink;
 use tab_hold::TabHold;
 
 use crate::app::{
-    App, BadgeCommand, BadgeMenu, BadgeSettings, BadgeView, INPUT_SETTLE_DELAY, ModelPresence, SettledWork,
-    TrayCommand, TrayOutcome, TrayView,
+    App, BadgeCommand, BadgeMenu, BadgeSettings, BadgeView, GpuMemoryState, INPUT_SETTLE_DELAY,
+    ModelPresence, SettledWork, TrayCommand, TrayOutcome, TrayView,
 };
 use crate::desktop::{
     AfterCaret, CopiedText, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, GpuMemory,
@@ -538,20 +538,23 @@ impl Controller {
     /// of its own ([`Backend::uses_graphics_card_memory`]), and not while the model loads. When the
     /// card becomes full and the Energy saving pane stops suggestions then, the session ends, the
     /// suggestion model unloads, and the tray and the badge show the stop. After the card has room
-    /// again, the next request for a suggestion that adds text loads the model again.
-    pub fn on_gpu_memory(&mut self, read: GpuMemory, shell: &mut dyn Shell) {
+    /// again, the next request for a suggestion that adds text loads the model again. Returns the
+    /// new state when the card became full or got room again.
+    pub fn on_gpu_memory(&mut self, read: GpuMemory, shell: &mut dyn Shell) -> Option<GpuMemoryState> {
         if !self.general.settings().backend.uses_graphics_card_memory() || self.suggestion_model.is_loading()
         {
-            return;
+            return None;
         }
         let model = if self.suggestion_model.loaded_model().is_some() {
             ModelPresence::InMemory
         } else {
             ModelPresence::NotInMemory
         };
-        if self.app.on_gpu_memory(read, model) {
+        let change = self.app.on_gpu_memory(read, model);
+        if change.is_some() {
             self.on_stop_change(shell);
         }
+        change
     }
 
     /// Handles the end of the delay of a game or an app in full screen: when the stop still

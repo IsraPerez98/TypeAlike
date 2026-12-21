@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::app::{BadgeView, TrayCommand, TrayView};
+use crate::app::{BadgeView, GpuMemoryState, TrayCommand, TrayView};
 use crate::controller::{
     AppWindowRead, BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange,
     Ghost, GhostAtKey, GhostView, MAX_CARET_MOVE_CHECKS, Services, Shell, Startup, Timer,
@@ -873,8 +873,8 @@ impl Harness {
         self.controller.on_full_screen(full_screen, &mut self.shell);
     }
 
-    pub(super) fn read_gpu_memory(&mut self, read: GpuMemory) {
-        self.controller.on_gpu_memory(read, &mut self.shell);
+    pub(super) fn read_gpu_memory(&mut self, read: GpuMemory) -> Option<GpuMemoryState> {
+        self.controller.on_gpu_memory(read, &mut self.shell)
     }
 
     pub(super) fn toggle_pause(&mut self) {
