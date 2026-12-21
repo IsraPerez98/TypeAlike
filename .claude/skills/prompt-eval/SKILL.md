@@ -207,12 +207,13 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - Optional case field `earlier_screens` holds those reads of same window, oldest first, in `screen` format. Input settles once per read before settling for `screen`, + scroll follows each, so session reads screen again.
   - Reads 20 seconds apart, or `screen_gap_seconds` apart when case gives it. Case without `earlier_screens` runs as before.
   - Groups: `scrolled` (earlier read showed fact, last read shows chat bottom without it, ≥2 long lines in common), `switched` (earlier read = other chat of same app with conflicting fact), `stale` (as `scrolled`, but 15 minutes before last read), `visible` (control, fact in last read).
-  - Four groups show same message twice:
+  - Five groups show same message twice:
     - `timed`: `scrolled` bubble chats, each message time joined to its last row in earlier reads (01-04) or in last read (05-08).
     - `topcut`: `scrolled` cases, where last read shows only end of its top row, as if chat top edge cut it.
     - `quote`: reply quotes start of earlier message, next word needs that message fact.
     - `ticked`: `scrolled` bubble chats, each time joined to its last row in each read, sent marks after writer times in earlier reads ("10:40 V"), read marks in last read ("10:40 V/").
-  - `message_times.jsonl` does not use these four groups.
+    - `retimed`: bubble chats in German, Portuguese, French, English and Spanish, on 24-hour or 12-hour clock ("9:41 PM", "9:41PM"). Time of each message joined to its last row, on its own line, or missing, in another form in earlier reads than in last read.
+  - `message_times.jsonl` does not use these five groups.
   - Run with `--name "Sara Novak"` on graphics card for change to screen reads or chat lines user scrolled past.
   - `cases/scrolled_gen.py` rewrites set, `--check` makes sure of reads per group.
 - `cases/message_times.jsonl`: Telegram + WhatsApp chats of `conversation.jsonl` + `scrolled.jsonl`, where text recognition joins message time to end of its last line ("see you there 9:57"), as macOS does when small gap divides them.
