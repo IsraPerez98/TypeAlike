@@ -44,7 +44,7 @@ The script reads `RESVG` for the path of resvg when it is not on `PATH`.
 ## Tray icon, menu bar extra and badge
 
 - The robot shows the status by a change of its face, not of its color. Active: a filled visor with happy eyes. Paused: an empty visor with a pause sign.
-- Stopped: while a stop of the Energy saving pane applies (energy saver, game, full screen), the paused robot is yellow. The face also changes, so the color is not the only sign.
+- Stopped: while a stop of the Energy saving pane applies (energy saver, game, full screen, full graphics card), the paused robot is yellow. The face also changes, so the color is not the only sign.
 - Windows: black on a light taskbar, white on a dark taskbar. The stopped robot uses the caution fill of Fluent: amber `#9D5D00` on a light taskbar, yellow `#FCE100` on a dark one. Pure yellow has too little contrast on a light taskbar. The icon file has 16, 20, 24, 32, 40, 48 and 64 px. Each size comes from the grid of 16, 20 or 24 px at 1x, 2x, 3x or 4x, so its edges stay sharp at 100 to 400 % scale. `tray.rs` takes the smallest image at least as wide as the small icon size of the system, or else the largest one.
 - macOS: a template image of 16 pt, from the grid of 16 px at 1x and 2x. macOS gives it the color of the menu bar and of the selection.
 - macOS, stopped: `in_yellow` draws the paused template image in `systemYellowColor`, in an image that draws itself again for each appearance. It is not a template image. On macOS 27, the menu bar showed a template image in black when the button had a `contentTintColor`.

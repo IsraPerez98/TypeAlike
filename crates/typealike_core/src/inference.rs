@@ -67,6 +67,24 @@ impl Backend {
             Self::Vulkan | Self::Cuda | Self::Metal => TokenCount(8192),
         }
     }
+
+    /// Whether the backend runs models in the memory of a graphics card, which other apps such as
+    /// games also use: Vulkan and CUDA. The CPU uses the memory of the computer, and Metal shares
+    /// it with the CPU.
+    ///
+    /// ```
+    /// use typealike_core::inference::Backend;
+    ///
+    /// assert!(Backend::Cuda.uses_graphics_card_memory());
+    /// assert!(!Backend::Metal.uses_graphics_card_memory());
+    /// ```
+    #[must_use]
+    pub fn uses_graphics_card_memory(self) -> bool {
+        match self {
+            Self::Vulkan | Self::Cuda => true,
+            Self::Cpu | Self::Metal => false,
+        }
+    }
 }
 
 /// The physical cores of the CPU of this computer. A core with two threads counts one time.

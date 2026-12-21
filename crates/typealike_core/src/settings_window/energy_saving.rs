@@ -2,8 +2,11 @@
 //! suggestion model.
 
 use crate::desktop::EnergySaver;
+use crate::inference::Backend;
 use crate::localization::Translations;
-use crate::settings::{EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, IdleTimeout};
+use crate::settings::{
+    EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, GpuMemoryRule, IdleTimeout,
+};
 use crate::settings_window::controls::{MenuText, picker, replace_if_changed};
 use crate::settings_window::view::{
     ControlId, Note, NoteTone, Page, PageIcon, Row, RowIcon, Section, SettingsInput, Switch,
@@ -20,12 +23,16 @@ pub enum EnergySavingAction {
     SwitchGame(GameRule),
     /// Turned on or off the switch that stops suggestions while an app in full screen is in front.
     SwitchFullScreen(FullScreenRule),
+    /// Turned on or off the switch that stops suggestions while other apps need the memory of the
+    /// graphics card.
+    SwitchGpuMemory(GpuMemoryRule),
 }
 
 pub(crate) const IDLE_TIMEOUT: &str = "idle-timeout";
 pub(crate) const ENERGY_SAVER: &str = "energy-saver";
 pub(crate) const GAME: &str = "game";
 pub(crate) const FULL_SCREEN: &str = "full-screen";
+pub(crate) const GPU_MEMORY: &str = "gpu-memory";
 const IDLE_TIMEOUT_CHOICES: [(IdleTimeout, &str); 4] = [
     (IdleTimeout::Off, "energy-saving-idle-timeout-off"),
     (IdleTimeout::FifteenMinutes, "energy-saving-idle-timeout-15"),
@@ -77,6 +84,9 @@ impl EnergySavingPane {
             EnergySavingAction::SwitchFullScreen(rule) => {
                 replace_if_changed(&mut self.settings.full_screen, rule)
             }
+            EnergySavingAction::SwitchGpuMemory(rule) => {
+                replace_if_changed(&mut self.settings.gpu_memory, rule)
+            }
         }
     }
 
@@ -108,15 +118,23 @@ impl EnergySavingPane {
                     FullScreenRule::KeepSuggestions
                 }))
             }
+            SettingsInput::Toggled { id, is_on } if id.as_str() == GPU_MEMORY => {
+                Some(EnergySavingAction::SwitchGpuMemory(if *is_on {
+                    GpuMemoryRule::StopSuggestions
+                } else {
+                    GpuMemoryRule::KeepSuggestions
+                }))
+            }
             _ => None,
         }
     }
 
     /// Returns the page that the pane shows now, with the texts of `translations`. While
     /// `energy_saver` is on and the switch stops suggestions then, a note below the switch tells
-    /// that suggestions are off.
+    /// that suggestions are off. The switch for a full graphics card shows only when `backend`
+    /// runs the model in the memory of a graphics card.
     #[must_use]
-    pub fn page(&self, energy_saver: EnergySaver, translations: &Translations) -> Page {
+    pub fn page(&self, energy_saver: EnergySaver, backend: Backend, translations: &Translations) -> Page {
         let idle_timeout = picker(
             MenuText {
                 id: IDLE_TIMEOUT,
@@ -156,18 +174,33 @@ impl EnergySavingPane {
             is_on: self.settings.full_screen == FullScreenRule::StopSuggestions,
             note: None,
         };
+        let mut rows = vec![
+            Row::Picker(idle_timeout),
+            Row::Switch(energy_saver_switch),
+            Row::Switch(game_switch),
+            Row::Switch(full_screen_switch),
+        ];
+        if backend.uses_graphics_card_memory() {
+            rows.push(Row::Switch(self.gpu_memory_switch(translations)));
+        }
         Page {
             title: translations.text("energy-saving-title"),
             icon: PageIcon::Lightbulb,
             sections: vec![Section {
                 footer: Some(translations.text("energy-saving-footer")),
-                ..Section::new(vec![
-                    Row::Picker(idle_timeout),
-                    Row::Switch(energy_saver_switch),
-                    Row::Switch(game_switch),
-                    Row::Switch(full_screen_switch),
-                ])
+                ..Section::new(rows)
             }],
+        }
+    }
+
+    fn gpu_memory_switch(&self, translations: &Translations) -> Switch {
+        Switch {
+            id: ControlId::new(GPU_MEMORY),
+            icon: RowIcon::Chip,
+            label: translations.text("energy-saving-gpu-memory"),
+            description: translations.text("energy-saving-gpu-memory-description"),
+            is_on: self.settings.gpu_memory == GpuMemoryRule::StopSuggestions,
+            note: None,
         }
     }
 }
@@ -197,7 +230,7 @@ mod tests {
     fn page_shows_the_idle_timeout_menu_and_the_energy_saver_switch() {
         let pane = pane_with(IdleTimeout::ThirtyMinutes, EnergySaverRule::StopSuggestions);
 
-        let shown = pane.page(EnergySaver::Off, &english());
+        let shown = pane.page(EnergySaver::Off, Backend::Cpu, &english());
 
         assert_eq!(
             (shown.row(IDLE_TIMEOUT), shown.row(ENERGY_SAVER)),
@@ -236,7 +269,7 @@ mod tests {
     fn footer_tells_when_suggestions_start_again() {
         let pane = EnergySavingPane::new(EnergySavingSettings::default());
 
-        let shown = pane.page(EnergySaver::Off, &english());
+        let shown = pane.page(EnergySaver::Off, Backend::Cpu, &english());
 
         assert_eq!(
             shown.sections[0].footer.as_deref(),
@@ -248,7 +281,7 @@ mod tests {
     fn page_shows_the_game_switch_below_the_energy_saver_switch() {
         let pane = EnergySavingPane::new(EnergySavingSettings::default());
 
-        let shown = pane.page(EnergySaver::Off, &english());
+        let shown = pane.page(EnergySaver::Off, Backend::Cpu, &english());
 
         assert_eq!(
             shown.sections[0].rows.get(2),
@@ -268,7 +301,7 @@ mod tests {
     fn page_shows_the_full_screen_switch_below_the_game_switch() {
         let pane = EnergySavingPane::new(EnergySavingSettings::default());
 
-        let shown = pane.page(EnergySaver::Off, &english());
+        let shown = pane.page(EnergySaver::Off, Backend::Cpu, &english());
 
         assert_eq!(
             shown.sections[0].rows.get(3),
@@ -292,7 +325,7 @@ mod tests {
             ..EnergySavingSettings::default()
         });
 
-        let shown = pane.page(EnergySaver::Off, &english());
+        let shown = pane.page(EnergySaver::Off, Backend::Cpu, &english());
 
         assert!(matches!(shown.row(FULL_SCREEN), Some(Row::Switch(switch)) if !switch.is_on));
     }
@@ -304,7 +337,7 @@ mod tests {
             ..EnergySavingSettings::default()
         });
 
-        let shown = pane.page(EnergySaver::Off, &english());
+        let shown = pane.page(EnergySaver::Off, Backend::Cpu, &english());
 
         assert!(matches!(shown.row(GAME), Some(Row::Switch(switch)) if !switch.is_on));
     }
@@ -313,7 +346,7 @@ mod tests {
     fn page_has_the_title_and_the_icon_of_the_pane() {
         let pane = EnergySavingPane::new(EnergySavingSettings::default());
 
-        let shown = pane.page(EnergySaver::Off, &english());
+        let shown = pane.page(EnergySaver::Off, Backend::Cpu, &english());
 
         assert_eq!(
             (shown.title.as_str(), shown.icon),
@@ -325,7 +358,7 @@ mod tests {
     fn energy_saver_that_stops_suggestions_shows_a_note() {
         let pane = pane_with(IdleTimeout::ThirtyMinutes, EnergySaverRule::StopSuggestions);
 
-        let shown = pane.page(EnergySaver::On, &english());
+        let shown = pane.page(EnergySaver::On, Backend::Cpu, &english());
 
         assert_eq!(
             energy_saver_note(&shown),
@@ -340,7 +373,7 @@ mod tests {
     fn energy_saver_that_keeps_suggestions_shows_no_note() {
         let pane = pane_with(IdleTimeout::ThirtyMinutes, EnergySaverRule::KeepSuggestions);
 
-        let shown = pane.page(EnergySaver::On, &english());
+        let shown = pane.page(EnergySaver::On, Backend::Cpu, &english());
 
         assert_eq!(energy_saver_note(&shown), None);
     }
@@ -472,5 +505,79 @@ mod tests {
         ));
 
         assert_eq!(pane.settings().full_screen, FullScreenRule::KeepSuggestions);
+    }
+
+    #[test]
+    fn page_shows_the_gpu_memory_switch_below_the_full_screen_switch_on_a_graphics_card() {
+        let pane = EnergySavingPane::new(EnergySavingSettings::default());
+
+        let shown = pane.page(EnergySaver::Off, Backend::Vulkan, &english());
+
+        assert_eq!(
+            shown.sections[0].rows.get(4),
+            Some(&Row::Switch(Switch {
+                id: ControlId::new(GPU_MEMORY),
+                icon: RowIcon::Chip,
+                label: "Stop when the graphics card is full".to_owned(),
+                description: "While other apps, such as a game, use almost all the memory of the graphics \
+                     card, suggestions stop to free memory for them. They start again when the apps use less \
+                     memory."
+                    .to_owned(),
+                is_on: true,
+                note: None,
+            }))
+        );
+    }
+
+    #[test]
+    fn page_shows_no_gpu_memory_switch_without_the_memory_of_a_graphics_card() {
+        let pane = EnergySavingPane::new(EnergySavingSettings::default());
+
+        let pages =
+            [Backend::Cpu, Backend::Metal].map(|backend| pane.page(EnergySaver::Off, backend, &english()));
+
+        assert_eq!(pages.map(|page| page.row(GPU_MEMORY).is_none()), [true, true]);
+    }
+
+    #[test]
+    fn gpu_memory_switch_is_off_when_suggestions_continue_on_a_full_card() {
+        let pane = EnergySavingPane::new(EnergySavingSettings {
+            gpu_memory: GpuMemoryRule::KeepSuggestions,
+            ..EnergySavingSettings::default()
+        });
+
+        let shown = pane.page(EnergySaver::Off, Backend::Cuda, &english());
+
+        assert!(matches!(shown.row(GPU_MEMORY), Some(Row::Switch(switch)) if !switch.is_on));
+    }
+
+    #[test]
+    fn gpu_memory_switch_gives_its_rule() {
+        let pane = EnergySavingPane::new(EnergySavingSettings::default());
+
+        let actions = [true, false].map(|is_on| pane.action_for(&toggled(GPU_MEMORY, is_on)));
+
+        assert_eq!(
+            actions,
+            [
+                Some(EnergySavingAction::SwitchGpuMemory(
+                    GpuMemoryRule::StopSuggestions
+                )),
+                Some(EnergySavingAction::SwitchGpuMemory(
+                    GpuMemoryRule::KeepSuggestions
+                )),
+            ]
+        );
+    }
+
+    #[test]
+    fn gpu_memory_switch_changes_the_rule() {
+        let mut pane = EnergySavingPane::new(EnergySavingSettings::default());
+
+        pane.on_action(EnergySavingAction::SwitchGpuMemory(
+            GpuMemoryRule::KeepSuggestions,
+        ));
+
+        assert_eq!(pane.settings().gpu_memory, GpuMemoryRule::KeepSuggestions);
     }
 }

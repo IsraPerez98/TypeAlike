@@ -100,6 +100,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
   - the switch "Stop in energy saver" (on by default)
   - the switch "Stop during games" (on by default)
   - the switch "Stop in full screen" (on by default)
+  - the switch "Stop when the graphics card is full" (on by default). It shows only while the model runs on a graphics card with memory of its own (Vulkan or CUDA, `Backend::uses_graphics_card_memory`).
   - a footer: after suggestions stop to free memory, they start again when the user types in a text field
   - then "Prepare suggestions early" (on by default)
 
@@ -136,12 +137,28 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - The delay works as the delay of a game. When a game also fills the screen, the shorter delay of the game applies. One timer runs for both stops, and a running delay never gets longer.
 - The platform gives the state at start (`Startup`) and each change (`Controller::on_full_screen`). As with a game, an app in full screen at the start keeps the model unloaded. After the full screen, the model also stays unloaded until the next request that adds text, as after a game.
 
+### Graphics card memory
+
+- While other apps, such as a game, need the memory of the graphics card that runs the model, and the switch "Stop when the graphics card is full" is on, suggestions stop as during a game. The ghost text hides at once, and the badge and the tray show "TypeAlike (off while the graphics card is full)", with the yellow tray icon.
+- The platform reads the memory of the card at a regular time and gives each read to the controller (`GpuMemory`, `Controller::on_gpu_memory`). A read has the budget of TypeAlike, the memory that all apps use and the memory of TypeAlike. The free memory is the budget less the memory of all apps. Only Windows reads the memory (`docs/windows.md`, "Graphics card memory"). macOS gives no read, because Metal shares the memory of the computer.
+- The controller uses a read only while the model runs on Vulkan or CUDA, and not while the model loads.
+- `GpuMemoryWatch` decides whether the card is full:
+  - While the model is in memory, the card is full after 3 reads in a row with less than 512 MiB free (`LOW_GPU_MEMORY_READS`, `LOW_GPU_MEMORY`). A game that loads a level takes memory for a short time, and one low read does not unload the model.
+  - A low read counts only after a read with at least 1 GiB free since the load (`GPU_MEMORY_MARGIN`). The model itself can fill a small card, and the stop must not take suggestions from a computer that had them before. 1 GiB is also the free memory that the card needs again before the model loads again.
+  - While the model is not in memory, the card is full when its free memory is less than the memory of the model and 1 GiB. The memory of the model is the memory of TypeAlike at the last read with the model in memory, less the memory of TypeAlike now.
+  - A read without memory of TypeAlike while the model is in memory changes nothing, because the counter of TypeAlike has no value then.
+  - Each load of the model starts the watch again (`App::on_model_load`).
+- When the card becomes full, the model unloads at once, without a delay. The card is full only after several reads already.
+- When the card has room again, the tray icon goes back to the paused robot in the color of the taskbar. The model stays unloaded until the next request that adds text, as after a game.
+- A change of the backend ends the watch and its stop (`App::end_gpu_memory_watch`).
+- When the card is already full when TypeAlike starts, the model loads, because the watch does not know the memory of the model yet. After the load, the card is full only after a read with 1 GiB free.
+
 ### Reason of a stop
 
-- The stops that last until a request (idle, game, full screen) are one set (`App::stops_until_request`). A game or an app in full screen goes into the set only when its delay ends (`App::end_unload_wait`). A preparation of the prompt ends only the idle stop. A request that adds text ends each stop of the set. But the stop of a game or an app in full screen that is still in front stays. A resume also ends the stops of the set, with the same exception.
-- `App::stop_reason` gives the reason for an unloaded model (pause, energy saver, game, full screen, idle, in this order), and the model menu of the Models pane tells it. During its delay, a game or an app in full screen is not a reason (`App::unload_wait`). When another stop unloaded the model during the delay, the menu tells the game or the full screen.
+- The stops that last until a request (idle, game, full screen, graphics card memory) are one set (`App::stops_until_request`). A game or an app in full screen goes into the set only when its delay ends (`App::end_unload_wait`). A preparation of the prompt ends only the idle stop. A request that adds text ends each stop of the set. But the stop of a game or an app in full screen that is still in front stays, and so does the stop of a graphics card that is still full. A resume also ends the stops of the set, with the same exception.
+- `App::stop_reason` gives the reason for an unloaded model (pause, energy saver, game, full screen, graphics card memory, idle, in this order), and the model menu of the Models pane tells it. During its delay, a game or an app in full screen is not a reason (`App::unload_wait`). When another stop unloaded the model during the delay, the menu tells the game or the full screen.
 - A pause of the user comes before a stop: the tray icon then shows the paused robot in the color of the taskbar or the menu bar, and "TypeAlike (paused)".
-- The idle timeout, and a game or an app in full screen that left the front, do not change the tray icon, because the next key gets a suggestion.
+- The idle timeout, a game or an app in full screen that left the front, and a graphics card with room again do not change the tray icon, because the next key gets a suggestion.
 
 ## Apps and websites
 

@@ -261,6 +261,7 @@ fn unloaded_message(reason: StopReason) -> &'static str {
         StopReason::EnergySaver => "model-energy-saver",
         StopReason::Game => "model-game",
         StopReason::FullScreen => "model-full-screen",
+        StopReason::GpuMemory => "model-gpu-memory",
         StopReason::Idle => "model-idle",
     }
 }

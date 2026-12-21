@@ -74,6 +74,18 @@ pub enum FullScreenRule {
     KeepSuggestions,
 }
 
+/// What TypeAlike does while other apps need the memory of the graphics card that runs the
+/// suggestion model.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GpuMemoryRule {
+    /// TypeAlike stops suggestions and unloads the suggestion model. After the card has room for
+    /// the model again, the next request for a suggestion loads the model again.
+    #[default]
+    StopSuggestions,
+    /// Suggestions continue, and the model stays in the memory of the card.
+    KeepSuggestions,
+}
+
 /// When TypeAlike stops suggestions and unloads the suggestion model to save energy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct EnergySavingSettings {
@@ -85,6 +97,8 @@ pub struct EnergySavingSettings {
     pub game: GameRule,
     /// What TypeAlike does while an app in full screen is in front.
     pub full_screen: FullScreenRule,
+    /// What TypeAlike does while other apps need the memory of the graphics card.
+    pub gpu_memory: GpuMemoryRule,
 }
 
 #[cfg(test)]
@@ -114,7 +128,7 @@ mod tests {
     }
 
     #[test]
-    fn default_stops_after_30_minutes_in_energy_saver_during_games_and_in_full_screen() {
+    fn default_stops_after_30_minutes_in_energy_saver_during_games_in_full_screen_and_on_a_full_card() {
         let settings = EnergySavingSettings::default();
 
         assert_eq!(
@@ -124,6 +138,7 @@ mod tests {
                 energy_saver: EnergySaverRule::StopSuggestions,
                 game: GameRule::StopSuggestions,
                 full_screen: FullScreenRule::StopSuggestions,
+                gpu_memory: GpuMemoryRule::StopSuggestions,
             }
         );
     }

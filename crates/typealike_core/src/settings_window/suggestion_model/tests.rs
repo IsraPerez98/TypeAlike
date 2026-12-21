@@ -48,6 +48,13 @@ fn full_screen_note() -> Note {
     }
 }
 
+fn gpu_memory_note() -> Note {
+    Note {
+        text: "Suggestions stopped to free memory of the graphics card for other apps. They start again when the apps use less memory and you type in a text field.".to_owned(),
+        tone: NoteTone::Plain,
+    }
+}
+
 fn titles(titles: &[&str]) -> Vec<String> {
     titles.iter().map(|title| (*title).to_owned()).collect()
 }
@@ -361,6 +368,7 @@ fn unloaded_model_tells_why_it_is_unloaded() {
         StopReason::EnergySaver,
         StopReason::Game,
         StopReason::FullScreen,
+        StopReason::GpuMemory,
         StopReason::Idle,
     ];
 
@@ -377,6 +385,7 @@ fn unloaded_model_tells_why_it_is_unloaded() {
             energy_saver_note(),
             game_note(),
             full_screen_note(),
+            gpu_memory_note(),
             idle_note()
         ]
         .map(Some)

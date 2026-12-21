@@ -9,6 +9,8 @@ pub use text_color::{GHOST_TEXT_ALPHA, TextColor};
 use std::fmt;
 use std::time::Duration;
 
+use crate::hub::ByteSize;
+
 /// The most characters before the caret that a platform reads: the most that a session keeps on
 /// any backend. A suggestion uses fewer, because the text drops its oldest characters when it
 /// reaches the limit of the backend.
@@ -376,6 +378,37 @@ pub enum FullScreenActivity {
     None,
     /// An app in full screen is in front.
     InFront,
+}
+
+/// The memory of the graphics card that runs the models, as the OS counts it at one moment.
+///
+/// ```
+/// use typealike_core::desktop::GpuMemory;
+/// use typealike_core::hub::ByteSize;
+///
+/// let card = GpuMemory { budget: ByteSize(8), used: ByteSize(6), own: ByteSize(2) };
+/// let full_card = GpuMemory { budget: ByteSize(3), used: ByteSize(6), own: ByteSize(2) };
+///
+/// assert_eq!((card.free(), full_card.free()), (ByteSize(2), ByteSize(0)));
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct GpuMemory {
+    /// The memory that the OS lets TypeAlike use. The OS makes it smaller while the apps need more
+    /// memory than the card has.
+    pub budget: ByteSize,
+    /// The memory that all apps use, TypeAlike included.
+    pub used: ByteSize,
+    /// The memory that TypeAlike uses.
+    pub own: ByteSize,
+}
+
+impl GpuMemory {
+    /// The memory that TypeAlike can use and that no app uses: the budget less the used memory, or
+    /// zero when the apps use more than the budget.
+    #[must_use]
+    pub fn free(self) -> ByteSize {
+        ByteSize(self.budget.0.saturating_sub(self.used.0))
+    }
 }
 
 /// When the OCR of the platform can read after TypeAlike starts.

@@ -15,7 +15,9 @@ use crate::hub::ModelFile;
 use crate::inference::{Backend, LogProbability, SentenceEnd, TokenCount, TypoCheck};
 use crate::localization::UiLanguage;
 
-pub use energy_saving::{EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, IdleTimeout};
+pub use energy_saving::{
+    EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, GpuMemoryRule, IdleTimeout,
+};
 pub(crate) use known_apps::is_terminal;
 pub use notes_example::NotesExample;
 pub use personalization::{

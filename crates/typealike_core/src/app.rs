@@ -3,9 +3,11 @@
 
 mod badge;
 mod field_place;
+mod gpu_memory;
 mod tray;
 
 pub use badge::{BadgeCommand, BadgeEntry, BadgeItem, BadgeMenu, BadgeSettings, BadgeView};
+pub use gpu_memory::{LOW_GPU_MEMORY, LOW_GPU_MEMORY_READS, ModelPresence};
 pub use tray::{TrayCommand, TrayGlyph, TrayItem, TrayOutcome, TrayView};
 
 use std::collections::HashSet;
@@ -13,11 +15,12 @@ use std::time::Duration;
 
 use badge::place_entries;
 use field_place::{FieldPlace, ReadField};
+use gpu_memory::{GpuMemoryState, GpuMemoryWatch};
 
 use crate::desktop::{
-    AfterCaret, AppWindow, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow,
-    OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
-    TreeRead,
+    AfterCaret, AppWindow, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, GpuMemory,
+    LinesBelow, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenRead, ScreenReadId, ScreenRect,
+    ScreenSource, TreeRead,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{Engine, HidingRule, MirrorAnchor, NoGhostReason, Reaction, ScreenAnswer};
@@ -29,8 +32,8 @@ use crate::ocr_warm_up::OcrWarmUp;
 use crate::place;
 use crate::screen::{self, LineScope};
 use crate::settings::{
-    EnergySaverRule, FullScreenRule, GameRule, PromptPreparation, ScreenTextApp, ScreenTextSettings,
-    Settings, SuggestionDisplay, SuggestionPlaces,
+    EnergySaverRule, FullScreenRule, GameRule, GpuMemoryRule, PromptPreparation, ScreenTextApp,
+    ScreenTextSettings, Settings, SuggestionDisplay, SuggestionPlaces,
 };
 use crate::spelling::SpellChecker;
 
@@ -83,6 +86,8 @@ const ENERGY_SAVER_NAME: &str = "status-energy-saver";
 const GAME_NAME: &str = "status-game";
 /// The message of the name of the app while an app in full screen stops suggestions.
 const FULL_SCREEN_NAME: &str = "status-full-screen";
+/// The message of the name of the app while a full graphics card stops suggestions.
+const GPU_MEMORY_NAME: &str = "status-gpu-memory";
 
 /// Why TypeAlike keeps the suggestion model unloaded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -99,6 +104,11 @@ pub enum StopReason {
     /// the full screen, a key still gets a suggestion: the next request for a suggestion that adds
     /// text ends this stop. A preparation of the prompt does not end it.
     FullScreen,
+    /// Other apps need the memory of the graphics card that runs the model, and the Energy saving
+    /// pane stops suggestions then. After the card has room for the model again, a key still gets
+    /// a suggestion: the next request for a suggestion that adds text ends this stop. A
+    /// preparation of the prompt does not end it.
+    GpuMemory,
     /// The user did not type or click for the idle timeout of the Energy saving pane. A key still
     /// gets a suggestion: the next request for a suggestion ends this stop.
     Idle,
@@ -203,9 +213,11 @@ pub struct App {
     game_rule: GameRule,
     full_screen: FullScreenActivity,
     full_screen_rule: FullScreenRule,
+    gpu_memory: GpuMemoryWatch,
+    gpu_memory_rule: GpuMemoryRule,
     /// The stops that keep the suggestion model unloaded until the next request for a suggestion:
-    /// the idle timeout that ran out, and a game or an app in full screen whose unload delay ran
-    /// out.
+    /// the idle timeout that ran out, a game or an app in full screen whose unload delay ran out,
+    /// and a full graphics card.
     stops_until_request: HashSet<StopReason>,
 }
 
@@ -220,12 +232,13 @@ impl App {
     /// Uses the writer notes and the clipboard access of `settings` from the next key in a new
     /// place on, and its prompt preparation, suggestion display, suggestion length, screen text
     /// and suggestion places from now on. A session in a place that is off now ends, and the
-    /// earlier writing keeps none of its text. When the energy saver, a game or an app in full
-    /// screen stops suggestions now, the session ends.
+    /// earlier writing keeps none of its text. When the energy saver, a game, an app in full screen
+    /// or a full graphics card stops suggestions now, the session ends.
     pub fn use_settings(&mut self, settings: &Settings) {
         self.use_energy_saver_state(self.energy_saver, settings.energy_saving.energy_saver);
         self.use_game_state(self.game, settings.energy_saving.game);
         self.use_full_screen_state(self.full_screen, settings.energy_saving.full_screen);
+        self.use_gpu_memory_rule(settings.energy_saving.gpu_memory);
         self.engine.use_settings(settings);
         self.prompt_preparation = settings.prompt_preparation;
         self.suggestion_display = settings.suggestion_display;
@@ -317,6 +330,55 @@ impl App {
         }
     }
 
+    /// Uses `read`, the memory of the graphics card that runs the suggestion model, with `model`,
+    /// whether the model is in memory. When the card becomes full and the Energy saving pane stops
+    /// suggestions then, the session ends, and [`StopReason::GpuMemory`] applies until the next
+    /// request that adds text after the card has room again. Returns whether the card became full
+    /// or got room again.
+    pub fn on_gpu_memory(&mut self, read: GpuMemory, model: ModelPresence) -> bool {
+        let state = self.gpu_memory.state();
+        let was_stopped = self.stops_for_gpu_memory();
+        self.gpu_memory.on_read(read, model);
+        self.start_gpu_memory_stop_when_due(was_stopped);
+        self.gpu_memory.state() != state
+    }
+
+    /// Starts the watch of the memory of the graphics card again after a load of the suggestion
+    /// model: the model itself can fill a small card, so the card is full only after a read with
+    /// room since the load.
+    pub fn on_model_load(&mut self) {
+        self.gpu_memory.on_load();
+    }
+
+    /// Ends the watch of the memory of the graphics card and its stop, for example when the model
+    /// runs on another backend from now on. Returns whether a stop ended.
+    pub fn end_gpu_memory_watch(&mut self) -> bool {
+        let was_stopped = self.stops_for_gpu_memory();
+        self.gpu_memory = GpuMemoryWatch::default();
+        self.stops_until_request.remove(&StopReason::GpuMemory) || was_stopped
+    }
+
+    /// Uses the rule of the Energy saving pane for a full graphics card. The session ends when it
+    /// starts to stop suggestions. A rule that keeps suggestions ends the stop.
+    fn use_gpu_memory_rule(&mut self, rule: GpuMemoryRule) {
+        let was_stopped = self.stops_for_gpu_memory();
+        self.gpu_memory_rule = rule;
+        self.start_gpu_memory_stop_when_due(was_stopped);
+        if rule == GpuMemoryRule::KeepSuggestions {
+            self.stops_until_request.remove(&StopReason::GpuMemory);
+        }
+    }
+
+    /// Ends the session and keeps the suggestion model unloaded when a full graphics card starts
+    /// to stop suggestions now. The card is full after several reads already, so the model unloads
+    /// at once.
+    fn start_gpu_memory_stop_when_due(&mut self, was_stopped: bool) {
+        if self.stops_for_gpu_memory() && !was_stopped {
+            self.end_session_for_a_stop();
+            self.stops_until_request.insert(StopReason::GpuMemory);
+        }
+    }
+
     fn end_session_for_a_stop(&mut self) {
         self.engine.reset();
         self.idle_field_place = None;
@@ -353,19 +415,25 @@ impl App {
             && self.full_screen_rule == FullScreenRule::StopSuggestions
     }
 
+    fn stops_for_gpu_memory(&self) -> bool {
+        self.gpu_memory.state() == GpuMemoryState::Full
+            && self.gpu_memory_rule == GpuMemoryRule::StopSuggestions
+    }
+
     /// Whether a key in a place where suggestions are on can get a suggestion: the user did not
-    /// pause suggestions, and neither the energy saver, a game nor an app in full screen stops
-    /// them.
+    /// pause suggestions, and neither the energy saver, a game, an app in full screen nor a full
+    /// graphics card stops them.
     fn offers_suggestions(&self) -> bool {
         self.status == Status::Active
             && !self.stops_for_energy_saver()
             && !self.stops_for_game()
             && !self.stops_for_full_screen()
+            && !self.stops_for_gpu_memory()
     }
 
     /// Why TypeAlike keeps the suggestion model unloaded now, or `None` when it keeps the model
-    /// loaded. A pause comes first, then the energy saver, a game, an app in full screen, and the
-    /// idle timeout last. A game or an app in full screen is a reason only after its unload delay
+    /// loaded. A pause comes first, then the energy saver, a game, an app in full screen, a full
+    /// graphics card, and the idle timeout last. A game or an app in full screen is a reason only after its unload delay
     /// ([`end_unload_wait`](Self::end_unload_wait)).
     #[must_use]
     pub fn stop_reason(&self) -> Option<StopReason> {
@@ -376,6 +444,10 @@ impl App {
             (
                 self.lasts_until_request(StopReason::FullScreen),
                 StopReason::FullScreen,
+            ),
+            (
+                self.lasts_until_request(StopReason::GpuMemory),
+                StopReason::GpuMemory,
             ),
             (self.lasts_until_request(StopReason::Idle), StopReason::Idle),
         ]
@@ -421,14 +493,17 @@ impl App {
     }
 
     /// Ends the stops that last until a request, except the stop of a game or an app in full
-    /// screen that is still in front. Returns whether one of them ended.
+    /// screen that is still in front, and the stop of a graphics card that is still full. Returns
+    /// whether one of them ended.
     fn end_stops_until_request(&mut self) -> bool {
         let is_game = self.stops_for_game();
         let is_full_screen = self.stops_for_full_screen();
+        let is_gpu_memory_full = self.stops_for_gpu_memory();
         let count = self.stops_until_request.len();
         self.stops_until_request.retain(|reason| match reason {
             StopReason::Game => is_game,
             StopReason::FullScreen => is_full_screen,
+            StopReason::GpuMemory => is_gpu_memory_full,
             StopReason::Paused | StopReason::EnergySaver | StopReason::Idle => false,
         });
         self.stops_until_request.len() < count
@@ -447,8 +522,9 @@ impl App {
         self.stops_until_request.remove(&StopReason::Idle)
     }
 
-    /// Ends the stops that last until the next request for a suggestion: the idle timeout, and a
-    /// game or an app in full screen that left the front. Returns whether one of them ended.
+    /// Ends the stops that last until the next request for a suggestion: the idle timeout, a game
+    /// or an app in full screen that left the front, and a graphics card that has room again.
+    /// Returns whether one of them ended.
     pub fn end_stops_before_request(&mut self) -> bool {
         self.end_stops_until_request()
     }
@@ -460,6 +536,7 @@ impl App {
             (self.stops_for_energy_saver(), ENERGY_SAVER_NAME),
             (self.stops_for_game(), GAME_NAME),
             (self.stops_for_full_screen(), FULL_SCREEN_NAME),
+            (self.stops_for_gpu_memory(), GPU_MEMORY_NAME),
         ]
         .into_iter()
         .find_map(|(applies, name)| applies.then_some(name));
@@ -838,10 +915,13 @@ impl App {
         }
     }
 
-    /// Whether a game or an app in full screen keeps the suggestion model unloaded until a
-    /// request that adds text. A preparation adds no text, so it must not load the model then.
+    /// Whether a game, an app in full screen or a full graphics card keeps the suggestion model
+    /// unloaded until a request that adds text. A preparation adds no text, so it must not load the
+    /// model then.
     fn waits_for_text_request(&self) -> bool {
-        self.lasts_until_request(StopReason::Game) || self.lasts_until_request(StopReason::FullScreen)
+        [StopReason::Game, StopReason::FullScreen, StopReason::GpuMemory]
+            .into_iter()
+            .any(|reason| self.lasts_until_request(reason))
     }
 
     /// Whether TypeAlike prepares the prompt of the focused field of `desktop` before a key: with
