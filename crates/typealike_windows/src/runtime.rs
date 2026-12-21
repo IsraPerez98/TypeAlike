@@ -9,7 +9,7 @@ use std::sync::mpsc;
 
 use typealike_core::app::BadgeMenu;
 use typealike_core::controller::{BackendChoice, Controller, Delivery, Services, Shell, Startup, Timer};
-use typealike_core::desktop::EnergySaver;
+use typealike_core::desktop::{EnergySaver, GpuMemory};
 use typealike_core::key::{BadgeClickFilter, Disposition, HeldKey, ReleaseFilter};
 use typealike_core::settings::Settings;
 use typealike_core::settings_window::languages::LanguageChoice;
@@ -36,6 +36,7 @@ use crate::clipboard::{ClipboardRead, ClipboardWatch};
 use crate::energy_saver::{self, EnergySaverWatch};
 use crate::focus::FocusTracker;
 use crate::front_app_watch::{FrontApp, FrontAppWatch};
+use crate::gpu_memory_watch::GpuMemoryWatch;
 use crate::injection::{self, INJECTION_TAG, ReplacementQueue};
 use crate::keys;
 use crate::language::ui_language;
@@ -72,6 +73,7 @@ const SCREEN_READ_MESSAGE: u32 = WM_APP + 8;
 const ENERGY_SAVER_MESSAGE: u32 = WM_APP + 9;
 const FRONT_APP_MESSAGE: u32 = WM_APP + 10;
 const CLIPBOARD_READ_MESSAGE: u32 = WM_APP + 11;
+const GPU_MEMORY_MESSAGE: u32 = WM_APP + 12;
 const SWALLOW_EVENT: LRESULT = LRESULT(1);
 const HANDLED: LRESULT = LRESULT(0);
 const QUIT_RECEIVED: i32 = 0;
@@ -127,6 +129,10 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
     let front_app_watch = FrontAppWatch::start(front_app_mailbox)
         .inspect_err(|error| tracing::warn!(%error, "failed to watch the app in front"))
         .ok();
+    let (gpu_memory_mailbox, gpu_memory_reads) = Mailbox::new(window.handle(), GPU_MEMORY_MESSAGE);
+    let gpu_memory_watch = GpuMemoryWatch::start(gpu_memory_mailbox)
+        .inspect_err(|error| tracing::warn!(%error, "failed to watch the memory of the graphics card"))
+        .ok();
     let startup = read_startup(front_app_watch.as_ref());
     tracing::info!(energy_saver = ?startup.energy_saver, "read the energy saver");
     let controller = Controller::new(settings, services, startup, &delivery_mailbox.into_sink());
@@ -170,6 +176,7 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
             clipboard_reads,
             energy_saver_changes,
             front_app_changes,
+            gpu_memory_reads,
             #[cfg(feature = "suggestion-log")]
             resources: crate::resource_usage::ResourceLog::start(),
         }))
@@ -185,6 +192,7 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
         focus_hook,
         energy_saver_watch,
         front_app_watch,
+        gpu_memory_watch,
     ));
     STATE.with(|state| state.runtime.take());
     run_outcome
@@ -289,6 +297,7 @@ struct Runtime {
     clipboard_reads: mpsc::Receiver<ClipboardRead>,
     energy_saver_changes: mpsc::Receiver<EnergySaver>,
     front_app_changes: mpsc::Receiver<FrontApp>,
+    gpu_memory_reads: mpsc::Receiver<GpuMemory>,
     #[cfg(feature = "suggestion-log")]
     resources: crate::resource_usage::ResourceLog,
 }
@@ -411,6 +420,7 @@ impl Runtime {
             CLIPBOARD_READ_MESSAGE => self.take_clipboard_reads(),
             ENERGY_SAVER_MESSAGE => self.take_energy_saver_changes(),
             FRONT_APP_MESSAGE => self.take_front_app_changes(),
+            GPU_MEMORY_MESSAGE => self.take_gpu_memory_reads(),
             WM_CLIPBOARDUPDATE => self.shell.clipboard.on_update(),
             _ if Some(message) == self.taskbar_created_message => {
                 if let Err(error) = self.shell.tray.register() {
@@ -517,6 +527,14 @@ impl Runtime {
             self.controller.on_game(front_app.game, &mut self.shell);
             self.controller
                 .on_full_screen(front_app.full_screen, &mut self.shell);
+        }
+    }
+
+    /// Gives the newest read of the memory of the graphics card to the controller. A read that a
+    /// newer read follows in the channel changes nothing.
+    fn take_gpu_memory_reads(&mut self) {
+        if let Some(read) = self.gpu_memory_reads.try_iter().last() {
+            self.controller.on_gpu_memory(read, &mut self.shell);
         }
     }
 }

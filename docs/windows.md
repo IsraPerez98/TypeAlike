@@ -198,6 +198,16 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
 
 ## Watches
 
+### Graphics card memory
+
+- A watch on its own thread (`GpuMemoryWatch`) reads the memory of the graphics card every 5 seconds and sends each read to the main thread (`Controller::on_gpu_memory`). Core decides whether the card is full (`docs/core/settings-window.md`, "Graphics card memory").
+- The budget comes from DXGI (`IDXGIAdapter3::QueryVideoMemoryInfo`, the local segment). Windows makes the budget of a background app smaller while the apps need more memory than the card has. Measured on an RTX 5070 Ti (16 GB): the budget went from 15,227 MiB to about 2.8 GB while other apps filled the card.
+- The memory of all apps and the memory of TypeAlike come from the performance counters of the GPU: `\GPU Adapter Memory(luid_..._phys_0)\Dedicated Usage` and `\GPU Process Memory(pid_<id>_luid_..._phys_0)\Dedicated Usage`. The watch adds them with their English names (`PdhAddEnglishCounterW`), so that they work in each language of Windows. One read of the counters takes about 2 µs.
+- The counter of all apps follows another app within half a second, and it matches `nvidia-smi`. The free memory of llama.cpp does not see other apps (`docs/llm.md`, "GPU memory").
+- The card is the hardware adapter with the most memory of its own that has the counter of all apps. DXGI can list a second adapter for one card, and that adapter has no counter. When no adapter has the counter, the watch logs a warning, sends nothing and stops.
+- Windows makes the counter of TypeAlike only after TypeAlike first uses the card. Until then, the memory of TypeAlike is zero, and the watch adds the counter again at each read.
+- When the budget or the counter of all apps has no value, the watch sends no read.
+
 ### Energy saver
 
 - A watch of the energy saver (`EnergySaverWatch`: `PowerManager::EnergySaverStatusChanged`) sends each change to the main thread.
