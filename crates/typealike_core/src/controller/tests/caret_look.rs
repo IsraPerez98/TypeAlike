@@ -630,6 +630,52 @@ fn look_without_a_caret_renders_the_ghost_and_the_badge() {
     );
 }
 
+/// A harness that shows no ghost after "B" and answers two looks with `look`, then waits for the
+/// third look.
+fn harness_before_the_third_look_without_a_shown_ghost(look: &CaretRead) -> Harness {
+    let mut harness = harness_waiting_for_the_look("est");
+    harness.shell.is_ghost_shown = false;
+    harness.answer_caret(look);
+    harness.settle_caret();
+    harness.answer_caret(look);
+    harness.settle_caret();
+    harness.take_calls();
+    harness
+}
+
+#[test]
+fn look_without_a_caret_and_a_field_frame_gets_at_most_two_new_looks() {
+    let look = CaretRead::default();
+    let mut harness = harness_before_the_third_look_without_a_shown_ghost(&look);
+
+    harness.answer_caret(&look);
+
+    assert_eq!(
+        harness.take_calls(),
+        vec![ghost_at_caret(Some("est"), Some(active_badge()))]
+    );
+}
+
+#[test]
+fn look_without_a_caret_in_a_field_frame_keeps_its_new_looks() {
+    let look = CaretRead {
+        caret: None,
+        field: Some(FIELD),
+        ..CaretRead::default()
+    };
+    let mut harness = harness_before_the_third_look_without_a_shown_ghost(&look);
+
+    harness.answer_caret(&look);
+
+    assert_eq!(
+        harness.take_calls(),
+        vec![
+            ghost_at_caret(Some("est"), Some(active_badge())),
+            Call::StartTimer(Timer::CaretSettle, CARET_MOVE_CHECK_DELAY),
+        ]
+    );
+}
+
 #[test]
 fn look_without_a_field_frame_shows_a_far_caret() {
     let mut harness = harness_waiting_for_the_look("est");

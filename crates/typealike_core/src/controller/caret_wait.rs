@@ -5,7 +5,7 @@ use std::{fmt, mem};
 
 use super::{
     AFTER_KEY_DELAY, CARET_MOVE_CHECK_DELAY, CARET_SETTLE_DELAY, CaretRead, Ghost, GhostPlacement, GhostView,
-    MAX_CARET_MOVE_CHECKS, Shell, Timer,
+    MAX_CARET_MOVE_CHECKS, MAX_CHECKS_WITHOUT_CARET_OR_FIELD, Shell, Timer,
 };
 use crate::desktop::ScreenRect;
 use crate::key::Key;
@@ -256,13 +256,17 @@ impl CaretLooks {
     }
 
     /// Ends the look that waits, and returns what the controller shows for `read`. `None` when no
-    /// look waits.
+    /// look waits. A look without a caret and a field frame leaves at most
+    /// [`MAX_CHECKS_WITHOUT_CARET_OR_FIELD`] checks.
     fn on_read(&mut self, read: &CaretRead) -> Option<LookOutcome> {
         if !mem::take(&mut self.is_pending) {
             return None;
         }
         let Some(caret) = read.caret else {
             self.is_caret_catching_up = false;
+            if read.field.is_none() {
+                self.checks_left = self.checks_left.min(MAX_CHECKS_WITHOUT_CARET_OR_FIELD);
+            }
             return Some(LookOutcome::GhostAndBadge);
         };
         if read.field.is_some_and(|field| !is_plausible_caret(caret, field)) {

@@ -68,6 +68,10 @@ const CARET_SETTLE_DELAY: Duration = Duration::from_millis(40);
 const CARET_MOVE_CHECK_DELAY: Duration = Duration::from_millis(20);
 /// The most looks at the caret after a key, before the ghost text shows at the caret where it is.
 const MAX_CARET_MOVE_CHECKS: u8 = 20;
+/// The most looks at the caret that are left after a look that finds no caret and no field frame.
+/// A window that draws its text itself gives neither at each look, but one read that failed in a
+/// field also gives neither.
+const MAX_CHECKS_WITHOUT_CARET_OR_FIELD: u8 = 2;
 /// The wait for [`Timer::AfterKey`]: none, because the shell runs the timer only after the key
 /// reaches the app.
 const AFTER_KEY_DELAY: Duration = Duration::ZERO;

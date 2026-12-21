@@ -34,6 +34,7 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
   - A completion that ends before the text that the user typed while it ran. Core asks again (`docs/core/typing.md`, "Keys while a completion runs").
   - A completion that stops for a typo in letters that the dictionary knows. Core asks again without the typo rule (`docs/core/suggestions.md`).
 - While the ghost text does not show, or the ghost text of the last look stays after keys, core looks at the caret again every 20 ms, at most 20 times. Then it shows the ghost text at the caret where it is.
+- A look that finds no caret and no field frame leaves at most 2 of these looks (`MAX_CHECKS_WITHOUT_CARET_OR_FIELD`). A window that draws its text itself gives neither at each look, so the looks found nothing there. The 2 looks stay, because one read that failed in a field also gives neither.
 - A look that finds the caret that the keys did not move yet keeps the ghost text that stays. A look that finds the caret that the keys moved shows the rest there.
 - When the user types fast, an app can show only some of the keys at a look. Thus a look after more than one key can find a caret that moved only a part of the way. Core counts the keys since the last look that found a caret that moved.
 - After such a look shows the ghost text, core looks at the caret again 20 ms later. When the caret moved, the ghost text moves to it, and core looks again.
