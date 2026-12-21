@@ -9,6 +9,7 @@ use crate::desktop::{
     ScreenText,
 };
 use crate::engine::{HidingRule, NoGhostReason};
+use crate::key::Key;
 use crate::settings::ClipboardAccess;
 use crate::settings_window::view::SettingsView;
 use crate::setup::SetupView;
@@ -43,6 +44,22 @@ pub enum Timer {
     /// Ends the read of the screen and the look at the cursor that got no answer in time after the
     /// start of the newest read.
     ScreenReadDeadline,
+}
+
+/// The event that ended a suggestion before the answer of its completion came, for the reason
+/// [`NoGhostReason::SuggestionEnded`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SuggestionEnd {
+    /// A key, such as Enter, Escape or a key that ends the session.
+    Key(Key),
+    /// Another window or app has the focus, as the shell found at a key, at the settle of the
+    /// input, or at a move of the focus.
+    FocusChange,
+    /// A click, a change of the space, or another event that moved the caret somewhere unknown
+    /// ([`Controller::on_context_lost`](super::Controller::on_context_lost)).
+    ContextLost,
+    /// A timer that ran out, such as the idle timeout.
+    Timer(Timer),
 }
 
 /// Whether another window or app has the focus since the shell looked last.
@@ -161,9 +178,10 @@ pub trait Shell: Desktop {
     fn record_hidden_suggestion(&mut self, _rule: HidingRule) {}
 
     /// Notes the `reason` why the answer of a completion with text shows no ghost text, when no
-    /// rule hid its suggestion, so that a missing ghost text has a known cause. The default does
-    /// nothing, for a shell without a suggestion log.
-    fn record_no_ghost(&mut self, _reason: NoGhostReason) {}
+    /// rule hid its suggestion, so that a missing ghost text has a known cause. With
+    /// [`NoGhostReason::SuggestionEnded`], `ended_by` is the event that ended the suggestion, when
+    /// the controller knows it. The default does nothing, for a shell without a suggestion log.
+    fn record_no_ghost(&mut self, _reason: NoGhostReason, _ended_by: Option<SuggestionEnd>) {}
 
     /// Notes a Tab that went to the app, with the `ghost` text that showed when the Tab came, so
     /// that a Tab that took no suggestion has a known state. The default does nothing, for a shell

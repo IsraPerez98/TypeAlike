@@ -11,7 +11,7 @@ mod tab_hold;
 
 pub use ghost_view::{Ghost, GhostPlacement, GhostView, WrappedLines};
 pub use services::{BackendChoice, Delivery, DeliverySink, Services, Startup};
-pub use shell::{AppWindowRead, CaretLook, CaretRead, FocusChange, GhostAtKey, Shell, Timer};
+pub use shell::{AppWindowRead, CaretLook, CaretRead, FocusChange, GhostAtKey, Shell, SuggestionEnd, Timer};
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -158,6 +158,10 @@ pub struct Controller {
     /// The reason that the shell gets when the wait for the caret stops before the ghost text of
     /// the newest answer of a completion shows. `None` when no such ghost text waits.
     undrawn_answer: Option<NoGhostReason>,
+    /// The event that ended the suggestion of the newest request before its answer came, for the
+    /// reason [`NoGhostReason::SuggestionEnded`]. `None` while a suggestion shows or runs, and
+    /// after an end by another event.
+    suggestion_end: Option<SuggestionEnd>,
     /// Whether a ghost text of a part of the oldest running completion drew. The answer of that
     /// completion then gives the shell no reason for a missing ghost text.
     has_drawn_running_part: bool,
@@ -272,6 +276,7 @@ impl Controller {
             deliver: Arc::clone(deliver),
             caret_wait: CaretWait::default(),
             undrawn_answer: None,
+            suggestion_end: None,
             has_drawn_running_part: false,
             tab_hold: TabHold::default(),
             unload_delay: None,
@@ -409,12 +414,14 @@ impl Controller {
             return Disposition::Swallow;
         }
         self.caret_wait.on_key(key);
+        let had_offer = self.app.has_offer();
         let reaction = if self.caret_wait.is_rest() {
             self.app.on_key(key, press, &DesktopWithPendingRest(&*shell))
         } else {
             self.app.on_key(key, press, &*shell)
         };
         let disposition = self.apply(reaction, shell);
+        self.note_suggestion_end(had_offer, SuggestionEnd::Key(key));
         if key == Key::Tab && disposition == Disposition::Pass {
             shell.record_passed_tab(ghost_at_key);
         }
@@ -434,11 +441,30 @@ impl Controller {
     /// Handles a caret that moved somewhere unknown: another window has the focus, the user
     /// clicked, or the screen changed.
     pub fn on_context_lost(&mut self, shell: &mut dyn Shell) {
+        self.lose_context(SuggestionEnd::ContextLost, shell);
+    }
+
+    /// Handles a caret that moved somewhere unknown after `end`, the event that moved it.
+    fn lose_context(&mut self, end: SuggestionEnd, shell: &mut dyn Shell) {
+        let had_offer = self.app.has_offer();
         self.tab_hold.end(shell);
         self.caret_wait.on_context_lost();
         let reaction = self.app.on_context_lost();
         self.apply(reaction, shell);
         shell.hide_badge();
+        self.note_suggestion_end(had_offer, end);
+    }
+
+    /// Notes `end` as the event that ended the suggestion of the newest request, when the
+    /// suggestion ended during `end`: an offer before the event (`had_offer`), and none after it.
+    /// An event that ran inside `end`, such as a focus change at a key, keeps its own note. An
+    /// offer after the event drops the note, because a new suggestion runs or shows.
+    fn note_suggestion_end(&mut self, had_offer: bool, end: SuggestionEnd) {
+        if self.app.has_offer() {
+            self.suggestion_end = None;
+        } else if had_offer && self.suggestion_end.is_none() {
+            self.suggestion_end = Some(end);
+        }
     }
 
     /// Handles a scroll of the mouse wheel or the touchpad, which moves the caret on the screen but
@@ -460,6 +486,7 @@ impl Controller {
 
     /// Handles a `timer` that ran out.
     pub fn on_timer(&mut self, timer: Timer, shell: &mut dyn Shell) {
+        let had_offer = self.app.has_offer();
         match timer {
             Timer::CaretSettle => self.on_caret_settled(shell),
             Timer::InputSettle => self.on_input_settled(shell),
@@ -472,6 +499,7 @@ impl Controller {
             Timer::AfterKey => self.caret_wait.redraw_kept_view(shell),
             Timer::ScreenReadDeadline => self.on_screen_read_deadline(shell),
         }
+        self.note_suggestion_end(had_offer, SuggestionEnd::Timer(timer));
     }
 
     /// Ends the read of the screen, the look at the cursor and the read of the window of another
@@ -902,7 +930,7 @@ impl Controller {
 
     fn refresh_focus(&mut self, shell: &mut dyn Shell) {
         if shell.refresh_focus() == FocusChange::Changed {
-            self.on_context_lost(shell);
+            self.lose_context(SuggestionEnd::FocusChange, shell);
         }
     }
 
@@ -1271,7 +1299,10 @@ impl Controller {
             && !shell.is_ghost_shown();
         self.undrawn_answer = is_undrawn.then_some(NoGhostReason::HiddenBeforeDraw);
         if let Some(reason) = reason {
-            shell.record_no_ghost(reason);
+            let ended_by = (reason == NoGhostReason::SuggestionEnded)
+                .then(|| self.suggestion_end.take())
+                .flatten();
+            shell.record_no_ghost(reason, ended_by);
         }
     }
 
@@ -1667,7 +1698,7 @@ impl Controller {
 
     fn hide_ghost(&mut self, shell: &mut dyn Shell) {
         if let Some(reason) = self.undrawn_answer.take() {
-            shell.record_no_ghost(reason);
+            shell.record_no_ghost(reason, None);
         }
         self.caret_wait.stop(shell);
         shell.hide_ghost();

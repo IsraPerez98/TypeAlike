@@ -5,7 +5,7 @@
 use std::time::Duration;
 
 use typealike_core::SUGGESTION_LOG_TARGET;
-use typealike_core::controller::{Ghost, GhostAtKey, GhostView};
+use typealike_core::controller::{Ghost, GhostAtKey, GhostView, SuggestionEnd};
 use typealike_core::desktop::{ScreenRead, ScreenSource};
 use typealike_core::engine::{HidingRule, NoGhostReason};
 
@@ -93,9 +93,15 @@ pub(crate) fn hidden_suggestion(rule: HidingRule) {
     tracing::info!(target: SUGGESTION_LOG_TARGET, ?rule, "hid the suggestion");
 }
 
-/// Writes the `reason` why the answer of the newest completion with text shows no ghost text.
-pub(crate) fn no_ghost(reason: NoGhostReason) {
-    tracing::info!(target: SUGGESTION_LOG_TARGET, ?reason, "drew no ghost text");
+/// Writes the `reason` why the answer of the newest completion with text shows no ghost text, and
+/// the event that ended its suggestion (`ended_by`), when core knows it.
+pub(crate) fn no_ghost(reason: NoGhostReason, ended_by: Option<SuggestionEnd>) {
+    tracing::info!(
+        target: SUGGESTION_LOG_TARGET,
+        ?reason,
+        ended_by = ended_by.map(tracing::field::debug),
+        "drew no ghost text"
+    );
 }
 
 /// Writes the `text` that Tab types in place of the `deleted` characters before the caret.

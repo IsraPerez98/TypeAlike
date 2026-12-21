@@ -729,8 +729,12 @@ impl Shell for AppKitShell {
     }
 
     #[cfg(feature = "suggestion-log")]
-    fn record_no_ghost(&mut self, reason: typealike_core::engine::NoGhostReason) {
-        self.records.no_ghost(reason);
+    fn record_no_ghost(
+        &mut self,
+        reason: typealike_core::engine::NoGhostReason,
+        ended_by: Option<typealike_core::controller::SuggestionEnd>,
+    ) {
+        self.records.no_ghost(reason, ended_by);
     }
 
     #[cfg(feature = "suggestion-log")]

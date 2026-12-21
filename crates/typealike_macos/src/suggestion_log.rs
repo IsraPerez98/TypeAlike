@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use objc2_application_services::AXUIElement;
 use tracing::Span;
-use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView};
+use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView, SuggestionEnd};
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
 use typealike_core::engine::{HidingRule, NoGhostReason};
 use typealike_core::inference::InferenceEvent;
@@ -290,12 +290,14 @@ impl ShellRecords {
         );
     }
 
-    /// Writes the `reason` why the answer of the newest completion with text shows no ghost text.
-    pub(crate) fn no_ghost(&self, reason: NoGhostReason) {
+    /// Writes the `reason` why the answer of the newest completion with text shows no ghost text,
+    /// and the event that ended its suggestion (`ended_by`), when core knows it.
+    pub(crate) fn no_ghost(&self, reason: NoGhostReason, ended_by: Option<SuggestionEnd>) {
         tracing::info!(
             target: SUGGESTION_LOG_TARGET,
             parent: &self.completion,
             ?reason,
+            ended_by = ended_by.map(tracing::field::debug),
             "drew no ghost text"
         );
     }

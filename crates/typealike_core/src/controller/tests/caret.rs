@@ -124,7 +124,7 @@ fn completion_that_asks_again_during_caret_wait_keeps_timer() {
 
     assert_eq!(
         calls,
-        vec![Call::NoGhost(NoGhostReason::AskedAgain), Call::HideGhost]
+        vec![Call::NoGhost(NoGhostReason::AskedAgain, None), Call::HideGhost]
     );
 }
 

@@ -254,8 +254,12 @@ impl Shell for Win32Shell {
     }
 
     #[cfg(feature = "suggestion-log")]
-    fn record_no_ghost(&mut self, reason: typealike_core::engine::NoGhostReason) {
-        crate::suggestion_log::no_ghost(reason);
+    fn record_no_ghost(
+        &mut self,
+        reason: typealike_core::engine::NoGhostReason,
+        ended_by: Option<typealike_core::controller::SuggestionEnd>,
+    ) {
+        crate::suggestion_log::no_ghost(reason, ended_by);
     }
 
     #[cfg(feature = "suggestion-log")]
