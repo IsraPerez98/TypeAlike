@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use crate::desktop::{ScreenLine, ScreenRect, ScreenText, Timestamp};
 
-use super::{FieldContent, LineScope, caret_of, is_above, is_inside, without_check_marks};
+use super::{
+    FieldContent, LineScope, caret_of, is_above, is_inside, without_check_marks, without_time_at_end,
+};
 
 /// The time that a line stays after the newest read that showed it.
 const MAX_LINE_AGE: Duration = Duration::from_mins(10);
@@ -16,6 +18,9 @@ const MIN_SHARED_LINE_CHARS: usize = 20;
 /// The fewest shared lines for a read to continue the conversation of the earlier reads. A chat app
 /// can show one long line, such as "click here for contact info", above each conversation.
 const MIN_SHARED_LINES: usize = 2;
+/// The most pixels between the left edges of one row of a chat in two reads. A scroll moves a row
+/// only up or down, and text recognition can place its edge a pixel or two away.
+const MAX_LEFT_EDGE_SHIFT: u32 = 4;
 
 /// A line above the caret, and the time of the newest read that showed it.
 struct SeenLine {
@@ -33,24 +38,20 @@ pub(crate) struct ConversationLines {
 impl ConversationLines {
     /// Adds the lines of `screen` that a read gave at `now`. When the read shares fewer than
     /// [`MIN_SHARED_LINES`] lines of [`MIN_SHARED_LINE_CHARS`] characters with the earlier reads,
-    /// it shows another conversation, so the earlier lines go. Without a clock, no line stays. A
-    /// line is the same line without the check marks after its time ([`same_line_text`]).
+    /// it shows another conversation, so the earlier lines go. Without a clock, no line stays. Two
+    /// reads show the same line as [`LineForms::is_same_line`] tells.
     pub(crate) fn add_read(&mut self, screen: &ScreenText, now: Option<Timestamp>) {
         let Some(now) = now else {
             self.lines.clear();
             return;
         };
         let shown = lines_above_caret(screen);
-        let shown_texts = shown
-            .iter()
-            .map(|line| same_line_text(line))
-            .collect::<HashSet<_>>();
+        let shown_forms = shown.iter().map(|&line| LineForms::of(line)).collect::<Vec<_>>();
         self.lines.retain(|seen| is_recent(seen, now));
-        if !self.shares_lines_with(&shown_texts) {
+        if !self.shares_lines_with(&shown_forms) {
             self.lines.clear();
         }
-        self.lines
-            .retain(|seen| !shown_texts.contains(same_line_text(&seen.line)));
+        self.lines.retain(|seen| !is_shown(&seen.line, &shown_forms));
         self.lines.extend(shown.into_iter().map(|line| SeenLine {
             line: line.clone(),
             seen_at: now,
@@ -67,14 +68,14 @@ impl ConversationLines {
     /// is younger than [`MAX_LINE_AGE`] at `now`.
     pub(crate) fn taller_screen(&self, screen: &ScreenText, now: Option<Timestamp>) -> Option<ScreenText> {
         let now = now?;
-        let shown_texts = lines_above_caret(screen)
+        let shown_forms = lines_above_caret(screen)
             .into_iter()
-            .map(same_line_text)
-            .collect::<HashSet<_>>();
+            .map(LineForms::of)
+            .collect::<Vec<_>>();
         let scrolled_past = self
             .lines
             .iter()
-            .filter(|seen| is_recent(seen, now) && !shown_texts.contains(same_line_text(&seen.line)))
+            .filter(|seen| is_recent(seen, now) && !is_shown(&seen.line, &shown_forms))
             .map(|seen| &seen.line)
             .collect::<Vec<_>>();
         if scrolled_past.is_empty() {
@@ -94,15 +95,53 @@ impl ConversationLines {
         })
     }
 
-    fn shares_lines_with(&self, texts: &HashSet<&str>) -> bool {
+    fn shares_lines_with(&self, shown_forms: &[LineForms<'_>]) -> bool {
         let shared = self
             .lines
             .iter()
-            .map(|seen| same_line_text(&seen.line))
-            .filter(|text| text.chars().count() >= MIN_SHARED_LINE_CHARS && texts.contains(text))
+            .filter(|seen| is_shown(&seen.line, shown_forms))
+            .map(|seen| without_check_marks(&seen.line.text))
+            .filter(|text| text.chars().count() >= MIN_SHARED_LINE_CHARS)
             .collect::<HashSet<_>>();
         shared.len() >= MIN_SHARED_LINES
     }
+}
+
+/// The forms of a line that tell that two reads show it.
+struct LineForms<'line> {
+    /// The text without the check marks after its time, because they change when the other person
+    /// reads the message.
+    text: &'line str,
+    /// The text without the time at its end, because text recognition joins the time of a message
+    /// to its last row in some reads, and reads it as a line of its own, or not at all, in others.
+    without_time: Option<String>,
+    left: i32,
+}
+
+impl<'line> LineForms<'line> {
+    fn of(line: &'line ScreenLine) -> Self {
+        Self {
+            text: without_check_marks(&line.text),
+            without_time: without_time_at_end(&line.text),
+            left: line.frame.left,
+        }
+    }
+
+    /// Whether `self` and `other` show the same line: the same text, or the same row where only one
+    /// of them ends with a time. Two lines that end with other times stay two lines. So does a
+    /// line at another left edge, such as the title of a chat with the name of a chat header.
+    fn is_same_line(&self, other: &LineForms<'_>) -> bool {
+        let is_same_row = self.left.abs_diff(other.left) <= MAX_LEFT_EDGE_SHIFT;
+        let is_joined_time = self.without_time.as_deref() == Some(other.text)
+            || other.without_time.as_deref() == Some(self.text);
+        self.text == other.text || is_same_row && is_joined_time
+    }
+}
+
+/// Whether one of `shown_forms` shows `line`.
+fn is_shown(line: &ScreenLine, shown_forms: &[LineForms<'_>]) -> bool {
+    let forms = LineForms::of(line);
+    shown_forms.iter().any(|shown| forms.is_same_line(shown))
 }
 
 /// Returns the lines of `screen` in the column of its field above the caret and outside the field,
@@ -117,12 +156,6 @@ fn lines_above_caret(screen: &ScreenText) -> Vec<&ScreenLine> {
         .collect::<Vec<_>>();
     lines.sort_by_key(|line| (line.frame.top, line.frame.left));
     lines
-}
-
-/// Returns the text that tells that two reads show `line`: its text without the check marks after
-/// its time, because they change when the other person reads the message.
-fn same_line_text(line: &ScreenLine) -> &str {
-    without_check_marks(&line.text)
 }
 
 fn is_recent(seen: &SeenLine, now: Timestamp) -> bool {

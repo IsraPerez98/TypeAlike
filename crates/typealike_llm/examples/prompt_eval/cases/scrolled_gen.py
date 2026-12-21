@@ -66,6 +66,7 @@ STALE_GAP = 900
 MAX_LINE_AGE = 600
 MIN_SHARED_LINE_CHARS = 20
 MIN_SHARED_LINES = 2
+MAX_LEFT_EDGE_SHIFT = 4
 SCREEN_TOKENS = 800
 
 
@@ -552,6 +553,35 @@ def lines_above_caret(screen):
     return lines
 
 
+def without_time_at_end(text):
+    """`text` without the time at its end and the check marks after it, or None when it does not
+    end with a time."""
+    words = without_mark_after_time(text).split(" ")
+    if words[-1].lower() in HALVES_OF_DAY:
+        words.pop()
+    if not words or not is_time(words[-1]):
+        return None
+    return " ".join(words[:-1]).rstrip()
+
+
+def line_forms(line):
+    return without_mark_after_time(line["text"]), without_time_at_end(line["text"]), line["frame"][0]
+
+
+def is_same_line(forms, other):
+    """Whether two reads show the same line: the same text, or the same row where only one of them
+    ends with a time."""
+    text, without_time, left = forms
+    other_text, other_without_time, other_left = other
+    is_joined_time = without_time == other_text or other_without_time == text
+    return text == other_text or (abs(left - other_left) <= MAX_LEFT_EDGE_SHIFT and is_joined_time)
+
+
+def is_shown(line, shown_forms):
+    forms = line_forms(line)
+    return any(is_same_line(forms, other) for other in shown_forms)
+
+
 def follow_reads(case):
     """Returns the screen that the prompt reads after the reads of the case, and for each read after
     the first whether it continued the conversation of the reads before it."""
@@ -562,18 +592,20 @@ def follow_reads(case):
     for index, screen in enumerate(reads):
         now = (index + 1 - len(reads)) * gap
         shown = lines_above_caret(screen)
-        texts = {without_mark_after_time(line["text"]) for line in shown}
+        shown_forms = [line_forms(line) for line in shown]
         seen = [(line, seen_at) for line, seen_at in seen if now - seen_at <= MAX_LINE_AGE]
-        seen_texts = {without_mark_after_time(line["text"]) for line, _ in seen}
-        shared = {text for text in seen_texts if len(text) >= MIN_SHARED_LINE_CHARS and text in texts}
+        shared = {
+            without_mark_after_time(line["text"]) for line, _ in seen
+            if len(without_mark_after_time(line["text"])) >= MIN_SHARED_LINE_CHARS and is_shown(line, shown_forms)
+        }
         if index:
             continued.append(len(shared) >= MIN_SHARED_LINES)
         if len(shared) < MIN_SHARED_LINES:
             seen = []
-        seen = [(line, seen_at) for line, seen_at in seen if without_mark_after_time(line["text"]) not in texts] + [(line, now) for line in shown]
+        seen = [(line, seen_at) for line, seen_at in seen if not is_shown(line, shown_forms)] + [(line, now) for line in shown]
     screen = case["screen"]
-    texts = {without_mark_after_time(line["text"]) for line in lines_above_caret(screen)}
-    scrolled_past = [line for line, seen_at in seen if -seen_at <= MAX_LINE_AGE and without_mark_after_time(line["text"]) not in texts]
+    shown_forms = [line_forms(line) for line in lines_above_caret(screen)]
+    scrolled_past = [line for line, seen_at in seen if -seen_at <= MAX_LINE_AGE and not is_shown(line, shown_forms)]
     bottom = min([line["frame"][1] for line in screen["lines"]] + [screen["field"][1]])
     stacked = []
     for line in reversed(scrolled_past):

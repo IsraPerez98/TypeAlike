@@ -687,6 +687,115 @@ fn scroll_keeps_one_copy_of_a_message_whose_check_marks_changed() {
 }
 
 #[test]
+fn scroll_keeps_one_copy_of_a_message_whose_time_is_joined_to_it_in_one_read() {
+    let joined_twelve_hour = format!("{CAKE} 9:41 PM");
+    let joined_twenty_four_hour = format!("{CAKE} 21:41");
+    let joined_half_of_day = format!("{CAKE} 9:41PM");
+    let reads = [
+        (
+            chat_with(&[
+                (BOOKING, 40),
+                (&joined_twelve_hour, 80),
+                (FLOWERS, 120),
+                (KIDS, 160),
+            ]),
+            chat_with(&[
+                (CAKE, 40),
+                ("9:41 PM", 60),
+                (FLOWERS, 80),
+                (KIDS, 120),
+                (QUESTION, 160),
+            ]),
+        ),
+        (
+            chat_with(&[
+                (BOOKING, 40),
+                (CAKE, 80),
+                ("21:41", 100),
+                (FLOWERS, 120),
+                (KIDS, 160),
+            ]),
+            chat_with(&[
+                (&joined_twenty_four_hour, 40),
+                (FLOWERS, 80),
+                (KIDS, 120),
+                (QUESTION, 160),
+            ]),
+        ),
+        (
+            chat_with(&[
+                (BOOKING, 40),
+                (&joined_half_of_day, 80),
+                (FLOWERS, 120),
+                (KIDS, 160),
+            ]),
+            chat_with(&[(CAKE, 40), (FLOWERS, 80), (KIDS, 120), (QUESTION, 160)]),
+        ),
+    ];
+
+    let lines = reads.map(|(earlier, newer)| {
+        let mut engine = Engine::default();
+        read_screens(&mut engine, [(earlier, chat_at(0)), (newer, chat_at(MINUTE))]);
+        lines_above_after_key(&mut engine, &chat_at(MINUTE))
+    });
+
+    let one_copy = texts(&[BOOKING, CAKE, FLOWERS, KIDS, QUESTION]);
+    assert_eq!(lines, [one_copy.clone(), one_copy.clone(), one_copy]);
+}
+
+#[test]
+fn scroll_keeps_a_line_that_differs_from_a_newer_line_in_more_than_the_time_at_its_end() {
+    let mut titled = chat_with(&[("Owen Marsh", 0), (FLOWERS, 40), (KIDS, 80), (QUESTION, 120)]);
+    titled.lines[0].frame.left = 40;
+    let reads = [
+        (
+            chat_with(&[
+                (BOOKING, 40),
+                ("The bus leaves at 7:40", 80),
+                (FLOWERS, 120),
+                (KIDS, 160),
+            ]),
+            chat_with(&[
+                (FLOWERS, 40),
+                (KIDS, 80),
+                ("The bus leaves at 8:10", 120),
+                (QUESTION, 160),
+            ]),
+        ),
+        (
+            chat_with(&[
+                ("Owen Marsh 9:02 AM", 40),
+                (CAKE, 80),
+                (FLOWERS, 120),
+                (KIDS, 160),
+            ]),
+            titled,
+        ),
+    ];
+
+    let lines = reads.map(|(earlier, newer)| {
+        let mut engine = Engine::default();
+        read_screens(&mut engine, [(earlier, chat_at(0)), (newer, chat_at(MINUTE))]);
+        lines_above_after_key(&mut engine, &chat_at(MINUTE))
+    });
+
+    assert_eq!(
+        lines,
+        [
+            texts(&[
+                BOOKING,
+                "The bus leaves at 7:40",
+                FLOWERS,
+                KIDS,
+                "The bus leaves at 8:10",
+                QUESTION
+            ]),
+            texts(&["Owen Marsh", CAKE, "Owen Marsh", FLOWERS, KIDS, QUESTION]),
+        ]
+    );
+}
+
+#[test]
 fn read_that_shares_fewer_than_two_long_lines_starts_a_new_conversation() {
     let short_lines = chat_with(&[("Sounds good", 40), ("See you then", 80), (BOOKING, 120)]);
     let reads = [
