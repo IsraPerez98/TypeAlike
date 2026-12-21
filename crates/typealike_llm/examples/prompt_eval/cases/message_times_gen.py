@@ -39,7 +39,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 CASES_PATH = HERE / "message_times.jsonl"
 SOURCES = [HERE / "conversation.jsonl", HERE / "scrolled.jsonl"]
-SOURCE_SKIPPED_GROUPS = {"timed", "topcut", "quote", "ticked"}
+SOURCE_SKIPPED_GROUPS = {"timed", "topcut", "quote", "ticked", "retimed"}
 MESSAGE_TIME = re.compile(r"^(\d{1,2}:\d{2}(?:AM|PM)?)( ✓✓)?$")
 CLOCK_TIME = re.compile(r"\d{1,2}:\d{2}")
 SENT_MARKS = ("V", "/")

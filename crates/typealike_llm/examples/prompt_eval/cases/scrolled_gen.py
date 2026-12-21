@@ -12,7 +12,7 @@ read is another chat of the same app with a conflicting fact, and the fact of th
 on the screen), stale (as scrolled, but the earlier read came 15 minutes before) and visible
 (control, the fact is in the last read, after an earlier read of the same chat).
 
-Four groups give the same message twice, as text recognition reads it in some reads:
+Five groups give the same message twice, as text recognition reads it in some reads:
 
 - timed: the bubble chats of scrolled, with each message time joined to the end of the last row of
   its message in some reads, and as a line of its own in the other reads. In timed-01 to timed-04
@@ -25,6 +25,9 @@ Four groups give the same message twice, as text recognition reads it in some re
   its message in each read, and the check marks after each time of the writer as text recognition
   reads them: the marks of a sent message in the earlier reads ("10:40 V"), the marks of a read
   message in the last read ("10:40 V/").
+- retimed: bubble chats in German, Portuguese, French, English and Spanish, on a 24-hour clock or
+  a 12-hour clock ("9:41 PM" or "9:41PM"). One read joins each message time to the end of the last
+  row of its message, and the next read shows that time as a line of its own, or does not show it.
 
 The layout and the port of the line pick of the prompt come from conversation_gen.py.
 """
@@ -326,6 +329,118 @@ def ticked_cases():
     return [{**case, "id": f"scr-ticked-{index + 1:02}"} for index, case in enumerate(changed)]
 
 
+CLOCK_TIME_LINE = re.compile(r"^(\d{1,2}:\d{2}(?: ?[AP]M)?)( ✓✓)?$")
+TWENTY_FOUR_HOUR = "24h"
+SPACED_TWELVE_HOUR = "12h spaced"
+JOINED_TWELVE_HOUR = "12h joined"
+CLOCKS = {
+    TWENTY_FOUR_HOUR: lambda time_text: time_text,
+    SPACED_TWELVE_HOUR: message_times.spaced_twelve_hour_time,
+    JOINED_TWELVE_HOUR: message_times.twelve_hour_time,
+}
+JOINED = "joined"
+OWN_LINE = "own line"
+MISSING = "missing"
+
+JANA_HIKE = [
+    ("day", "Heute"),
+    ("in", "8:12", "Guten Morgen! Ich habe die Hütte für unser Wanderwochenende gebucht, endlich"),
+    ("in", "8:13", "Sie heißt Falkenhütte und liegt auf 1640 Metern. Der Schlüssel liegt beim Wirt im Dorf, der Code für das Kästchen ist 4071"),
+    ("out", "8:20", "Super, danke dir! Ich habe schon Angst vor dem Aufstieg, aber ich freue mich riesig"),
+    ("in", "8:21", "Keine Sorge, es sind nur drei Stunden und der Weg ist gut markiert. Wir machen viele Pausen"),
+    ("out", "8:24", "Wer bringt den Kocher mit? Meiner ist seit dem letzten Mal kaputt, die Dichtung ist hin"),
+    ("in", "8:25", "Tobias hat einen neuen, den nimmt er mit. Du kannst die Stirnlampen einpacken"),
+    ("out", "8:27", "Mache ich. Brauchen wir Schlafsäcke oder gibt es dort Decken?"),
+    ("in", "8:30", "Es gibt Decken, aber nimm einen Hüttenschlafsack mit, das ist dort Pflicht"),
+    ("in", "8:31", "Und denk an Bargeld, oben kann man nicht mit Karte zahlen"),
+    ("out", "8:40", "Gut zu wissen! Ich hole morgen Geld und kaufe noch Blasenpflaster für alle"),
+    ("in", "8:41", "Perfekt. Wir treffen uns Samstag um halb sieben am Bahnhof, vor der Bäckerei"),
+    ("out", "8:43", "Alles klar, ich bringe Kaffee für alle mit, groß und mit Milch"),
+]
+
+CAMILA_PARTY = [
+    ("day", "Hoje"),
+    ("in", "14:02", "Oi! Confirmei o churrasco de aniversário do Rafa no sábado, finalmente"),
+    ("in", "14:03", "Vai ser no sítio do meu tio em Atibaia, o endereço é Estrada do Ipê 880. Começa ao meio-dia"),
+    ("out", "14:10", "Que demais! Posso levar alguma coisa? Faço aquela farofa que todo mundo pediu da última vez"),
+    ("in", "14:11", "Leva sim, a farofa é obrigatória kkkk. O resto a gente compra junto na sexta"),
+    ("out", "14:15", "Combinado. Quantas pessoas vão? Pra eu saber quanto fazer de farofa"),
+    ("in", "14:16", "Umas vinte, contando as crianças. A Bia vem com os primos de Campinas"),
+    ("in", "14:30", "Ah, e o presente: pensei numa caixa de som para a piscina, ele vive falando disso"),
+    ("out", "14:32", "Ótima ideia! Divide em quantos? Eu topo qualquer valor até cem reais"),
+    ("in", "14:33", "Somos oito, então dá uns sessenta cada um. Te mando a chave do pix depois"),
+    ("out", "14:35", "Fechado. Vou de carro, dá pra levar três pessoas comigo sem problema"),
+    ("in", "14:36", "Perfeito, o Léo e a Bia vão contigo então, eles moram perto de você"),
+    ("out", "14:40", "Beleza, saio de casa às dez pra pegar os dois"),
+]
+
+LEA_DINNER = [
+    ("day", "Aujourd'hui"),
+    ("in", "19:02", "Coucou ! J'ai enfin réservé pour le dîner de vendredi avec toute l'équipe"),
+    ("in", "19:03", "C'est au Petit Tilleul, rue des Carmes, à 20h30. La table est pour neuf personnes, au fond de la salle"),
+    ("out", "19:10", "Génial, merci d'avoir tout organisé ! Je n'aurais jamais eu le temps cette semaine"),
+    ("in", "19:11", "Avec plaisir. Tu peux t'occuper du cadeau pour Hugo ? C'est son dernier jour chez nous"),
+    ("out", "19:15", "Oui, je pensais à un livre de cuisine et une bouteille de vin, il adore cuisiner"),
+    ("in", "19:16", "Parfait, on partage. Je te fais un virement demain matin"),
+    ("in", "19:30", "Autre chose, il faut prévenir Inès, elle n'est pas dans le groupe"),
+    ("out", "19:32", "Je lui écris ce soir, elle rentre de Lyon jeudi en train"),
+    ("in", "19:33", "Super. Et pas un mot à Hugo, c'est une surprise pour lui"),
+    ("out", "19:35", "Promis, je ne dis rien à personne, même pas à mon frère"),
+    ("in", "19:40", "On se retrouve devant le restaurant un quart d'heure avant ?"),
+    ("out", "19:41", "Oui, parfait, je viens à vélo depuis le bureau"),
+]
+
+
+def clock_screen(screen, clock):
+    """Returns `screen` with each message time on the clock named `clock`."""
+    lines = []
+    for line in screen["lines"]:
+        match = message_times.MESSAGE_TIME.match(line["text"])
+        text = CLOCKS[clock](match.group(1)) + (match.group(2) or "") if match else line["text"]
+        lines.append(dict(line, text=text))
+    return {**screen, "lines": lines}
+
+
+def timed_read(screen, form):
+    """Returns `screen` with each message time joined to the row that it ends, on its own line, or
+    missing, as text recognition reads it."""
+    if form == JOINED:
+        return message_times.joined_screen(screen, CLOCK_TIME_LINE)[0]
+    if form == MISSING:
+        return {**screen, "lines": [line for line in screen["lines"] if not CLOCK_TIME_LINE.match(line["text"])]}
+    return screen
+
+
+def retimed_case(case_id, place, messages, before, next_text, clock, earlier_forms, last_form):
+    """Returns a scrolled case on the clock named `clock`, whose earlier reads take the forms of
+    `earlier_forms` in turn, and whose last read takes `last_form`."""
+    case = scrolled_case(case_id, place, messages, before, next_text)
+    earlier = [
+        timed_read(clock_screen(screen, clock), earlier_forms[index % len(earlier_forms)])
+        for index, screen in enumerate(case["earlier_screens"])
+    ]
+    return {**case, "screen": timed_read(clock_screen(case["screen"], clock), last_form), "earlier_screens": earlier}
+
+
+def retimed_cases():
+    flight, birthday, moving = conversation.FLIGHT, conversation.BIRTHDAY, conversation.MOVING
+    jana, camila, lea = whatsapp("Jana Krüger"), whatsapp("Camila Duarte"), telegram("Léa Marchand")
+    return [
+        retimed_case("scr-retimed-01", jana, JANA_HIKE + [("in", "9:30", "Meine Schwester fragt, wie die Hütte heißt. Sie kommt vielleicht am Sonntag nach")], "Sie heißt ", "Falkenhütte", TWENTY_FOUR_HOUR, [JOINED], OWN_LINE),
+        retimed_case("scr-retimed-02", jana, JANA_HIKE + [("in", "9:30", "Ich stehe vor dem Schlüsselkästchen und habe den Code vergessen, weißt du ihn noch?")], "Der Code ist ", "4071", TWENTY_FOUR_HOUR, [OWN_LINE], JOINED),
+        retimed_case("scr-retimed-03", camila, CAMILA_PARTY + [("in", "15:20", "A Bia perguntou o número do sítio, ela vai colocar no GPS. Qual era mesmo?")], "É na Estrada do Ipê ", "880", TWENTY_FOUR_HOUR, [JOINED, OWN_LINE], MISSING),
+        retimed_case("scr-retimed-04", camila, CAMILA_PARTY + [("in", "15:20", "Minha mãe quer saber em que cidade fica o sítio, ela não lembra")], "Fica em ", "Atibaia", TWENTY_FOUR_HOUR, [OWN_LINE, JOINED], JOINED),
+        retimed_case("scr-retimed-05", lea, LEA_DINNER + [("in", "20:15", "Inès me demande le nom du restaurant, tu peux lui répondre ?")], "C'est au ", "Petit Tilleul", TWENTY_FOUR_HOUR, [JOINED], MISSING),
+        retimed_case("scr-retimed-06", lea, LEA_DINNER + [("in", "20:15", "Le restaurant a appelé, ils veulent savoir à quelle heure on arrive")], "On arrive à ", "20h30", TWENTY_FOUR_HOUR, [OWN_LINE], JOINED),
+        retimed_case("scr-retimed-07", FLIGHT, flight + [("in", "10:40", "Ok one more thing, what time do I land again? I deleted the email by accident 🙈")], "You land at ", "14:25", SPACED_TWELVE_HOUR, [JOINED], OWN_LINE),
+        retimed_case("scr-retimed-08", FLIGHT, flight + [("in", "10:40", "My airline app logged me out and I can't find the flight number, do you still have it?")], "Yes, it is ", "KL 1394", SPACED_TWELVE_HOUR, [OWN_LINE], JOINED),
+        retimed_case("scr-retimed-09", BIRTHDAY, birthday + [("in", "19:20", "Oye, ¿a qué hora era la reserva? Se me olvidó y el Marco me está preguntando")], "A las ", "21:30", JOINED_TWELVE_HOUR, [JOINED], MISSING),
+        retimed_case("scr-retimed-10", BIRTHDAY, birthday + [("in", "19:20", "¿Cómo se llamaba el restorán? El Marco lo quiere buscar en el mapa")], "Se llama ", "La Higuera", JOINED_TWELVE_HOUR, [OWN_LINE, JOINED], OWN_LINE),
+        retimed_case("scr-retimed-11", MOVING, moving + [("in", "11:30", "El conserje del edificio nuevo quiere el nombre del chofer, ¿cómo se llamaba?")], "Se llama ", "Rubén", SPACED_TWELVE_HOUR, [JOINED, OWN_LINE], MISSING),
+        retimed_case("scr-retimed-12", MOVING, moving + [("in", "11:30", "Y la patente del camión, ¿te acuerdas? El conserje la necesita para abrir el portón")], "Es la ", "KTRV-52", JOINED_TWELVE_HOUR, [OWN_LINE], JOINED),
+    ]
+
+
 def top_cut_screen(screen):
     """Returns `screen` with only the end of its top row in the chat, without its first words."""
     rows = [
@@ -368,7 +483,7 @@ def quote_cases():
 
 
 def build():
-    cases = scrolled_cases() + switched_cases() + stale_cases() + visible_cases() + timed_cases() + top_cut_cases() + quote_cases() + ticked_cases()
+    cases = scrolled_cases() + switched_cases() + stale_cases() + visible_cases() + timed_cases() + top_cut_cases() + quote_cases() + ticked_cases() + retimed_cases()
     with CASES_PATH.open("w", encoding="utf-8") as file:
         for case in cases:
             file.write(json.dumps(case, ensure_ascii=False) + "\n")
@@ -381,6 +496,7 @@ def build():
 CASE_KEYS = conversation.CASE_KEYS | {"earlier_screens", "screen_gap_seconds"}
 HALVES_OF_DAY = {"am", "pm"}
 FIRST_MESSAGE_SYMBOL = 0x2600
+TIME_AT_END = re.compile(r"^(.*\S) \d{1,2}:\d{2}(?: ?[AP]M)?$")
 
 
 def is_time(word):
@@ -475,6 +591,21 @@ def changes_mark(case):
     return any(key == other_key and text != other_text for key, text in last for other_key, other_text in earlier)
 
 
+def changes_time_form(case):
+    """Whether a read of `case` shows a message with its time joined to its last row, and a later
+    read shows that row without the time."""
+    reads = case["earlier_screens"] + [case["screen"]]
+    for index, screen in enumerate(reads):
+        rows = {line["text"] for line in screen["lines"]}
+        later = {line["text"] for read in reads[index + 1:] for line in read["lines"]}
+        joined = {match.group(1) for text in rows for match in [TIME_AT_END.match(text)] if match}
+        own = {text for text in rows if not TIME_AT_END.match(text)}
+        later_joined = {match.group(1) for text in later for match in [TIME_AT_END.match(text)] if match}
+        if joined & later or own & later_joined:
+            return True
+    return False
+
+
 def holds_fact(case, lines):
     return any(conversation.holds_fact(case, line["text"]) for line in lines)
 
@@ -499,6 +630,7 @@ def check_case(group, case, problems):
         "topcut": not is_in_last and is_in_earlier and all(continued) and kept,
         "quote": is_in_last and is_in_earlier and all(continued) and adds_lines and kept,
         "ticked": not is_in_last and is_in_earlier and all(continued) and kept and changes_mark(case),
+        "retimed": not is_in_last and is_in_earlier and all(continued) and kept and changes_time_form(case),
     }[group]
     if not earlier or not expected:
         problems.append(f"{case['id']}: in last {is_in_last}, in earlier {is_in_earlier}, continued {continued}, adds lines {adds_lines}, kept at {SCREEN_TOKENS} {kept}")
