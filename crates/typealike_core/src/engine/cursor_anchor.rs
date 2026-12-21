@@ -65,11 +65,14 @@ pub(super) struct CursorLooks {
     look_count: usize,
 }
 
-/// The blocks that a look found, and how far the user typed at the look.
+/// The blocks that the look of a read found, how far the user typed at the look, and the cursor
+/// that the session found in them.
 #[derive(Debug)]
 struct LookedBlocks {
+    read: ScreenReadId,
     look: CursorLook,
     typed: TypedSpot,
+    cursor: Option<ScreenRect>,
 }
 
 /// The block cursor that a look found, and the frame of the field of that look.
@@ -175,17 +178,23 @@ impl TypedSpot {
 }
 
 impl CursorLooks {
-    /// Keeps `look`, a look after the user typed `typed`, in an app whose cursor has the size of
-    /// `cell`. A look that finds the cursor ([`CursorLooks::cursor_of`]) on another row moves the
-    /// anchor to that cursor. On the row of the anchor, the anchor stays, so that the mirror does
-    /// not move sideways while the user types. A look without pixels counts as a look that found
-    /// no block. Returns the cursor that the look found.
+    /// Keeps `look`, the look of `read` after the user typed up to `spot`, in an app whose cursor
+    /// has the size of `cell`. A look that finds the cursor ([`CursorLooks::cursor_of`]) on another
+    /// row moves the anchor to that cursor. On the row of the anchor, the anchor stays, so that the
+    /// mirror does not move sideways while the user types. A look without pixels counts as a look
+    /// that found no block. Returns the cursor that the look found. The look of the read whose look
+    /// it kept last, which the platform can give before the text of the read and then with it,
+    /// counts once.
     fn keep(
         &mut self,
+        read: ScreenReadId,
         look: Option<&CursorLook>,
         spot: TypedSpot,
         cell: Option<CellSize>,
     ) -> Option<ScreenRect> {
+        if let Some(kept) = self.newest_blocks.as_ref().filter(|newest| newest.read == read) {
+            return kept.cursor;
+        }
         self.typed_at_look = Some(spot);
         self.look_count = self.look_count.saturating_add(1);
         let cursor = look.and_then(|look| {
@@ -196,8 +205,10 @@ impl CursorLooks {
         });
         if let Some(look) = look {
             self.newest_blocks = Some(LookedBlocks {
+                read,
                 look: look.clone(),
                 typed: spot,
+                cursor: cursor.map(|found| found.block),
             });
         }
         self.is_newest_found = cursor.is_some();
@@ -320,12 +331,12 @@ impl Engine {
     }
 
     /// Keeps the look at the cursor of `read` for the session, when `read` answers the look that
-    /// runs or the newest read of the screen. Returns whether the found block moved. The newest
-    /// read of the screen also ends a look that runs, because the platform answers only the
-    /// newest of the reads that wait together. The read of the screen of the session also gives
-    /// the session the text before the cursor on the input line ([`take_input_line_text`]). A look
-    /// with exactly one block also gives its size to the cell of the app ([`CursorCells`]), also
-    /// without a session.
+    /// runs or the newest read of the screen, also when `read` gives the look before its text.
+    /// Returns whether the found block moved. The newest read of the screen also ends a look that
+    /// runs, because the platform answers only the newest of the reads that wait together. The
+    /// read of the screen of the session also gives the session the text before the cursor on the
+    /// input line ([`take_input_line_text`]). A look with exactly one block also gives its size to
+    /// the cell of the app ([`CursorCells`]), also without a session.
     pub(crate) fn on_cursor_look(&mut self, read: &ScreenRead) -> bool {
         let is_newest_read = self.screen_reads.is_newest_reading(read.id);
         if is_newest_read || self.is_cursor_look(read.id) {
@@ -346,7 +357,7 @@ impl Engine {
             return false;
         }
         let found_before = looks.found;
-        let cursor = looks.keep(read.cursor.as_ref(), spot, cell);
+        let cursor = looks.keep(read.id, read.cursor.as_ref(), spot, cell);
         let is_moved = looks.found != found_before;
         if let Some(cursor) = cursor {
             take_input_line_text(session, read, cursor);
@@ -473,23 +484,28 @@ mod tests {
         }
     }
 
+    /// Returns the looks of a session that kept each look of `looks`, with how far the user typed
+    /// at that look, as the look of a read of its own.
+    fn looks_after(looks: &[(CursorLook, &str)]) -> CursorLooks {
+        let mut cursor_looks = CursorLooks::default();
+        let mut read = ScreenReadId::default();
+        for (look, typed) in looks {
+            read = read.next();
+            cursor_looks.keep(read, Some(look), TypedSpot::of(typed), None);
+        }
+        cursor_looks
+    }
+
     /// Returns the frame of the anchor in `field` after each look of `looks`, with how far the
     /// user typed at that look.
     fn anchor_after(looks: &[(CursorLook, &str)], field: ScreenRect) -> Option<ScreenRect> {
-        let mut cursor_looks = CursorLooks::default();
-        for (look, typed) in looks {
-            cursor_looks.keep(Some(look), TypedSpot::of(typed), None);
-        }
-        cursor_looks.anchor(field).map(|anchor| anchor.frame)
+        looks_after(looks).anchor(field).map(|anchor| anchor.frame)
     }
 
     /// Returns whether a look is due after each `typed` of `typed_now`, after each look of
     /// `looks`, with how far the user typed at that look.
     fn is_due_after<const N: usize>(looks: &[(CursorLook, &str)], typed_now: [&str; N]) -> [bool; N] {
-        let mut cursor_looks = CursorLooks::default();
-        for (look, typed) in looks {
-            cursor_looks.keep(Some(look), TypedSpot::of(typed), None);
-        }
+        let cursor_looks = looks_after(looks);
         typed_now.map(|typed| cursor_looks.is_due(typed))
     }
 
@@ -519,6 +535,17 @@ mod tests {
     }
 
     #[test]
+    fn second_answer_of_the_same_read_counts_as_one_look() {
+        let mut cursor_looks = CursorLooks::default();
+        let read = ScreenReadId::default().next();
+        cursor_looks.keep(read, Some(&look_with_blocks(&[])), TypedSpot::of("D"), None);
+
+        cursor_looks.keep(read, Some(&look_with_blocks(&[])), TypedSpot::of("D"), None);
+
+        assert!(cursor_looks.is_due("De"));
+    }
+
+    #[test]
     fn kept_cursor_waits_for_twenty_typed_characters() {
         let looks = [
             (look_with_only(CURSOR), FIRST_KEY),
@@ -532,7 +559,12 @@ mod tests {
     /// cursor has the size of `cell`.
     fn first_look_anchor(look: &CursorLook, cell: ScreenRect) -> Option<ScreenRect> {
         let mut cursor_looks = CursorLooks::default();
-        cursor_looks.keep(Some(look), TypedSpot::of(FIRST_KEY), Some(CellSize::of(cell)));
+        cursor_looks.keep(
+            ScreenReadId::default(),
+            Some(look),
+            TypedSpot::of(FIRST_KEY),
+            Some(CellSize::of(cell)),
+        );
         cursor_looks.anchor(look.field).map(|anchor| anchor.frame)
     }
 
@@ -547,11 +579,18 @@ mod tests {
     fn block_that_moved_is_the_cursor_when_no_block_has_the_size_of_the_cell() {
         let mut cursor_looks = CursorLooks::default();
         let cell_of_another_font = Some(CellSize::of(rect(0, 0, 12, 26)));
+        let first_read = ScreenReadId::default();
         let first_look = look_in(FIELD, &[CURSOR]);
-        cursor_looks.keep(Some(&first_look), TypedSpot::of(FIRST_KEY), cell_of_another_font);
+        cursor_looks.keep(
+            first_read,
+            Some(&first_look),
+            TypedSpot::of(FIRST_KEY),
+            cell_of_another_font,
+        );
 
         let look_after_typing = look_in(FIELD, &[CURSOR_AFTER_TYPING]);
         cursor_looks.keep(
+            first_read.next(),
             Some(&look_after_typing),
             TypedSpot::of(TYPED),
             cell_of_another_font,

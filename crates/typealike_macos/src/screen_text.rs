@@ -14,8 +14,8 @@ use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{CFRetained, CGFloat, CGRect, Type};
 use typealike_core::controller::{Delivery, DeliverySink};
 use typealike_core::desktop::{
-    AppWindow, Confidence, ReadArea, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
-    ScreenText, TreeRead,
+    AppWindow, Confidence, CursorLook, ReadArea, ScreenLine, ScreenRead, ScreenReadId, ScreenRect,
+    ScreenSource, ScreenText, TreeRead,
 };
 use typealike_core::diagnostics::Operation;
 
@@ -142,7 +142,8 @@ fn answer_reads(requests: &mpsc::Receiver<ReaderRequest>, deliver: &DeliverySink
             let answer = clock.time(Operation::ScreenRead, || {
                 autoreleasepool(|_| match request.target {
                     ReadTarget::FocusedField { source, process } => {
-                        answer_field_read(request.read, source, process, waited, &mut ocr)
+                        let target = FieldTarget { source, process };
+                        answer_field_read(request.read, target, waited, &mut ocr, deliver)
                     }
                     ReadTarget::AppWindow { window, process } => {
                         answer_app_window_read(request.read, &window, process, waited, &mut ocr)
@@ -168,23 +169,39 @@ fn newest_of_each_target(
         .chain(window_reads.into_iter().last())
 }
 
-/// Answers the read `read` of the focused field of the app of `process` from `source`, which
-/// waited `waited` in the queue.
-fn answer_field_read(
-    read: ScreenReadId,
+/// What a read of the focused field reads: the field of the app of `process`, from `source`.
+#[derive(Clone, Copy)]
+struct FieldTarget {
     source: ScreenSource,
     process: Option<i32>,
+}
+
+/// Answers the read `read` of `target`, which waited `waited` in the queue. An OCR read gives the
+/// look at the block cursor of its capture to `deliver` before Vision recognizes the text
+/// ([`Delivery::CursorLook`]).
+fn answer_field_read(
+    read: ScreenReadId,
+    target: FieldTarget,
     waited: Duration,
     ocr: &mut Ocr,
+    deliver: &DeliverySink,
 ) -> ScreenRead {
+    let FieldTarget { source, process } = target;
     let started = Instant::now();
     #[cfg(feature = "suggestion-log")]
     let _read =
         tracing::info_span!(target: typealike_core::SUGGESTION_LOG_TARGET, "screen read", read = ?read)
             .entered();
+    let deliver_cursor = |look: &CursorLook| {
+        tracing::debug!(?read, duration = ?started.elapsed(), "cursor look answered before the text");
+        deliver(Delivery::CursorLook {
+            read,
+            look: look.clone(),
+        });
+    };
     let (text, cursor) = process.map_or((None, None), |process| match source {
         ScreenSource::Accessibility(tree) => (read_screen_text(process, tree.area), None),
-        ScreenSource::Ocr(ocr_read) => ocr.read(process, ocr_read),
+        ScreenSource::Ocr(ocr_read) => ocr.read(process, ocr_read, deliver_cursor),
         ScreenSource::Cursor => (None, ocr::look_at_cursor(process)),
     });
     tracing::debug!(

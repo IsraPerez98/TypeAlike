@@ -87,6 +87,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The OCR keeps the lines of its last read, and reads again only when the pixels of the band change (`pixels_hash`). The pixels of the field do not count, so that typing does not start a new OCR.
 - In a field that shows its text only on the screen, the OCR reads the text of the field, so its pixels count. Thus a new answer in a terminal starts a new OCR.
 - In a field that shows its text only on the screen and gives no caret, the OCR read also looks for the block cursor in its capture (`cursor_look`, `docs/core/ghost-text.md`). A look without OCR (`look_at_cursor`) captures only the band around the field.
+  - The OCR read gives that look to core right after the capture, before Vision reads the text (`Delivery::CursorLook`). Then the answer of the read gives the same look with the text.
   - The look takes one pixel for each point of the field: the top left pixel of the point (`field_pixels`). It reads the order of the color bytes from the alpha and the byte order of the image (`ChannelOffsets`).
   - The pixels and the search for the blocks took about 14 ms for each capture of a Herdr window of 1512 x 882 pt in a release build, on the queue of the screen reads.
 - The OCR reads at the accurate level of Vision, because the fast level reads only 6 languages (`recognize`, `docs/core/prompt.md`, "Level of the OCR").
@@ -102,7 +103,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - TypeAlike tells core the end of the warm-up (`Delivery::OcrWarmUpEnded`) when the helper is ready or stops, and at the latest after 2 min (`HUNG_LIMIT`), also when the helper hangs. Each later helper also tells it, and core ignores it.
 - When a recognition runs past its deadline, the read answers without lines (`PastDeadline`), and `Recovery` (`ocr/recovery.rs`) decides what happens next:
   - The helper keeps the recognition, because it can wait for a load of a model. The first load of a new program took up to 53 s, and a second load after the warm-up took 31 to 42 s.
-  - Until the late recognition ends, each read answers without lines at once (`Busy`). A capture and a look at the block cursor still run. When the late recognition gives lines, its answer ends the wait between two starts.
+  - Until the late recognition ends, each read answers without lines at once (`Busy`). A capture and a look at the block cursor still run, and the look still goes to core before the answer. When the late recognition gives lines, its answer ends the wait between two starts.
   - When the late recognition runs for 2 min (`HUNG_LIMIT`), TypeAlike kills the helper at the next read.
 - TypeAlike starts a new helper at the next read after a kill, after 3 failed recognitions in a row (`FAILURES_BEFORE_RESTART`), and after the helper stopped by itself. During failures, each read still tries Vision, because a failure takes only about 12 ms and only an answer shows that Vision works again.
 - Between two starts without an answer of Vision, TypeAlike waits at least 1 min. The wait doubles with each start, up to 30 min. Without a helper, each read answers without lines at once (`WorkerStopped`). An answer of Vision ends the wait and the count of failures.
@@ -382,6 +383,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - `span` names the completion of the newest suggestion event with text (`docs/llm.md`): a part of a completion, or a completion with text or a fix. The empty answer of a prompt that core only prepares can come while an earlier ghost text shows, so it does not count. The delivery to the main thread keeps the span of the worker thread that sent the event.
     - `key_to_ghost_ms` is the time from the last key down to the first draw after it that shows. A draw that shows nothing keeps the key for the next draw.
     - `screen_read` is the id of the newest screen read that macOS gave to core before the draw. Core drops a read that is not the newest that it started, and a session keeps the screen text that it got first. Thus the prompt can use an earlier read.
+      - The look at the cursor that a read gives before its text also counts (`Delivery::CursorLook`). Thus a draw at the cursor of that look names its read, also before the `read the screen` record of the read.
   - `redrew the ghost text` and `redrew a fix`: the text of each redraw of a ghost text that stays after the keys (`redraw_ghost`), with the part that the user typed or Tab took (`taken_part`), drawn clear. Each record comes after the draw:
     - `drawn` and `span` are as in `showed the ghost text`.
     - `key_to_redraw_ms` is the time from the last key down to the redraw. A redraw does not end the wait of `key_to_ghost_ms`, so that value stays the time to the first draw of `showed the ghost text`.

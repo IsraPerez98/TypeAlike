@@ -28,9 +28,9 @@ use crate::app::{
     TrayOutcome, TrayView,
 };
 use crate::desktop::{
-    AfterCaret, CopiedText, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, LinesBelow,
-    OcrAvailability, OcrStart, Permission, PermissionState, ScreenRead, ScreenReadId, ScreenRect, ScreenText,
-    Surroundings, Timestamp,
+    AfterCaret, CopiedText, CursorLook, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity,
+    LinesBelow, OcrAvailability, OcrStart, Permission, PermissionState, ScreenRead, ScreenReadId, ScreenRect,
+    ScreenText, Surroundings, Timestamp,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{AfterAccept, NoGhostReason, Reaction};
@@ -876,6 +876,7 @@ impl Controller {
             Delivery::Suggestion(event) => self.on_suggestion_event(event, shell),
             Delivery::Recommendation(event) => self.on_recommendation_event(&event, shell),
             Delivery::Screen(read) => self.on_screen_read(read, shell),
+            Delivery::CursorLook { read, look } => self.on_cursor_before_text(read, look, shell),
             Delivery::OcrWarmUpEnded => self.app.on_ocr_warm_up_end(),
             Delivery::Release(release) => {
                 if let Err(ReleaseReadFailed::RateLimited { resets_in }) = release {
@@ -1552,6 +1553,23 @@ impl Controller {
             let work = self.app.on_screen_read(read, &*shell);
             self.do_settled_work(work, shell);
         }
+        self.render_at_moved_anchor(is_anchor_moved, shell);
+    }
+
+    /// Gives `look`, the look at the cursor of the read `read`, to the session before the text of
+    /// the read comes. The read still runs.
+    fn on_cursor_before_text(&mut self, read: ScreenReadId, look: CursorLook, shell: &mut dyn Shell) {
+        let is_anchor_moved = self.app.on_cursor_look(&ScreenRead {
+            id: read,
+            text: None,
+            cursor: Some(look),
+        });
+        self.render_at_moved_anchor(is_anchor_moved, shell);
+    }
+
+    /// Shows the shown ghost text again at the anchor of the mirror when `is_anchor_moved`. A ghost
+    /// text that waits for the caret shows there when the caret settles.
+    fn render_at_moved_anchor(&mut self, is_anchor_moved: bool, shell: &mut dyn Shell) {
         if is_anchor_moved && shell.is_ghost_shown() && !self.caret_wait.is_timer_pending() {
             self.render_waiting_ghost(shell);
         }

@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use crate::desktop::{EnergySaver, FullScreenActivity, GameActivity, ScreenRead};
+use crate::desktop::{CursorLook, EnergySaver, FullScreenActivity, GameActivity, ScreenRead, ScreenReadId};
 use crate::history::{HistoryEntry, WritingHistory};
 use crate::hub::{HubEvent, ModelHub};
 use crate::inference::{Backend, InferenceEvent, ModelRunner};
@@ -65,6 +65,16 @@ pub enum Delivery {
     Recommendation(InferenceEvent),
     /// The answer to a read of the screen that [`Shell::read_screen`](super::Shell::read_screen) started.
     Screen(ScreenRead),
+    /// The look at the block cursor of the read of the screen `read`, before the text of that read.
+    /// The answer of the read ([`Delivery::Screen`]) holds the same look. A platform gives it when
+    /// its read finds the cursor much sooner than the text, so that the mirror moves to the cursor
+    /// sooner.
+    CursorLook {
+        /// The read that runs.
+        read: ScreenReadId,
+        /// The blocks that the capture of the read found.
+        look: CursorLook,
+    },
     /// The end of the warm-up of the OCR that [`Shell::warm_up_ocr`](super::Shell::warm_up_ocr)
     /// started, also when it failed.
     OcrWarmUpEnded,

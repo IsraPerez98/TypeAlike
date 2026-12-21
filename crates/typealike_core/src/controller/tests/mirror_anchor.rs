@@ -117,14 +117,34 @@ fn answer_read(
     );
 }
 
+/// Gives `harness` the look of `read` that found `blocks`, before the text of `read`.
+fn answer_cursor_before_text(harness: &mut Harness, read: ScreenReadId, blocks: Vec<ScreenRect>) {
+    harness.controller.on_delivery(
+        Delivery::CursorLook {
+            read,
+            look: CursorLook {
+                field: WINDOW,
+                blocks,
+            },
+        },
+        &mut harness.shell,
+    );
+}
+
+/// Types "D" in `harness`, and returns the read of the key, an OCR of the field.
+fn press_first_key(harness: &mut Harness) -> ScreenReadId {
+    harness.press(Key::Char('D'));
+    screen_reads(harness)
+        .into_iter()
+        .find(|(_, source)| matches!(source, ScreenSource::Ocr(_)))
+        .expect("the first key reads the field with the OCR")
+        .0
+}
+
 /// Types "D" in `harness`, and answers the read of the key, an OCR of the field, with `text` and a
 /// look that found `blocks`.
 fn answer_session_read(harness: &mut Harness, text: ScreenText, blocks: Option<Vec<ScreenRect>>) {
-    harness.press(Key::Char('D'));
-    let (ocr_read, _) = screen_reads(harness)
-        .into_iter()
-        .find(|(_, source)| matches!(source, ScreenSource::Ocr(_)))
-        .expect("the first key reads the field with the OCR");
+    let ocr_read = press_first_key(harness);
     answer_read(harness, ocr_read, Some(text), blocks);
 }
 
@@ -265,6 +285,125 @@ fn mirror_shows_below_the_cursor_that_the_session_read_finds() {
             kind: MirrorAnchorKind::Cursor,
         })
     );
+}
+
+const AT_THE_CURSOR: MirrorAnchor = MirrorAnchor {
+    frame: CURSOR,
+    kind: MirrorAnchorKind::Cursor,
+};
+
+#[test]
+fn ghost_at_the_bottom_edge_moves_to_the_cursor_that_the_session_read_finds_before_its_text() {
+    let mut harness = harness_in(terminal());
+    let read = press_first_key(&mut harness);
+    let anchor_before_the_look = shown_anchor(&mut harness);
+
+    answer_cursor_before_text(&mut harness, read, vec![CURSOR]);
+
+    assert_eq!(
+        [anchor_before_the_look, shown_mirror_anchor(&harness)],
+        [Some(BOTTOM_EDGE), Some(AT_THE_CURSOR)]
+    );
+}
+
+#[test]
+fn first_ghost_after_the_cursor_of_the_session_read_shows_at_the_cursor() {
+    let mut harness = harness_in(terminal());
+    let read = press_first_key(&mut harness);
+
+    answer_cursor_before_text(&mut harness, read, vec![CURSOR]);
+
+    assert_eq!(shown_anchor(&mut harness), Some(AT_THE_CURSOR));
+}
+
+#[test]
+fn cursor_before_the_text_asks_for_no_prompt() {
+    let mut harness = harness_in(terminal());
+    let read = press_first_key(&mut harness);
+    shown_anchor(&mut harness);
+    let requests_before_the_look = harness.requests();
+
+    answer_cursor_before_text(&mut harness, read, vec![CURSOR]);
+
+    assert_eq!(harness.requests(), requests_before_the_look);
+}
+
+#[test]
+fn cursor_before_the_text_keeps_the_cursor_of_the_session_read() {
+    let mut harness = harness_in(terminal());
+    let read = press_first_key(&mut harness);
+    answer_cursor_before_text(&mut harness, read, vec![CURSOR]);
+
+    answer_read(
+        &mut harness,
+        read,
+        Some(ScreenText::default()),
+        Some(vec![CURSOR]),
+    );
+
+    assert_eq!(shown_anchor(&mut harness), Some(AT_THE_CURSOR));
+}
+
+#[test]
+fn cursor_before_the_text_without_a_block_still_looks_again_at_the_next_key() {
+    let mut harness = harness_in(terminal());
+    let read = press_first_key(&mut harness);
+    answer_cursor_before_text(&mut harness, read, vec![]);
+    answer_read(&mut harness, read, Some(ScreenText::default()), Some(vec![]));
+    shown_anchor(&mut harness);
+
+    let looks = ["e", "p"].map(|key| answer_look_after_typing(&mut harness, key, vec![]));
+
+    assert_eq!(looks, [1, 0]);
+}
+
+#[test]
+fn cursor_before_the_text_of_an_ended_read_leaves_the_mirror_at_the_bottom_edge() {
+    let mut harness = harness_in(terminal());
+    let read = press_first_key(&mut harness);
+    harness.run_out_screen_read_deadline();
+
+    answer_cursor_before_text(&mut harness, read, vec![CURSOR]);
+
+    assert_eq!(shown_anchor(&mut harness), Some(BOTTOM_EDGE));
+}
+
+/// Types "D" in `harness`, gives it the look of the OCR read of the key that found [`CURSOR`]
+/// before the text of the read when `is_cursor_first`, then answers that read with `text` and the
+/// same look. Returns the prompt of the newest request.
+fn prompt_after_a_read_with_the_cursor_first(
+    harness: &mut Harness,
+    text: ScreenText,
+    is_cursor_first: bool,
+) -> String {
+    let read = press_first_key(harness);
+    if is_cursor_first {
+        answer_cursor_before_text(harness, read, vec![CURSOR]);
+    }
+    answer_read(harness, read, Some(text), Some(vec![CURSOR]));
+    match harness.last_request() {
+        Some(InferenceRequest::Complete { prompt, .. }) => prompt.0,
+        request => panic!("the read asks for a completion again: {request:?}"),
+    }
+}
+
+#[test]
+fn cursor_before_the_text_gives_the_same_prompt_as_the_cursor_with_the_text() {
+    let screens = [
+        window_with_panes(),
+        pane_with_a_status_line(),
+        screen_with_an_input_line(),
+    ];
+
+    let is_same_prompt = screens.map(|screen| {
+        let [with_the_text, before_the_text] = [false, true].map(|is_cursor_first| {
+            let mut harness = harness_in(terminal());
+            prompt_after_a_read_with_the_cursor_first(&mut harness, screen.clone(), is_cursor_first)
+        });
+        with_the_text == before_the_text
+    });
+
+    assert_eq!(is_same_prompt, [true, true, true]);
 }
 
 #[test]
@@ -534,9 +673,9 @@ fn found_cursor_puts_the_lines_under_its_row_below_the_field() {
     assert_eq!(below, [false, true]);
 }
 
-#[test]
-fn session_read_starts_the_typed_text_with_the_text_before_the_cursor() {
-    let mut harness = harness_in(terminal());
+/// The lines of [`pane_with_a_status_line`] with the words "ask Owen to" on the input line before
+/// [`CURSOR`].
+fn screen_with_an_input_line() -> ScreenText {
     let input_line = ScreenLine {
         text: "❯ ask Owen to".to_owned(),
         frame: ScreenRect {
@@ -550,8 +689,14 @@ fn session_read_starts_the_typed_text_with_the_text_before_the_cursor() {
     let mut screen = pane_with_a_status_line();
     screen.lines.retain(|line| line.text != INPUT_MARK);
     screen.lines.push(input_line);
+    screen
+}
 
-    let prompt = prompt_after_a_session_read(&mut harness, screen, Some(vec![CURSOR]));
+#[test]
+fn session_read_starts_the_typed_text_with_the_text_before_the_cursor() {
+    let mut harness = harness_in(terminal());
+
+    let prompt = prompt_after_a_session_read(&mut harness, screen_with_an_input_line(), Some(vec![CURSOR]));
 
     assert!(prompt.ends_with("ask Owen to D"), "{prompt}");
 }

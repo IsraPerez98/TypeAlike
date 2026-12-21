@@ -149,13 +149,16 @@ impl Default for ShellRecords {
 
 impl ShellRecords {
     /// Notes `delivery` before the shell gives it to core. `span` is the span of the thread that
-    /// sent it, which for a suggestion event names its completion. Only an event with text names
+    /// sent it, which for a suggestion event names its completion. The look at the cursor of a read
+    /// before its text also names that read. Only an event with text names
     /// the completion of the ghost text: the empty answer of a prompt that core only prepares can
     /// come while an earlier ghost text shows.
     pub(crate) fn note_delivery(&mut self, delivery: &Delivery, span: Span) {
         match delivery {
             Delivery::Suggestion(event) if gives_text(event) => self.completion = span,
-            Delivery::Screen(read) => self.screen_read = Some(read.id),
+            Delivery::Screen(ScreenRead { id: read, .. }) | Delivery::CursorLook { read, .. } => {
+                self.screen_read = Some(*read);
+            }
             _ => {}
         }
     }
@@ -312,6 +315,7 @@ impl ShellRecords {
 #[cfg(test)]
 mod tests {
     use typealike_core::controller::GhostPlacement;
+    use typealike_core::desktop::{CursorLook, ScreenRect};
     use typealike_core::inference::{Completion, InferenceError, LogProbability, TokenCount};
 
     use super::*;
@@ -353,6 +357,22 @@ mod tests {
 
         records.note_delivery(&screen, Span::none());
         records.note_delivery(&suggestion, Span::none());
+
+        assert_eq!(records.screen_read, Some(ScreenReadId::default()));
+    }
+
+    #[test]
+    fn records_name_the_read_whose_cursor_core_got_before_its_text() {
+        let mut records = ShellRecords::default();
+        let cursor = Delivery::CursorLook {
+            read: ScreenReadId::default(),
+            look: CursorLook {
+                field: ScreenRect::default(),
+                blocks: Vec::new(),
+            },
+        };
+
+        records.note_delivery(&cursor, Span::none());
 
         assert_eq!(records.screen_read, Some(ScreenReadId::default()));
     }

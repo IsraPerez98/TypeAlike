@@ -186,8 +186,14 @@ impl Ocr {
     /// of `ocr` in its window. `None` for a password field, or when the
     /// capture or the OCR fails.
     /// A field that shows its text only on the screen and gives no caret also gets the look at its
-    /// block cursor in the same capture.
-    pub(crate) fn read(&mut self, process: i32, ocr: OcrRead) -> (Option<ScreenText>, Option<CursorLook>) {
+    /// block cursor in the same capture. That look also goes to `found_cursor` before Vision
+    /// recognizes the text, which takes about 200 ms more.
+    pub(crate) fn read(
+        &mut self,
+        process: i32,
+        ocr: OcrRead,
+        found_cursor: impl FnOnce(&CursorLook),
+    ) -> (Option<ScreenText>, Option<CursorLook>) {
         let Some(field) = focus::focused_field(process) else {
             return (None, None);
         };
@@ -197,6 +203,9 @@ impl Ocr {
         let capture = capture_band(process, field_window);
         run.capture = Some(started.elapsed());
         let cursor = capture.as_ref().and_then(|capture| cursor_look(capture, &field));
+        if let Some(look) = &cursor {
+            found_cursor(look);
+        }
         let typing_area = (!field.shows_text_only_on_screen).then_some(field.frame);
         let text = capture.and_then(|capture| {
             let lines = self.recognize_capture(&capture, typing_area, &mut run)?;
