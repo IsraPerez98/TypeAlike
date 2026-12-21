@@ -128,6 +128,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 ## Fields
 
 - One event reads the focused field at most once (`AppKitShell::surroundings`). Core asks for the field up to 8 times in one event, and each read is many AX queries on the main thread. The next event reads the field again, and so does a call after `Shell::refresh_focus` or `Shell::wake_field_text` in the same event.
+  - The class of the focused field (`Desktop::field`) follows the same rule (`AppKitShell::field_class`). Core asks for it more than once in some events, as the first key of a session and the settle of the input.
   - In the log of one day, TypeAlike read the field 2.26 times for each key down, and 61 percent of the reads came within 15 ms of a read of the same field (about 26 s for each day on the main thread).
 - Chromium browsers and Electron apps build the AX tree of their web content only after an assistive app asks for it. When an app comes to the front, the focus tracker sets `AXEnhancedUserInterface` on a Chromium browser and `AXManualAccessibility` on any other app (`wake_web_accessibility`).
 - An Electron app that still starts answers that request with `CannotComplete`, and then it builds no tree. Thus the tracker asks again at each key and each settled input until the app answers (`FrontmostApp::is_web_content_asleep`). The request waits at most as long as the other AX queries (`bound_queries`).
@@ -139,6 +140,13 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - Each look at the caret also gives the frame of the focused field.
 - A look does not tell what follows the caret yet (`AfterCaret::Unknown`), so core uses the text that the session read at its start.
 - A field whose app does not answer the read of its subrole in time (0.1 s, `AXError::CannotComplete`) counts as a password field.
+- A focused element without text that holds a password field below it is an excluded field (`hides_password_field`, `Field::Excluded`). Without text means no text range and no `AXValue`.
+  - A sign-in dialog of macOS (`com.apple.SecurityAgent`) gives the focus to its `AXWindow` for some seconds before its `AXSecureTextField` gets it. Until then, the typed keys of a password could go into prompts.
+  - The password field can come into the tree after the window gets the focus. Thus the search runs at each classification of the field, not once for each window. A key before the password field comes into the tree still counts as a key in an open field.
+  - The search (`holds_password_field`, `window_tree`) uses the password rule of the screen text (`is_password_field`): breadth first, at most 64 elements, 8 levels and 20 ms, without the elements in a popover. It runs in the event tap, so it has a lower limit than the walk of `wake_field_text`.
+  - A search that stops at a limit finds no password field, so the element stays an open field. A password field below the 8 levels is not found either. The window of Herdr holds no password field, so it stays an open field.
+  - In a test on 2026-12-21, the first search of a window took 2 to 16 ms, and a later search of the same window took 0.2 to 7 ms. A search of 64 elements in the window of Chrome took 3 to 12 ms. A search of the window of Herdr read 6 elements in 0.2 to 2 ms.
+  - A field with a text range or a value needs no search, so the check adds no AX query there.
 - A focused control that takes no typed text gets no suggestions and no prompt (`is_focused_control`, `Field::Excluded`): a button, a check box, a link, a menu button, a menu item, an outline (a tree or a list of files), a pop-up button, a progress bar (`AXProgressIndicator`), a radio button, a row or a slider. Chromium gives some of them a text, as if they were fields. In the log of one day, these roles got about 300 prepared prompts in Chrome and Slack, and no Tab. Over two days, sliders got 84 prepared prompts and outlines 39, and no key.
   - In the log of one later day, a focused progress bar of Chrome got 4 prepared prompts, 10 screen reads and 3 OCR runs, and no request.
   - A cell is not such a control, because it can be the cell of a spreadsheet.

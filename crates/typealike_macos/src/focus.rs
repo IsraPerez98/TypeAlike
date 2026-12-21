@@ -14,9 +14,9 @@ use typealike_core::desktop::{Field, Surroundings};
 
 use crate::accessibility::{
     FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, MAIN_WINDOW_ATTRIBUTE, MINIMIZED_ATTRIBUTE,
-    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, WINDOW_ATTRIBUTE, bound_queries,
-    can_focused_element_hide_text, copy_bool, copy_element, copy_string, frame, is_focused_control, is_same,
-    is_search_field, is_secure_text, selected_range,
+    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ATTRIBUTE, bound_queries,
+    can_focused_element_hide_text, copy_attribute, copy_bool, copy_element, copy_string, frame,
+    is_focused_control, is_same, is_search_field, is_secure_text, selected_range,
 };
 pub(crate) use crate::focus::caret::{FontFace, TextStyle};
 use crate::focus::caret::{caret_bounds, is_terminal_input, terminal_screen_frame, text_style};
@@ -24,7 +24,7 @@ use crate::focus::surroundings::{
     WebPlace, field_labels, field_text, has_read_only_text_range, has_unreadable_text, web_place,
     window_title,
 };
-use crate::focus::window_tree::walk_window;
+use crate::focus::window_tree::{holds_password_field, walk_window};
 use crate::geometry::{Caret, intersection, is_finite_frame};
 
 const MANUAL_ACCESSIBILITY_ATTRIBUTE: &str = "AXManualAccessibility";
@@ -183,15 +183,15 @@ impl FocusTracker {
     }
 
     /// Classifies the focused control right now: excluded for ineligible apps, for a control that
-    /// can hide its text, for a control that takes no typed text, and for a text range that the
-    /// user cannot edit.
+    /// can hide its text, for a control that takes no typed text, for a text range that the user
+    /// cannot edit, and for an element without text that holds a password field.
     pub(crate) fn field(&self) -> Field {
         if self.is_frontmost_eligible()
             && !can_focused_element_hide_text(&self.system_wide)
             && !is_focused_control(&self.system_wide)
             && !self
                 .focused_element()
-                .is_some_and(|element| has_read_only_text_range(&element))
+                .is_some_and(|element| holds_no_typed_text(&element))
         {
             Field::Open
         } else {
@@ -233,6 +233,30 @@ impl FocusTracker {
         crate::suggestion_log::field(element.as_deref(), &surroundings, shows_text_only_on_screen);
         surroundings
     }
+}
+
+/// Whether the focused `element` takes no typed text because of what it holds: a text range that
+/// the user cannot edit, or no text and a password field below it ([`hides_password_field`]).
+fn holds_no_typed_text(element: &AXUIElement) -> bool {
+    let has_text_range = selected_range(element).is_some();
+    has_read_only_text_range(element, has_text_range)
+        || hides_password_field(
+            has_text_range,
+            || copy_attribute(element, VALUE_ATTRIBUTE).is_some(),
+            || holds_password_field(element),
+        )
+}
+
+/// Whether a focused element hides a password field: it holds no text, neither a text range
+/// (`has_text_range`) nor a value (`has_value`), and the search below it finds a password field
+/// (`holds_password_field`). A sign-in dialog of macOS gives the focus to its window before its
+/// password field shows in the tree. The reads run only for an element without a text range.
+fn hides_password_field(
+    has_text_range: bool,
+    has_value: impl FnOnce() -> bool,
+    holds_password_field: impl FnOnce() -> bool,
+) -> bool {
+    !has_text_range && !has_value() && holds_password_field()
 }
 
 /// Asks a Chromium or Electron app to build the accessibility tree of its web content, and returns
@@ -496,6 +520,27 @@ mod tests {
         let answers = elements.map(|(role, subrole)| is_dialog(role, subrole));
 
         assert_eq!(answers, [false; 4]);
+    }
+
+    #[test]
+    fn element_without_text_hides_the_password_field_below_it() {
+        assert!(hides_password_field(false, || false, || true));
+    }
+
+    #[test]
+    fn element_without_text_and_without_a_password_field_below_it_hides_none() {
+        assert!(!hides_password_field(false, || false, || false));
+    }
+
+    #[test]
+    fn element_with_a_text_range_or_a_value_hides_no_password_field_and_skips_the_search() {
+        let elements = [(true, false), (false, true)];
+
+        let answers = elements.map(|(has_text_range, has_value)| {
+            hides_password_field(has_text_range, || has_value, || unreachable!("no search"))
+        });
+
+        assert_eq!(answers, [false; 2]);
     }
 
     #[test]

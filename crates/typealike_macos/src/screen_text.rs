@@ -20,8 +20,8 @@ use typealike_core::desktop::{
 use typealike_core::diagnostics::Operation;
 
 use crate::accessibility::{
-    self, ROLE_ATTRIBUTE, SECURE_TEXT_FIELD_SUBROLE, SUBROLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ROLE,
-    children, is_same, parent,
+    self, ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ROLE, children, is_password_field,
+    is_same, parent,
 };
 use crate::focus::{self, FrontWindow, focused_field};
 use crate::geometry::screen_rect;
@@ -30,7 +30,6 @@ use crate::operation_clock::OperationClock;
 
 const STATIC_TEXT_ROLE: &str = "AXStaticText";
 const IMAGE_ROLE: &str = "AXImage";
-const TEXT_FIELD_ROLE: &str = "AXTextField";
 /// The source of the read of the tree of the window of an app without the focus.
 const WINDOW_TREE_READ: ScreenSource = ScreenSource::Accessibility(TreeRead {
     area: ReadArea::Window,
@@ -356,12 +355,6 @@ fn nearby_static_texts(mut walk: Walk, focused: &AXUIElement, window: &AXUIEleme
     walk
 }
 
-/// Whether an element with the role `role` hides its text, as a password field does. Only for a
-/// text field, the check reads the subrole (`subrole`).
-fn is_password_field(role: Option<&str>, subrole: impl FnOnce() -> Option<String>) -> bool {
-    role == Some(TEXT_FIELD_ROLE) && subrole().as_deref() == Some(SECURE_TEXT_FIELD_SUBROLE)
-}
-
 /// A walk through the elements of a window.
 struct Walk {
     visible: CGRect,
@@ -542,21 +535,6 @@ fn is_visible(frame: CGRect, visible: CGRect) -> bool {
 mod tests {
     use super::*;
     use crate::geometry::frame;
-
-    #[test]
-    fn only_a_text_field_with_the_secure_subrole_is_a_password_field() {
-        let elements = [
-            (Some(TEXT_FIELD_ROLE), Some(SECURE_TEXT_FIELD_SUBROLE)),
-            (Some(TEXT_FIELD_ROLE), Some("AXSearchField")),
-            (Some(TEXT_FIELD_ROLE), None),
-            (Some(STATIC_TEXT_ROLE), Some(SECURE_TEXT_FIELD_SUBROLE)),
-            (None, Some(SECURE_TEXT_FIELD_SUBROLE)),
-        ];
-
-        let answers = elements.map(|(role, subrole)| is_password_field(role, || subrole.map(str::to_owned)));
-
-        assert_eq!(answers, [true, false, false, false, false]);
-    }
 
     /// A read of the focused field of the app of `process`.
     fn field_read(process: i32) -> ScreenRequest {

@@ -115,6 +115,7 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
             caret: None,
             caret_text_style: OnceCell::new(),
             field_read: OnceCell::new(),
+            field_class: OnceCell::new(),
             field_frame: None,
             target,
             caret_timer: None,
@@ -213,6 +214,7 @@ fn with_runtime<Output>(action: impl FnOnce(&mut Runtime) -> Output) -> Option<O
     RUNTIME.with(|cell| {
         cell.try_borrow_mut().ok()?.as_mut().map(|runtime| {
             runtime.shell.field_read = OnceCell::new();
+            runtime.shell.field_class = OnceCell::new();
             action(runtime)
         })
     })
@@ -507,6 +509,9 @@ struct AppKitShell {
     /// The read of the focused field in the event that runs now. Core asks for it several times in
     /// one event, and each read costs many Accessibility queries.
     field_read: OnceCell<Surroundings>,
+    /// The class of the focused field in the event that runs now, for the same reason. A focused
+    /// element without text adds a search of the tree below it.
+    field_class: OnceCell<Field>,
     /// The frame of the focused field at the last look, when the field holds text.
     field_frame: Option<CGRect>,
     target: Retained<RuntimeTarget>,
@@ -612,7 +617,7 @@ impl AppKitShell {
 
 impl Desktop for AppKitShell {
     fn field(&self) -> Field {
-        self.focus.field()
+        *self.field_class.get_or_init(|| self.focus.field())
     }
 
     fn surroundings(&self) -> Surroundings {
@@ -656,6 +661,7 @@ impl Desktop for AppKitShell {
 impl Shell for AppKitShell {
     fn refresh_focus(&mut self) -> FocusChange {
         self.field_read = OnceCell::new();
+        self.field_class = OnceCell::new();
         self.focus.refresh()
     }
 
@@ -663,6 +669,7 @@ impl Shell for AppKitShell {
         self.clock
             .time(Operation::WindowWalk, || self.focus.wake_field_text());
         self.field_read = OnceCell::new();
+        self.field_class = OnceCell::new();
     }
 
     /// Reads the caret and the frame of the focused field through Accessibility, and keeps them

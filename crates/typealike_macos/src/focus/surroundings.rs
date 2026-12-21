@@ -157,11 +157,12 @@ fn field_text_by_selected_range(element: &AXUIElement) -> Option<FieldText> {
         .or_else(|| field_text_by_value(element, selection, text_length))
 }
 
-/// Whether `element` gives a text range that the user cannot edit, as the video player or the body
-/// of a web page. It takes no typed text, but Chromium gives it a range as if it were a field.
-pub(super) fn has_read_only_text_range(element: &AXUIElement) -> bool {
+/// Whether `element`, which gives a text range when `has_text_range`, gives a text range that the
+/// user cannot edit, as the video player or the body of a web page. It takes no typed text, but
+/// Chromium gives it a range as if it were a field.
+pub(super) fn has_read_only_text_range(element: &AXUIElement, has_text_range: bool) -> bool {
     is_read_only(
-        selected_range(element).is_some(),
+        has_text_range,
         || copy_string(element, ROLE_ATTRIBUTE),
         || is_settable(element, VALUE_ATTRIBUTE),
     )

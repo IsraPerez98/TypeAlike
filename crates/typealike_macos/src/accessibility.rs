@@ -19,7 +19,8 @@ pub(crate) const FOCUSED_WINDOW_ATTRIBUTE: &str = "AXFocusedWindow";
 pub(crate) const MAIN_WINDOW_ATTRIBUTE: &str = "AXMainWindow";
 pub(crate) const MINIMIZED_ATTRIBUTE: &str = "AXMinimized";
 pub(crate) const SUBROLE_ATTRIBUTE: &str = "AXSubrole";
-pub(crate) const SECURE_TEXT_FIELD_SUBROLE: &str = "AXSecureTextField";
+const SECURE_TEXT_FIELD_SUBROLE: &str = "AXSecureTextField";
+const TEXT_FIELD_ROLE: &str = "AXTextField";
 const SEARCH_FIELD_SUBROLE: &str = "AXSearchField";
 const SELECTED_TEXT_RANGE_ATTRIBUTE: &str = "AXSelectedTextRange";
 const STRING_FOR_RANGE_ATTRIBUTE: &str = "AXStringForRange";
@@ -87,6 +88,12 @@ pub(crate) fn bound_queries(element: &AXUIElement) {
 /// Whether `element` hides its text, as a password field does.
 pub(crate) fn is_secure_text(element: &AXUIElement) -> bool {
     copy_string(element, SUBROLE_ATTRIBUTE).is_some_and(|subrole| subrole == SECURE_TEXT_FIELD_SUBROLE)
+}
+
+/// Whether an element with the role `role` hides its text, as a password field does. Only for a
+/// text field, the check reads the subrole (`subrole`).
+pub(crate) fn is_password_field(role: Option<&str>, subrole: impl FnOnce() -> Option<String>) -> bool {
+    role == Some(TEXT_FIELD_ROLE) && subrole().as_deref() == Some(SECURE_TEXT_FIELD_SUBROLE)
 }
 
 /// Whether `element` is a search box, as a native search field or an HTML `<input type="search">` is.
@@ -356,6 +363,21 @@ mod tests {
         ];
 
         assert_eq!(reads.map(can_hide_text), [true; 2]);
+    }
+
+    #[test]
+    fn only_a_text_field_with_the_secure_subrole_is_a_password_field() {
+        let elements = [
+            (Some(TEXT_FIELD_ROLE), Some(SECURE_TEXT_FIELD_SUBROLE)),
+            (Some(TEXT_FIELD_ROLE), Some(SEARCH_FIELD_SUBROLE)),
+            (Some(TEXT_FIELD_ROLE), None),
+            (Some("AXStaticText"), Some(SECURE_TEXT_FIELD_SUBROLE)),
+            (None, Some(SECURE_TEXT_FIELD_SUBROLE)),
+        ];
+
+        let answers = elements.map(|(role, subrole)| is_password_field(role, || subrole.map(str::to_owned)));
+
+        assert_eq!(answers, [true, false, false, false, false]);
     }
 
     #[test]
