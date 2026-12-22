@@ -425,6 +425,102 @@ fn answer_that_changes_the_prompt_of_a_running_suggestion_asks_for_it_again() {
     assert_eq!(work, Some(suggestion_below("Dinner at 7?", "H")));
 }
 
+/// An answer with `status` in the header of a chat, and the same message just above the field.
+fn answer_with_status(read: ScreenReadId, status: &str) -> ScreenRead {
+    let mut answer = answer_with(read, "Dinner at 7?");
+    if let Some(text) = &mut answer.text {
+        text.lines.insert(
+            0,
+            ScreenLine {
+                text: status.to_owned(),
+                confidence: Confidence::CERTAIN,
+                frame: ScreenRect {
+                    left: 0,
+                    top: 20,
+                    right: 500,
+                    bottom: 40,
+                },
+            },
+        );
+    }
+    answer
+}
+
+/// The preparation of the prompt after `text_before` in the mail field, below `status` and the
+/// message of [`answer_with_status`].
+fn preparation_below_status(status: &str, text_before: &str) -> SettledWork {
+    let above = format!("Above the field on my screen:\n{status}\nDinner at 7?");
+    SettledWork::Prepare(preparation_request(
+        &[
+            "Where I am typing: Format: email",
+            &above,
+            "The last line above the field on my screen:\nDinner at 7?",
+        ],
+        text_before,
+    ))
+}
+
+/// Returns an app where the user typed `H` below "Ana, last seen today", and then the read of the
+/// session found "Ana, online" there.
+fn app_with_waiting_status() -> App {
+    let mut app = app_preparing_on_focus();
+    let stored = screen_read(&mut app);
+    app.on_screen_read(answer_with_status(stored, "Ana, last seen today"), &MAIL);
+    app.on_completion(completion(""));
+    app.on_key(Key::Char('H'), Press::First, &MAIL);
+    let read = session_read(&mut app);
+    app.on_screen_read(answer_with_status(read, "Ana, online"), &MAIL);
+    app
+}
+
+#[test]
+fn settle_prepares_the_prompt_with_the_few_new_words_and_keeps_the_shown_suggestion() {
+    let mut app = app_with_waiting_status();
+    app.on_completion(completion("ello"));
+
+    let work = app.on_input_settled(&MAIL);
+    app.on_completion(completion(""));
+    let next_key = app.on_key(Key::Char('e'), Press::First, &MAIL);
+
+    assert_eq!(
+        (work, next_key),
+        (
+            Some(preparation_below_status("Ana, online", "H")),
+            Reaction::Show("llo".to_owned())
+        )
+    );
+}
+
+#[test]
+fn few_new_words_wait_for_the_settle_after_the_running_suggestion() {
+    let mut app = app_with_waiting_status();
+
+    let during = app.on_input_settled(&MAIL);
+    app.on_completion(completion("ello"));
+    let after = app.on_input_settled(&MAIL);
+
+    assert_eq!(
+        (during, after),
+        (None, Some(preparation_below_status("Ana, online", "H")))
+    );
+}
+
+#[test]
+fn few_new_words_after_the_settle_change_the_prompt_at_once() {
+    let mut app = app_preparing_on_focus();
+    let stored = screen_read(&mut app);
+    app.on_screen_read(answer_with_status(stored, "Ana, last seen today"), &MAIL);
+    app.on_completion(completion(""));
+    app.on_key(Key::Char('H'), Press::First, &MAIL);
+    app.on_completion(completion(""));
+    let read = session_read(&mut app);
+    app.on_input_settled(&MAIL);
+
+    let work = app.on_screen_read(answer_with_status(read, "Ana, online"), &MAIL);
+
+    assert_eq!(work, Some(preparation_below_status("Ana, online", "H")));
+}
+
 #[test]
 fn answer_that_changes_the_prompt_of_a_shown_suggestion_asks_for_it_again() {
     let mut app = app_preparing_on_first_key();

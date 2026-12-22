@@ -48,6 +48,13 @@ pub use reaction::{AfterAccept, Reaction, WordFix};
 pub use suggestion::HidingRule;
 pub(crate) use suggestion::split_next_part;
 
+/// Whether the user pressed a key since the input settled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InputPace {
+    Typing,
+    Settled,
+}
+
 /// Tracks the text at the caret and the model's suggestion for it.
 pub(crate) struct Engine {
     session: Option<Session>,
@@ -107,6 +114,7 @@ pub(crate) struct Engine {
     /// Whether the text before the caret changed after the last suggestion, so that the input
     /// settle asks for one: the OS repeated a held key, or a read of the field changed the text.
     is_suggestion_due: bool,
+    input_pace: InputPace,
     /// The last key that the user pressed. After a dead key, its accent waits in the app for the
     /// next key.
     last_key: Option<Key>,
@@ -154,6 +162,7 @@ impl Default for Engine {
             dictionary: None,
             is_field_paused: false,
             is_suggestion_due: false,
+            input_pace: InputPace::Settled,
             last_key: None,
             hiding_rule: None,
             no_ghost_reason: None,
@@ -213,6 +222,7 @@ impl Engine {
     /// [`suggest_when_due`](Self::suggest_when_due). A dead key keeps the ghost text, and the key
     /// after it goes to the accent in the app: Tab and Escape then do not act on the ghost text.
     pub(crate) fn on_key(&mut self, key: Key, press: Press, desktop: &dyn Desktop) -> Reaction {
+        self.input_pace = InputPace::Typing;
         let is_after_dead_key = self.last_key.replace(key) == Some(Key::Dead);
         if let Some(session) = &mut self.session {
             session.has_untouched_request = false;
@@ -332,6 +342,11 @@ impl Engine {
     #[must_use]
     pub(crate) fn shows_running_part(&self) -> bool {
         matches!(&self.offer, Offer::Growing { shown, .. } if !shown.is_empty())
+    }
+
+    /// Notes that the input settled, so that a preface with few new words waits no more.
+    pub(crate) fn end_typing(&mut self) {
+        self.input_pace = InputPace::Settled;
     }
 
     /// Whether a suggestion runs or shows, and the user pressed no key after its request.

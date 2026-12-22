@@ -135,6 +135,15 @@ impl InputLineText {
     }
 }
 
+/// Whether the session uses the preface with its newest screen text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NewestPreface {
+    InUse,
+    /// The screen text came with few new words while the user typed, so the session takes its
+    /// preface when the input settles.
+    WaitsForSettle,
+}
+
 /// The typing in one place: what the model reads before the text, and the text before the caret.
 /// It starts at the first key after a reset, when the key has not reached the app yet, or at a
 /// preparation.
@@ -158,6 +167,7 @@ pub(super) struct Session {
     /// stored text of a read before the session, if any. After it, the session starts no other
     /// read, so that the start of its prompt changes at most one time.
     pub(super) has_screen_read: bool,
+    pub(super) newest_preface: NewestPreface,
     /// The texts at Enter, while the session waits for the read of its field after Enter.
     pub(super) enter_wait: Option<EnterWait>,
     /// The suggestions that the ghost text showed in the session, which a backspace or a retype
@@ -219,6 +229,7 @@ impl Session {
             field: SessionField::of(surroundings),
             has_accepted: false,
             has_screen_read: false,
+            newest_preface: NewestPreface::InUse,
             enter_wait: None,
             shown_suggestions: ShownSuggestions::default(),
             started_at,

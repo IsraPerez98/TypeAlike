@@ -4,6 +4,7 @@
 //! text as the writing of one person and not as a task about a user. It goes from the part that
 //! changes least to the part that changes most.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::desktop::{ScreenText, Surroundings};
@@ -78,6 +79,9 @@ pub(crate) const PLACE_PART_SEPARATOR: &str = "; ";
 /// The most estimated tokens of the preface. The text before the caret can use the rest of the
 /// context, so a long preface never pushes it out.
 const PREFACE_TOKENS: TokenCount = TokenCount(2000);
+/// The most estimated tokens of new words, about 3 words, that can wait for a pause of the user. A
+/// new prompt while the user types delays the next suggestions by the decode of the prompt.
+const FEW_NEW_TOKENS: TokenCount = TokenCount(6);
 const NOTES_TOKENS: TokenCount = TokenCount(300);
 const NAME_TOKENS: TokenCount = TokenCount(20);
 const WINDOW_TITLE_TOKENS: TokenCount = TokenCount(40);
@@ -200,6 +204,10 @@ pub(crate) struct Preface {
     /// The screen of the previous app that the preface got. Each new preface of the session gets
     /// it again, so that this part of the prompt stays the same for the whole session.
     pub(crate) previous_screen: Option<PreviousScreen>,
+    /// The last line above the field that the preface shows on its own.
+    last_line_above: Option<String>,
+    /// The words of the parts of the preface without the earlier texts, in lowercase.
+    words_outside_examples: HashSet<String>,
 }
 
 /// Whether `frame_line` is the line that gives the name of the writer ([`NAME_LINE_START`]).
@@ -213,6 +221,18 @@ impl Preface {
         self.frame_lines
             .iter()
             .find_map(|line| line.strip_prefix(NAME_LINE_START)?.strip_suffix('.'))
+    }
+
+    /// Whether the preface tells the model more than `older` does: another last line above the
+    /// field, as after a new message, or more than [`FEW_NEW_TOKENS`] of new words. The words of
+    /// the earlier texts do not count.
+    pub(crate) fn has_news_since(&self, older: &Self) -> bool {
+        let new_tokens = self
+            .words_outside_examples
+            .difference(&older.words_outside_examples)
+            .map(|word| estimated_tokens(word).0)
+            .sum::<u32>();
+        self.last_line_above != older.last_line_above || new_tokens > FEW_NEW_TOKENS.0
     }
 }
 
@@ -274,6 +294,25 @@ struct PrefaceParts<'text> {
     after_caret: Option<&'text str>,
     above: Vec<String>,
     last_line_above: Option<String>,
+}
+
+impl PrefaceParts<'_> {
+    /// Returns the words of the parts that can change during a session, without the examples.
+    fn words_outside_examples(&self) -> HashSet<String> {
+        [
+            self.place.as_deref(),
+            self.clipboard,
+            Some(&self.below),
+            self.after_caret,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.above.iter().map(String::as_str))
+        .flat_map(|text| text.split(|character: char| !character.is_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+    }
 }
 
 /// Returns the parts of the preface, each cut to its cap and to what is left of
@@ -374,6 +413,8 @@ fn after_caret_tokens(surroundings: &Surroundings) -> TokenCount {
 /// Returns the preface of the `parts` in reading order after the [`FRAME`], without the empty
 /// parts. Each line starts with the part that the prompt writes itself, its frame line.
 fn preface_of(parts: PrefaceParts<'_>) -> Preface {
+    let words_outside_examples = parts.words_outside_examples();
+    let last_line_above = parts.last_line_above.clone();
     let quoted = |label: &str, text: &str| (format!("{label} "), format!("“{text}”"));
     // A closing quote of the screen text before the heading makes the model close the typed text.
     let under = |label: &str, text: &str| (label.to_owned(), format!("\n{text}"));
@@ -435,6 +476,8 @@ fn preface_of(parts: PrefaceParts<'_>) -> Preface {
         frame_lines,
         field_name: parts.field_name,
         previous_screen: None,
+        last_line_above,
+        words_outside_examples,
     }
 }
 

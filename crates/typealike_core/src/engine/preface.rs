@@ -11,7 +11,8 @@ use crate::prompt::{self, Example, Preface, ScreenPart, Writer};
 use crate::screen::{ConversationLines, LineScope};
 use crate::settings::{ClipboardAccess, ReplyWords, ScreenTextSettings};
 
-use super::{Engine, Session, read_surroundings};
+use super::session::NewestPreface;
+use super::{Engine, InputPace, Session, read_surroundings};
 
 /// The age after which a copy has no relation to the text that the user types.
 pub(super) const MAX_CLIPBOARD_AGE: Duration = Duration::from_mins(5);
@@ -290,7 +291,8 @@ impl Engine {
     }
 
     /// Gives the screen text to a session without its final screen text, and returns whether the
-    /// preface of the session changed.
+    /// preface of the session changed. While the user types, a preface with few new words waits
+    /// for the next settle of the input ([`Engine::take_waiting_preface`]).
     fn add_screen_to_session(&mut self, desktop: &dyn Desktop) -> bool {
         let is_waiting = self
             .session
@@ -313,6 +315,13 @@ impl Engine {
         };
         session.reply_to = reply_to;
         let is_changed = preface != session.preface;
+        let waits =
+            is_changed && self.input_pace == InputPace::Typing && !preface.has_news_since(&session.preface);
+        if waits {
+            session.newest_preface = NewestPreface::WaitsForSettle;
+            return false;
+        }
+        session.newest_preface = NewestPreface::InUse;
         if is_changed {
             session.use_preface(preface);
         }
@@ -338,15 +347,32 @@ impl Engine {
         let Some(session) = &self.session else {
             return false;
         };
-        let step = session.example_step_now();
-        if step == session.example_step || session.field.is_excluded {
+        if session.example_step_now() == session.example_step || session.field.is_excluded {
             return false;
         }
+        self.renew_preface(desktop)
+    }
+
+    /// Gives the session the preface that waits for the settle of the input, with new examples. The
+    /// preface still waits while a completion runs, because the model could not decode it before
+    /// the next key. Returns whether the preface of the session changed.
+    pub(crate) fn take_waiting_preface(&mut self, desktop: &dyn Desktop) -> bool {
+        let is_waiting = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.newest_preface == NewestPreface::WaitsForSettle);
+        is_waiting && self.unanswered_requests == 0 && self.renew_preface(desktop)
+    }
+
+    /// Builds the preface of the session again with what surrounds the caret in `desktop`, and
+    /// returns whether it changed.
+    fn renew_preface(&mut self, desktop: &dyn Desktop) -> bool {
         let preface = self.build_preface(&read_surroundings(desktop), desktop);
         let Some(session) = &mut self.session else {
             return false;
         };
-        session.example_step = step;
+        session.example_step = session.example_step_now();
+        session.newest_preface = NewestPreface::InUse;
         let is_changed = preface != session.preface;
         if is_changed {
             session.use_preface(preface);

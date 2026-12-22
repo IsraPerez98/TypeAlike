@@ -537,6 +537,7 @@ impl App {
     /// game or an app in full screen keeps the model unloaded until a key. In a place where
     /// suggestions are off, it does nothing.
     pub fn on_input_settled(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        self.engine.end_typing();
         self.engine.note_focused_app(desktop);
         let is_excluded = desktop.field() == Field::Excluded;
         if !self.offers_suggestions() || is_excluded || !self.allows_suggestions_in(desktop) {
@@ -556,7 +557,8 @@ impl App {
             self.idle_field_place = Some(place);
             return None;
         }
-        let has_new_examples = self.is_preparation_due(desktop) && self.engine.pick_examples_again(desktop);
+        let has_new_preface = self.engine.take_waiting_preface(desktop)
+            || (self.is_preparation_due(desktop) && self.engine.pick_examples_again(desktop));
         if let Some(reaction) = self.engine.suggest_when_due() {
             return Some(SettledWork::Suggest(reaction));
         }
@@ -566,7 +568,7 @@ impl App {
                 return Some(SettledWork::ReadScreen { read, source });
             }
         }
-        if self.engine.has_session() && !has_new_examples {
+        if self.engine.has_session() && !has_new_preface {
             return None;
         }
         self.read_app_window_or_prepare(desktop)

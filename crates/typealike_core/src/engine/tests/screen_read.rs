@@ -421,6 +421,41 @@ fn new_screen_text_replaces_the_stored_text_one_time() {
     );
 }
 
+/// Returns a chat with `status` in its header and `message` just above the field.
+fn chat_with_status(status: &str, message: &str) -> ScreenText {
+    chat_with(&[(status, 20), (message, 150)])
+}
+
+#[test]
+fn few_new_words_on_the_screen_keep_the_prompt_while_the_user_types() {
+    let (before, after) = prompts_around_a_read(
+        &chat_field(),
+        chat_with_status("Ana, last seen today", "Dinner at 7?"),
+        chat_with_status("Ana, online", "Dinner at 7?"),
+    );
+
+    assert_eq!(after, format!("{before}u"));
+}
+
+#[test]
+fn new_message_or_many_new_words_on_the_screen_change_the_prompt_while_the_user_types() {
+    let changes = [
+        chat_with_status("Ana, last seen today", "Lunch?"),
+        chat_with_status(
+            "The lodge has another booking page for large groups",
+            "Dinner at 7?",
+        ),
+    ];
+
+    let keeps = changes.map(|change| {
+        let first = chat_with_status("Ana, last seen today", "Dinner at 7?");
+        let (before, after) = prompts_around_a_read(&chat_field(), first, change);
+        after == format!("{before}u")
+    });
+
+    assert_eq!(keeps, [false, false]);
+}
+
 #[test]
 fn same_screen_text_keeps_the_prompt() {
     let mut engine = engine_that_read("Dinner at 7?");

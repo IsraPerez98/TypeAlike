@@ -664,6 +664,23 @@ fn example_tells_how_many_days_ago_the_writer_wrote_it() {
 }
 
 #[test]
+fn other_examples_are_no_news_and_other_words_around_the_field_are() {
+    let preface_with = |example_text: &str, title: &str| {
+        let surroundings = surroundings(None, Some(title));
+        preface_with_screen_lines(&examples(&[example_text]), &surroundings, None, None, None).0
+    };
+    let older = preface_with("See you soon!", "Lake trip");
+
+    let has_news = [
+        preface_with("The invoice of the lodge arrives on Friday.", "Lake trip"),
+        preface_with("See you soon!", "Invoice of the lodge near the mountains"),
+    ]
+    .map(|newer| newer.has_news_since(&older));
+
+    assert_eq!(has_news, [false, true]);
+}
+
+#[test]
 fn earlier_writing_drops_the_older_examples_that_do_not_fit() {
     let newest = ascii_text('n', HISTORY_TOKENS, 0);
     let older = format!("{} end", "word ".repeat(30));

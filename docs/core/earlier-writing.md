@@ -41,7 +41,7 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
 ## Examples of the prompt
 
 - The examples are the texts of the same place that match the topic of the field: one on the CPU, two on a GPU.
-- A session picks its examples at its first key, often in an empty field, and again at the answer of its first screen read.
+- A session picks its examples at its first key, often in an empty field, and again at the answer of its first screen read. When that answer brings few new words while the user types, the new examples wait for the next settle of the input (`docs/core/prompt.md`, "Screen reads").
 - When the input settles, the session picks its examples again with the text of the field. It does this when the text before the caret reaches 16 estimated tokens, about 8 words (`EXAMPLE_STEP_TOKENS`), and each time that text doubles (`Engine::pick_examples_again`).
   - Thus the examples follow the topic of a long text that the user types in one session.
   - A new pick decodes the prompt again from the examples on. The doubling keeps these decodes rare: a text of 1000 tokens gets 6 picks.
