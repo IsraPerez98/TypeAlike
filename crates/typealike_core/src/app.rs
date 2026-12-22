@@ -562,10 +562,9 @@ impl App {
         }
         if self.reads_screen_in(desktop) {
             let source = self.screen_source(desktop);
-            return self
-                .engine
-                .start_screen_read(source)
-                .map(|read| SettledWork::ReadScreen { read, source });
+            if let Some(read) = self.engine.start_screen_read(source) {
+                return Some(SettledWork::ReadScreen { read, source });
+            }
         }
         if self.engine.has_session() && !has_new_examples {
             return None;

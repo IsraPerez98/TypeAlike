@@ -410,7 +410,12 @@ fn mail_entry(text: &str) -> HistoryEntry {
 
 /// Types `draft` in the mail app, where a newer key replaces the request of each key.
 fn type_draft(app: &mut App, draft: &'static str) {
-    for (index, character) in draft.char_indices() {
+    type_draft_after(app, "", draft);
+}
+
+/// Types the rest of `draft` after `start` in the mail field, as [`type_draft`] does.
+fn type_draft_after(app: &mut App, start: &str, draft: &'static str) {
+    for (index, character) in draft.char_indices().skip(start.chars().count()) {
         app.on_key(Key::Char(character), Press::First, &MailDraft(&draft[..index]));
         app.on_completion(Err(InferenceError::Superseded));
     }
@@ -463,6 +468,40 @@ fn screen_read_of_a_settle_after_a_new_block_of_typed_words_prepares_the_prompt_
         },
         &MailDraft(draft),
     );
+
+    assert_eq!(
+        work,
+        Some(SettledWork::Prepare(preparation_request(
+            &[
+                "Where I am typing: Format: email",
+                &format!("My earlier writing:\n“{BLUEFIN_MAIL}\n”")
+            ],
+            draft
+        )))
+    );
+}
+
+#[test]
+fn settle_after_the_screen_read_of_the_session_prepares_the_prompt_with_the_matching_examples() {
+    let mut app = app_with_four_mails_and(ScreenTextAccess::Allowed);
+    let start = "Hi Ana, a ";
+    type_draft(&mut app, start);
+    let Some(SettledWork::ReadScreen { read, .. }) = app.on_input_settled(&MailDraft(start)) else {
+        panic!("a settle in a mail field reads the screen");
+    };
+    app.on_screen_read(
+        ScreenRead {
+            id: read,
+            text: None,
+            cursor: None,
+        },
+        &MailDraft(start),
+    );
+    app.on_completion(completion(""));
+    let draft = "Hi Ana, a short update on the plan for the Bluefin budget ";
+    type_draft_after(&mut app, start, draft);
+
+    let work = app.on_input_settled(&MailDraft(draft));
 
     assert_eq!(
         work,
