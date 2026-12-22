@@ -11,9 +11,8 @@ use super::{Engine, read_surroundings};
 const MAX_CHANGED_CHARS: usize = 2;
 
 impl Engine {
-    /// Reads the field of `desktop`. A session whose field held no text, or was a window without a
-    /// field ([`is_window_without_field`](super::session::SessionField::is_window_without_field)),
-    /// takes the field when it shows text in the same app. Else the session takes the text before the caret when it shows
+    /// Reads the field of `desktop`. A session whose field held no text takes the field when it
+    /// shows text in the same app. Else the session takes the text before the caret when it shows
     /// the text that the user typed since the last read, or that text with words that the app
     /// changed after the user finished them. The session ends when the field shows only the newest
     /// keys, because these keys went to another field. When the read changes the text before the
@@ -25,7 +24,7 @@ impl Engine {
             return false;
         };
         let text_before = session.text_before.clone();
-        let has_taken_field = if session.field.holds_text() && !session.field.is_window_without_field() {
+        let has_taken_field = if session.field.holds_text() {
             self.follow_text_field(desktop);
             false
         } else {

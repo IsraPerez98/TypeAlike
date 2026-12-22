@@ -5,20 +5,18 @@ mod caret;
 mod surroundings;
 mod window_tree;
 
-use std::cell::RefCell;
-
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXUIElement};
-use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CGRect, Type};
+use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CGRect};
 use objc2_foundation::NSString;
 use typealike_core::controller::FocusChange;
 use typealike_core::desktop::{Field, Surroundings};
 
 use crate::accessibility::{
     FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, MAIN_WINDOW_ATTRIBUTE, MINIMIZED_ATTRIBUTE,
-    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ATTRIBUTE, WINDOW_ROLE,
-    bound_queries, can_focused_element_hide_text, copy_attribute, copy_bool, copy_element, copy_string,
-    frame, is_focused_control, is_same, is_search_field, is_secure_text, selected_range,
+    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ATTRIBUTE, bound_queries,
+    can_focused_element_hide_text, copy_attribute, copy_bool, copy_element, copy_string, frame,
+    is_focused_control, is_same, is_search_field, is_secure_text, selected_range,
 };
 pub(crate) use crate::focus::caret::{FontFace, TextStyle};
 use crate::focus::caret::{caret_bounds, is_terminal_input, terminal_screen_frame, text_style};
@@ -26,7 +24,7 @@ use crate::focus::surroundings::{
     WebPlace, field_labels, field_text, has_read_only_text_range, has_unreadable_text, web_place,
     window_title,
 };
-use crate::focus::window_tree::{TextBelow, search_text, walk_window};
+use crate::focus::window_tree::{holds_password_field, walk_window};
 use crate::geometry::{Caret, intersection, is_finite_frame};
 
 const MANUAL_ACCESSIBILITY_ATTRIBUTE: &str = "AXManualAccessibility";
@@ -45,7 +43,6 @@ const CHROMIUM_BROWSER_BUNDLE_PREFIXES: [&str; 7] = [
 /// selection. Herdr draws its whole window itself and gives no element with text.
 const NO_CARET_BUNDLE_PREFIXES: [&str; 2] = ["com.mitchellh.ghostty", "dev.herdr."];
 const SHEET_ROLE: &str = "AXSheet";
-const STANDARD_WINDOW_SUBROLE: &str = "AXStandardWindow";
 /// The subroles of a dialog window, as a confirm dialog of Herdr or a settings dialog of Ghostty.
 const DIALOG_SUBROLES: [&str; 2] = ["AXDialog", "AXSystemDialog"];
 
@@ -56,9 +53,6 @@ pub(crate) struct FocusTracker {
     frontmost: Option<FrontmostApp>,
     /// The window whose tree [`FocusTracker::wake_field_text`] read last.
     walked_window: Option<CFRetained<AXUIElement>>,
-    /// The element of the last search below a focused element in the event that runs now, and
-    /// what it found ([`FocusTracker::text_below`]).
-    last_search: RefCell<Option<(CFRetained<AXUIElement>, TextBelow)>>,
 }
 
 /// The frontmost app when [`FocusTracker::refresh`] looked last.
@@ -83,28 +77,7 @@ impl FocusTracker {
             system_wide,
             frontmost: None,
             walked_window: None,
-            last_search: RefCell::new(None),
         }
-    }
-
-    /// What the search below the focused `element` finds ([`search_text`]). One event searches
-    /// each element once, because the classification, the read and the frame of the field each
-    /// need the answer, and each search can delay the key.
-    fn text_below(&self, element: &AXUIElement) -> TextBelow {
-        if let Some((searched, found)) = &*self.last_search.borrow()
-            && is_same(searched, element)
-        {
-            return *found;
-        }
-        let found = search_text(element);
-        self.last_search.replace(Some((element.retain(), found)));
-        found
-    }
-
-    /// Drops the answer of the last search below the focused element, as the next event can find
-    /// a new tree.
-    pub(crate) fn forget_search(&self) {
-        self.last_search.take();
     }
 
     /// Observes the frontmost app; returns whether it changed since the last call.
@@ -177,9 +150,7 @@ impl FocusTracker {
     pub(crate) fn field_frame(&self) -> Option<CGRect> {
         let element = self.focused_element()?;
         let app_id = self.frontmost.as_ref().and_then(|app| app.app_id.as_deref());
-        if selected_range(&element).is_none()
-            && !is_surface_without_caret(&element, app_id, || self.text_below(&element))
-        {
+        if selected_range(&element).is_none() && !is_surface_without_caret(&element, app_id) {
             return None;
         }
         frame(&element).filter(is_finite_frame)
@@ -220,7 +191,7 @@ impl FocusTracker {
             && !is_focused_control(&self.system_wide)
             && !self
                 .focused_element()
-                .is_some_and(|element| holds_no_typed_text(&element, || self.text_below(&element)))
+                .is_some_and(|element| holds_no_typed_text(&element))
         {
             Field::Open
         } else {
@@ -232,9 +203,9 @@ impl FocusTracker {
         let element = self.focused_element();
         let app_element = self.frontmost_process().map(application_element);
         let app_id = self.frontmost.as_ref().and_then(|app| app.app_id.clone());
-        let shows_text_only_on_screen = element.as_deref().is_some_and(|element| {
-            shows_text_only_on_screen(element, app_id.as_deref(), || self.text_below(element))
-        });
+        let shows_text_only_on_screen = element
+            .as_deref()
+            .is_some_and(|element| shows_text_only_on_screen(element, app_id.as_deref()));
         let web_place = element.as_deref().map_or(WebPlace::Unknown, web_place);
         let is_outside_web_pages = matches!(web_place, WebPlace::OutsidePages);
         let surroundings = Surroundings {
@@ -266,14 +237,13 @@ impl FocusTracker {
 
 /// Whether the focused `element` takes no typed text because of what it holds: a text range that
 /// the user cannot edit, or no text and a password field below it ([`hides_password_field`]).
-/// `text_below` searches below the element.
-fn holds_no_typed_text(element: &AXUIElement, text_below: impl FnOnce() -> TextBelow) -> bool {
+fn holds_no_typed_text(element: &AXUIElement) -> bool {
     let has_text_range = selected_range(element).is_some();
     has_read_only_text_range(element, has_text_range)
         || hides_password_field(
             has_text_range,
             || copy_attribute(element, VALUE_ATTRIBUTE).is_some(),
-            || text_below() == TextBelow::PasswordField,
+            || holds_password_field(element),
         )
 }
 
@@ -327,55 +297,21 @@ fn web_accessibility_attribute(bundle_identifier: Option<&str>) -> &'static str 
 
 /// Whether `element`, the focused field of the app `app_id`, shows its text only on the screen. The
 /// input box of a terminal of xterm.js never holds the text of the terminal, and the text of a
-/// field of an app that gives no caret does not tell where the caret is. `text_below` searches
-/// below the element.
-fn shows_text_only_on_screen(
-    element: &AXUIElement,
-    app_id: Option<&str>,
-    text_below: impl FnOnce() -> TextBelow,
-) -> bool {
+/// field of an app that gives no caret does not tell where the caret is.
+fn shows_text_only_on_screen(element: &AXUIElement, app_id: Option<&str>) -> bool {
     is_terminal_input(element)
-        || (is_surface_without_caret(element, app_id, text_below) && caret_bounds(element).is_none())
+        || (is_surface_without_caret(element, app_id) && caret_bounds(element).is_none())
 }
 
-/// Whether `element`, the focused element of the app `app_id`, is a surface that shows its text
-/// only on the screen: the surface of an app that gives no caret ([`gives_no_caret`]), or a window
-/// that draws its text itself ([`is_window_without_text`]). A sheet or a dialog of an app that
-/// gives no caret is not that surface: it shows no terminal. `text_below` searches below the
-/// element.
-fn is_surface_without_caret(
-    element: &AXUIElement,
-    app_id: Option<&str>,
-    text_below: impl FnOnce() -> TextBelow,
-) -> bool {
-    let role = copy_string(element, ROLE_ATTRIBUTE);
-    let subrole = || copy_string(element, SUBROLE_ATTRIBUTE);
-    if gives_no_caret(app_id) {
-        return !is_dialog(role.as_deref(), subrole().as_deref());
-    }
-    is_window_without_text(
-        role.as_deref(),
-        subrole,
-        || selected_range(element).is_some() || caret_bounds(element).is_some(),
-        text_below,
-    )
-}
-
-/// Whether an element with `role` and `subrole` is a standard window that draws its text itself,
-/// as the window of an app of gpui: it gives no text range and no caret
-/// (`has_text_range_or_caret`), and the search below it finds no text (`text_below`). A search
-/// that stops at a limit, a static text, as in a dialog, and a field, as in a chat app, rule it
-/// out. Each read runs only when the reads before it do not rule out the window.
-fn is_window_without_text(
-    role: Option<&str>,
-    subrole: impl FnOnce() -> Option<String>,
-    has_text_range_or_caret: impl FnOnce() -> bool,
-    text_below: impl FnOnce() -> TextBelow,
-) -> bool {
-    role == Some(WINDOW_ROLE)
-        && subrole().as_deref() == Some(STANDARD_WINDOW_SUBROLE)
-        && !has_text_range_or_caret()
-        && text_below() == TextBelow::NoText
+/// Whether `element`, the focused element of the app `app_id`, is the surface of an app that gives
+/// no caret ([`gives_no_caret`]), which shows its text only on the screen. A sheet or a dialog of
+/// such an app is not that surface: it shows no terminal.
+fn is_surface_without_caret(element: &AXUIElement, app_id: Option<&str>) -> bool {
+    gives_no_caret(app_id)
+        && !is_dialog(
+            copy_string(element, ROLE_ATTRIBUTE).as_deref(),
+            copy_string(element, SUBROLE_ATTRIBUTE).as_deref(),
+        )
 }
 
 /// Whether an element with `role` and `subrole` is a sheet or a dialog window.
@@ -436,9 +372,7 @@ pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
     Some(FocusedField {
         frame: terminal_screen_frame(&element).or_else(|| frame(&element))?,
         caret: caret_bounds(&element),
-        shows_text_only_on_screen: shows_text_only_on_screen(&element, app_id.as_deref(), || {
-            search_text(&element)
-        }),
+        shows_text_only_on_screen: shows_text_only_on_screen(&element, app_id.as_deref()),
         window_title: window_title(Some(&element), Some(&app)),
         window: copy_element(&element, WINDOW_ATTRIBUTE)
             .or_else(|| copy_element(&app, FOCUSED_WINDOW_ATTRIBUTE)),
@@ -586,68 +520,6 @@ mod tests {
         let answers = elements.map(|(role, subrole)| is_dialog(role, subrole));
 
         assert_eq!(answers, [false; 4]);
-    }
-
-    #[test]
-    fn standard_window_without_a_caret_and_without_text_below_draws_its_text_itself() {
-        let is_surface = is_window_without_text(
-            Some("AXWindow"),
-            || Some("AXStandardWindow".to_owned()),
-            || false,
-            || TextBelow::NoText,
-        );
-
-        assert!(is_surface);
-    }
-
-    #[test]
-    fn standard_window_with_text_below_or_a_search_that_stopped_shows_text_of_its_own() {
-        let searches = [TextBelow::Text, TextBelow::PasswordField, TextBelow::Unknown];
-
-        let answers = searches.map(|text_below| {
-            is_window_without_text(
-                Some("AXWindow"),
-                || Some("AXStandardWindow".to_owned()),
-                || false,
-                || text_below,
-            )
-        });
-
-        assert_eq!(answers, [false; 3]);
-    }
-
-    #[test]
-    fn standard_window_with_a_text_range_or_a_caret_needs_no_search() {
-        let is_surface = is_window_without_text(
-            Some("AXWindow"),
-            || Some("AXStandardWindow".to_owned()),
-            || true,
-            || unreachable!("no search"),
-        );
-
-        assert!(!is_surface);
-    }
-
-    #[test]
-    fn dialog_window_and_other_elements_are_no_window_without_text_and_need_no_search() {
-        let elements = [
-            (Some("AXWindow"), Some("AXDialog")),
-            (Some("AXWindow"), None),
-            (Some("AXTextArea"), Some("AXStandardWindow")),
-            (Some("AXSheet"), None),
-            (None, None),
-        ];
-
-        let answers = elements.map(|(role, subrole)| {
-            is_window_without_text(
-                role,
-                || subrole.map(str::to_owned),
-                || unreachable!("no read of the caret"),
-                || unreachable!("no search"),
-            )
-        });
-
-        assert_eq!(answers, [false; 5]);
     }
 
     #[test]

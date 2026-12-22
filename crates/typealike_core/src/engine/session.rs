@@ -94,14 +94,7 @@ impl SessionField {
     /// cannot find gives keys that can belong to any other place, such as a remote desktop, and the
     /// terminal panel of an app can ask for a password that it does not show.
     pub(super) fn can_keep_text(&self) -> bool {
-        self.holds_text() && !self.is_caret_line_hidden && !self.is_window_without_field()
-    }
-
-    /// Whether the field shows its text only on the screen outside a terminal app, as a window
-    /// that draws its text itself. The platform found no text field there, so the keys can belong
-    /// to a place without text, such as a game, and a later read can find the field.
-    pub(super) fn is_window_without_field(&self) -> bool {
-        self.text == FieldTextAccess::OnlyOnScreen && !self.is_terminal()
+        self.holds_text() && !self.is_caret_line_hidden
     }
 
     /// Whether the field is in a terminal app, or is the input box of a terminal panel, which
@@ -400,8 +393,7 @@ impl Session {
     /// Takes the facts and the text of the field of `surroundings` when that field shows text in
     /// the app of the session, for a session whose field held no text, as the grid of a
     /// spreadsheet before the editor of the cell opens. Of the field text before the caret, only
-    /// the end that the session typed counts as typed, without the text that the session took from
-    /// the input line ([`Session::input_line`]). Returns whether the session took the field.
+    /// the end that the session typed counts as typed. Returns whether the session took the field.
     pub(super) fn take_field_of(&mut self, surroundings: &Surroundings) -> bool {
         let app_id = self.field.app.as_ref().map(|app| app.app_id.as_str());
         let Some(field_text) = surroundings
@@ -411,13 +403,11 @@ impl Session {
         else {
             return false;
         };
-        let session_chars = self.text_before.chars().count() - self.input_line.chars();
         let typed_chars = self
             .text_before
             .chars()
             .rev()
             .zip(field_text.before_caret.chars().rev())
-            .take(session_chars)
             .take_while(|(typed, shown)| typed == shown)
             .count();
         self.field_chars = field_text.before_caret.chars().count() - typed_chars;
