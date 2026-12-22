@@ -118,6 +118,18 @@ impl Recognizer {
         }
     }
 
+    /// The CPU time since its start and the memory of the helper that runs, while the suggestion
+    /// log is on.
+    #[cfg(feature = "suggestion-log")]
+    pub(super) fn helper_usage(&self) -> Option<crate::resource_usage::ChildUsage> {
+        if !typealike_core::SuggestionLog::of_run().is_on() {
+            return None;
+        }
+        self.helper
+            .as_ref()
+            .and_then(|helper| crate::resource_usage::ChildUsage::read(helper.process.id()))
+    }
+
     /// Runs the action of [`Recovery`] before a recognition at `now`. Returns why no recognition
     /// runs, if none does.
     fn prepare(&mut self, now: Instant) -> Option<RecognitionStop> {

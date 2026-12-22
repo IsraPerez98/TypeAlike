@@ -8,7 +8,7 @@ use crate::desktop::{
     AfterCaret, AppWindow, Desktop, Permission, ScreenPixels, ScreenReadId, ScreenRect, ScreenSource,
     ScreenText,
 };
-use crate::engine::{HidingRule, NoGhostReason};
+use crate::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use crate::key::Key;
 use crate::settings::ClipboardAccess;
 use crate::settings_window::view::SettingsView;
@@ -182,6 +182,11 @@ pub trait Shell: Desktop {
     /// [`NoGhostReason::SuggestionEnded`], `ended_by` is the event that ended the suggestion, when
     /// the controller knows it. The default does nothing, for a shell without a suggestion log.
     fn record_no_ghost(&mut self, _reason: NoGhostReason, _ended_by: Option<SuggestionEnd>) {}
+
+    /// Notes what the newest read of the screen gave the session from the input line of a field that
+    /// shows its text only on the screen, so that a prompt without the text before the cursor has a
+    /// known cause. The default does nothing, for a shell without a suggestion log.
+    fn record_input_line(&mut self, _outcome: InputLineOutcome) {}
 
     /// Notes a Tab that went to the app, with the `ghost` text that showed when the Tab came, so
     /// that a Tab that took no suggestion has a known state. The default does nothing, for a shell

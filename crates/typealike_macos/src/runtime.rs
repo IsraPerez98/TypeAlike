@@ -745,6 +745,11 @@ impl Shell for AppKitShell {
     }
 
     #[cfg(feature = "suggestion-log")]
+    fn record_input_line(&mut self, outcome: typealike_core::engine::InputLineOutcome) {
+        self.records.input_line(outcome);
+    }
+
+    #[cfg(feature = "suggestion-log")]
     fn record_passed_tab(&mut self, ghost: typealike_core::controller::GhostAtKey) {
         self.records.passed_tab(ghost);
     }
@@ -906,11 +911,11 @@ fn on_tap_event(kind: CGEventType, event: &CGEvent) -> Disposition {
     .unwrap_or(Disposition::Pass)
 }
 
-/// The operation of an event of `kind` in the event tap: a key down, or another input.
+/// The operation of an event of `kind` in the event tap: a key down, a scroll, or another input.
 fn input_operation(kind: CGEventType) -> Operation {
-    if kind == CGEventType::KeyDown {
-        Operation::KeyDown
-    } else {
-        Operation::OtherInput
+    match kind {
+        CGEventType::KeyDown => Operation::KeyDown,
+        CGEventType::ScrollWheel => Operation::Scroll,
+        _ => Operation::OtherInput,
     }
 }

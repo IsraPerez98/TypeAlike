@@ -3,6 +3,7 @@
 //! build with the `suggestion-log` feature has it.
 
 use std::mem::{self, MaybeUninit};
+use std::process;
 use std::time::{Duration, Instant};
 
 use objc2::msg_send;
@@ -35,7 +36,7 @@ struct ProcessUsage {
 impl ProcessUsage {
     /// Reads the usage of this process, or `None` when macOS does not give it.
     fn read() -> Option<Self> {
-        let memory = read_memory()?;
+        let memory = read_process_usage(i32::try_from(process::id()).ok()?)?;
         let (user_time, system_time) = read_cpu_times()?;
         Some(Self {
             footprint: memory.ri_phys_footprint,
@@ -48,12 +49,61 @@ impl ProcessUsage {
     }
 }
 
-fn read_memory() -> Option<libc::rusage_info_v4> {
+/// The CPU time and the memory of a child process, such as the OCR helper.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ChildUsage {
+    /// The user and the system CPU time of all its threads since it started.
+    pub(crate) cpu_time: Duration,
+    /// The memory that Activity Monitor shows for it.
+    pub(crate) footprint: u64,
+}
+
+impl ChildUsage {
+    /// Reads the usage of the child with the id `process`, or `None` when macOS does not give it,
+    /// as after its end.
+    pub(crate) fn read(process: u32) -> Option<Self> {
+        let usage = read_process_usage(i32::try_from(process).ok()?)?;
+        Some(Self {
+            cpu_time: duration_of_ticks(usage.ri_user_time.checked_add(usage.ri_system_time)?)?,
+            footprint: usage.ri_phys_footprint,
+        })
+    }
+}
+
+/// The nanoseconds of one tick of the clock of the kernel, as a fraction.
+#[repr(C)]
+struct TickFraction {
+    numerator: u32,
+    denominator: u32,
+}
+
+unsafe extern "C" {
+    fn mach_timebase_info(fraction: *mut TickFraction) -> libc::c_int;
+}
+
+/// The time of `ticks` of the clock of the kernel, in which macOS counts the CPU time of a process.
+fn duration_of_ticks(ticks: u64) -> Option<Duration> {
+    let mut fraction = TickFraction {
+        numerator: 0,
+        denominator: 0,
+    };
+    // SAFETY: the buffer has the layout of `mach_timebase_info_data_t`, which the call fills.
+    let status = unsafe { mach_timebase_info(&raw mut fraction) };
+    if status != 0 {
+        return None;
+    }
+    let nanos =
+        (u128::from(ticks) * u128::from(fraction.numerator)).checked_div(u128::from(fraction.denominator))?;
+    Some(Duration::from_nanos(u64::try_from(nanos).ok()?))
+}
+
+/// The memory and the CPU time of `process`, or `None` when macOS does not give them.
+fn read_process_usage(process: i32) -> Option<libc::rusage_info_v4> {
     let mut info = MaybeUninit::<libc::rusage_info_v4>::zeroed();
     // SAFETY: the buffer is a `rusage_info_v4`, the struct that the flavor `RUSAGE_INFO_V4` fills.
     let status = unsafe {
         libc::proc_pid_rusage(
-            libc::getpid(),
+            process,
             libc::RUSAGE_INFO_V4,
             info.as_mut_ptr().cast::<libc::rusage_info_t>(),
         )
@@ -167,6 +217,7 @@ mod tests {
     use super::*;
 
     const TOUCHED_BYTES: usize = 64 * 1024 * 1024;
+    const LARGEST_CLOCK_GAP: Duration = Duration::from_millis(50);
 
     #[test]
     fn footprint_grows_by_the_memory_that_the_process_writes() {
@@ -181,6 +232,17 @@ mod tests {
             growth >= u64::try_from(TOUCHED_BYTES / 2).expect("fits"),
             "{growth}"
         );
+    }
+
+    #[test]
+    fn cpu_time_of_a_process_by_its_id_is_the_time_that_the_process_reads_itself() {
+        black_box((0..50_000_000_u64).fold(0, |sum, step| black_box(sum ^ step)));
+
+        let (user_time, system_time) = read_cpu_times().expect("macOS gives the CPU time");
+        let usage = ChildUsage::read(process::id()).expect("macOS gives the usage");
+
+        let gap = usage.cpu_time.abs_diff(user_time + system_time);
+        assert!(gap < LARGEST_CLOCK_GAP, "{gap:?} in {:?}", usage.cpu_time);
     }
 
     #[test]

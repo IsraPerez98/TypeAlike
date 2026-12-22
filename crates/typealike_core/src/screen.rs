@@ -237,25 +237,53 @@ fn typed_line_of(lines: &[ScreenLine], cursor: ScreenRect) -> Option<&ScreenLine
         .max_by_key(|line| line.frame.right)
 }
 
+/// Why a session in a field that shows its text only on the screen took no text from its input
+/// line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoInputLineText {
+    /// The read of the screen ran before the session started, so it can show the input line of the
+    /// session before.
+    EarlierRead,
+    /// The look of the read found no block cursor.
+    NoCursor,
+    /// No line ends right before the cursor on its row.
+    NoLine,
+    /// Text recognition is not sure of the line.
+    UnsureText,
+    /// The line goes on past the middle of the cursor: the cursor is on a letter, as on the
+    /// placeholder of an empty input.
+    CursorOnText,
+    /// The line does not start with a prompt mark, as a shell prompt with the name of the user, or
+    /// the second row of a long input.
+    NoPromptMark,
+    /// The line holds only its prompt mark.
+    OnlyPromptMark,
+}
+
 /// Returns the text before `cursor`, the block cursor of a field that shows its text only on the
 /// screen, as `screen` shows it: the typed line of the cursor ([`typed_line_of`]) after the words
 /// at its start that hold no letter or digit, such as the prompt mark of a terminal. Text
 /// recognition gives no space at the end of a line, so the text ends with a space when the line
-/// ends at least [`MIN_END_SPACE_PERCENT_OF_CELL`] of a cell before the cursor. `None` when the
-/// line does not start with such a mark, as a shell prompt with the name of the user, when that
-/// text is empty, when text recognition is not sure of the line, or when the line goes on past
-/// the middle of the cursor: then the cursor is on a letter, as on the placeholder of an empty
-/// input.
-pub(crate) fn text_before_cursor(screen: &ScreenText, cursor: ScreenRect) -> Option<String> {
-    let line = typed_line_of(&screen.lines, cursor)
-        .filter(|line| line.confidence >= MIN_CONFIDENCE)
-        .filter(|line| line.frame.right <= cursor.left.midpoint(cursor.right))?;
+/// ends at least [`MIN_END_SPACE_PERCENT_OF_CELL`] of a cell before the cursor. Fails when that
+/// line is missing, uncertain, without such a mark or without text after it, or when it goes on
+/// past the middle of the cursor.
+pub(crate) fn text_before_cursor(screen: &ScreenText, cursor: ScreenRect) -> Result<String, NoInputLineText> {
+    let line = typed_line_of(&screen.lines, cursor).ok_or(NoInputLineText::NoLine)?;
+    if line.confidence < MIN_CONFIDENCE {
+        return Err(NoInputLineText::UnsureText);
+    }
+    if line.frame.right > cursor.left.midpoint(cursor.right) {
+        return Err(NoInputLineText::CursorOnText);
+    }
     let text = plain_text(&line.text);
-    let words = after_prompt_marks(&text).filter(|words| !words.is_empty())?;
+    let words = after_prompt_marks(&text).ok_or(NoInputLineText::NoPromptMark)?;
+    if words.is_empty() {
+        return Err(NoInputLineText::OnlyPromptMark);
+    }
     let free_space = cursor.left - line.frame.right;
     let cell = cursor.right - cursor.left;
     let has_end_space = free_space.saturating_mul(100) >= cell.saturating_mul(MIN_END_SPACE_PERCENT_OF_CELL);
-    Some(if has_end_space {
+    Ok(if has_end_space {
         format!("{words} ")
     } else {
         words.to_owned()
@@ -2060,7 +2088,7 @@ mod tests {
         line(text, rect(left, 140, right, 155))
     }
 
-    fn text_before_input_cursor(lines: Vec<ScreenLine>) -> Option<String> {
+    fn text_before_input_cursor(lines: Vec<ScreenLine>) -> Result<String, NoInputLineText> {
         text_before_cursor(&terminal_screen(WINDOW_FIELD, lines), INPUT_CURSOR)
     }
 
@@ -2081,10 +2109,10 @@ mod tests {
         assert_eq!(
             texts,
             [
-                Some("fix the bu".to_owned()),
-                Some("git che".to_owned()),
-                Some("/review the".to_owned()),
-                Some("run the te".to_owned()),
+                Ok("fix the bu".to_owned()),
+                Ok("git che".to_owned()),
+                Ok("/review the".to_owned()),
+                Ok("run the te".to_owned()),
             ]
         );
     }
@@ -2100,12 +2128,12 @@ mod tests {
 
         assert_eq!(
             texts,
-            [Some("fix the bug ".to_owned()), Some("fix the bug".to_owned())]
+            [Ok("fix the bug ".to_owned()), Ok("fix the bug".to_owned())]
         );
     }
 
     #[test]
-    fn text_before_cursor_is_none_without_typed_text_before_the_cursor() {
+    fn text_before_cursor_tells_why_no_typed_text_is_before_the_cursor() {
         let low_confidence = ScreenLine {
             confidence: Confidence(30),
             ..input_line("❯ fix the bu", 300, 560)
@@ -2120,11 +2148,20 @@ mod tests {
 
         let texts = rows.map(text_before_input_cursor);
 
-        assert_eq!(texts, [None, None, None, None, None]);
+        assert_eq!(
+            texts,
+            [
+                Err(NoInputLineText::OnlyPromptMark),
+                Err(NoInputLineText::CursorOnText),
+                Err(NoInputLineText::NoLine),
+                Err(NoInputLineText::NoLine),
+                Err(NoInputLineText::UnsureText),
+            ]
+        );
     }
 
     #[test]
-    fn text_before_cursor_is_none_when_the_line_does_not_start_with_a_prompt_mark() {
+    fn text_before_cursor_needs_a_prompt_mark_at_the_start_of_the_line() {
         let rows = [
             input_line("owen@mini shop-api %", 380, 551),
             input_line("owen@mini shop-api % git che", 300, 560),
@@ -2133,7 +2170,14 @@ mod tests {
 
         let texts = rows.map(|row| text_before_input_cursor(vec![row]));
 
-        assert_eq!(texts, [None, None, None]);
+        assert_eq!(
+            texts,
+            [
+                Err(NoInputLineText::NoPromptMark),
+                Err(NoInputLineText::NoPromptMark),
+                Err(NoInputLineText::NoPromptMark),
+            ]
+        );
     }
 
     #[test]

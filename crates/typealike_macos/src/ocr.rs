@@ -273,6 +273,10 @@ impl Ocr {
                 .recognizer
                 .recognize(&capture.image, capture.band.size, vision_started);
             run.vision = Some(vision_started.elapsed());
+            #[cfg(feature = "suggestion-log")]
+            {
+                run.helper = self.recognizer.helper_usage();
+            }
             run.vision_stop = lines.as_ref().err().cloned();
             self.last = Some(Recognition {
                 lines: lines.ok()?,
@@ -324,6 +328,9 @@ struct OcrRun {
     /// Why the recognition gave no lines, if it ran and gave none.
     vision_stop: Option<RecognitionStop>,
     lines: Option<usize>,
+    /// The CPU time and the memory of the helper process after the recognition.
+    #[cfg(feature = "suggestion-log")]
+    helper: Option<crate::resource_usage::ChildUsage>,
 }
 
 impl OcrRun {
@@ -350,6 +357,10 @@ impl OcrRun {
                 vision_underlying_domain = underlying.map(|code| code.domain.as_str()),
                 vision_underlying_code = underlying.map(|code| code.code),
                 lines = self.lines,
+                helper_cpu_s = self.helper.map(|helper| helper.cpu_time.as_secs_f64()),
+                helper_footprint_mb = self
+                    .helper
+                    .map(|helper| typealike_core::diagnostics::megabytes(helper.footprint)),
                 "ran OCR"
             );
         }

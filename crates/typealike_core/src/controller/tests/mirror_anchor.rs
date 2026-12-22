@@ -8,7 +8,7 @@ use crate::desktop::{
     Confidence, CursorLook, OcrAvailability, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource,
     ScreenText, Surroundings, Timestamp,
 };
-use crate::engine::{MirrorAnchor, MirrorAnchorKind};
+use crate::engine::{InputLineOutcome, MirrorAnchor, MirrorAnchorKind, NoInputLineText};
 use crate::inference::InferenceRequest;
 use crate::key::Key;
 use crate::settings::Settings;
@@ -247,6 +247,25 @@ fn looks_after_typing(text: &str) -> Vec<ScreenReadId> {
     harness.type_text(text);
     shown_anchor(&mut harness);
     cursor_looks(&mut harness)
+}
+
+#[test]
+fn shell_notes_what_the_session_read_took_from_the_input_line() {
+    let mut harness = harness_in(terminal());
+
+    answer_session_read(&mut harness, pane_with_a_status_line(), Some(vec![CURSOR]));
+
+    let outcomes = harness
+        .take_calls()
+        .into_iter()
+        .filter(|call| matches!(call, Call::InputLine(_)))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        outcomes,
+        [Call::InputLine(InputLineOutcome::NotTaken(
+            NoInputLineText::OnlyPromptMark
+        ))]
+    );
 }
 
 #[test]

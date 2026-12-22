@@ -380,6 +380,8 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - `vision_ms` is the time of the recognition by Vision, also when it failed. `lines` counts the lines that the OCR gives. Without it, the OCR gave no text.
     - `vision_stop` tells why the recognition gave no lines: `Failed`, `WorkerStopped` (no helper ran: it stopped, it failed to start, or the wait after its stop was not over), `PastDeadline` (Vision gave no answer within 4 s, and the helper keeps the recognition) or `Busy` (a recognition past its deadline still ran in the helper, so Vision did not run).
     - `vision_error_domain` and `vision_error_code` give the error of a `Failed` recognition, and `vision_underlying_domain` and `vision_underlying_code` the first error under it, when Vision gives one.
+    - `helper_cpu_s` is the CPU time of the helper process since its start, its warm-up included, and `helper_footprint_mb` its memory. The `resource usage` record does not count the helper. A lower value than the record before comes from a new helper. An OCR of unchanged pixels has none, because Vision did not run.
+  - `read the input line`: what the read of the screen gave a session in a field that shows its text only on the screen (`outcome`, `InputLineOutcome` in `docs/core/prompt.md`), with the id of that `screen_read`. It holds no text.
   - `read the window of the previous app`: the id and the source of each read of the window of the app that the user left, with `waited_ms`, `duration_ms`, and the counts of its `lines` and `words`. It holds no text. The `ran OCR` record of its OCR has the span `app window read`.
   - `screen read got no answer`: core ended a read of the screen at its deadline, with the `source` of the read (`docs/core/prompt.md`, "Screen reads").
   - `warmed up OCR`: the time from the start of a helper to its first answer (`duration_ms`), the lines of its warm-up of the accurate level, and `is_ready`, whether the helper told that it is ready. Each helper writes one.
@@ -411,7 +413,8 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - The other fields count the items that core keeps in memory (`Controller::kept_items`): `history_entries`, `history_words`, `dictionary_answers`, `shown_suggestions` and `conversation_lines`. A count that grows without end shows a leak.
   - `operation times`: each minute, one record for each operation that ran in that minute, with `count`, `total_ms`, `max_ms` and `window_s`, the seconds since the records before. An operation that did not run gets no record. The clock (`OperationClock`) measures only while the suggestion log is on. The operations:
     - `KeyDown`: the whole time of a key down in the event tap, with all the work for the key, such as the reads, the draw and the checks of words. The app gets the key only after it. The guesses of a new typed word come after the key (`docs/core/suggestions.md`), so their `WordGuesses` is not in `KeyDown`.
-    - `OtherInput`: a key up, a click or a scroll in the event tap.
+    - `Scroll`: a scroll event in the event tap. One move of the wheel or the trackpad gives many events. When they settle, TypeAlike reads the screen again.
+    - `OtherInput`: a key up or a click in the event tap.
     - `FieldRead`: the read of the focused field and its app through Accessibility.
     - `WindowWalk`: the read of the whole tree of the focused window, which wakes the text area of Word, once for each window. Each later call for the same window ends at once.
     - `CaretRead`: the read of the caret and the frame of the field.
@@ -421,4 +424,4 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - `HistorySave` and `SettingsSave`: the saves of the earlier writing and of the settings.
     - `ScreenRead`: each read of the screen text on the queue of the screen reads, from the Accessibility tree or by OCR.
     - An operation inside another operation counts for both. Thus the totals of a minute can add up to more than the minute.
-  - `slow operation`: one run of an operation above its limit, at once, with `operation` and `duration_ms`. The limit is 20 ms for `KeyDown` and `OtherInput`, 1 s for `ScreenRead`, and 200 ms for the others (`Operation::is_slow`). A screen read runs off the main thread, and an OCR often takes more than 200 ms.
+  - `slow operation`: one run of an operation above its limit, at once, with `operation` and `duration_ms`. The limit is 20 ms for `KeyDown`, `Scroll` and `OtherInput`, 1 s for `ScreenRead`, and 200 ms for the others (`Operation::is_slow`). A screen read runs off the main thread, and an OCR often takes more than 200 ms.

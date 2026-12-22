@@ -39,7 +39,10 @@ const SLOW_OPERATION: Duration = Duration::from_millis(200);
 pub enum Operation {
     /// A key down in the keyboard watch, with all the work for the key in it.
     KeyDown,
-    /// A key up, a click or a scroll in the keyboard and mouse watch.
+    /// A scroll in the keyboard and mouse watch. The screen read after a scroll starts when the
+    /// scrolls settle.
+    Scroll,
+    /// A key up or a click in the keyboard and mouse watch.
     OtherInput,
     /// A read of the focused field and its app.
     FieldRead,
@@ -69,7 +72,7 @@ impl Operation {
     #[must_use]
     pub fn is_slow(self, duration: Duration) -> bool {
         let limit = match self {
-            Self::KeyDown | Self::OtherInput => SLOW_INPUT,
+            Self::KeyDown | Self::Scroll | Self::OtherInput => SLOW_INPUT,
             Self::ScreenRead => SLOW_SCREEN_READ,
             Self::FieldRead
             | Self::WindowWalk

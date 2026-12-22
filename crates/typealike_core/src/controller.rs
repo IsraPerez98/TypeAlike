@@ -1581,6 +1581,9 @@ impl Controller {
         }
         let is_only_a_look = self.app.is_cursor_look(read.id);
         let is_anchor_moved = self.app.on_cursor_look(&read);
+        if let Some(outcome) = self.app.take_input_line_outcome() {
+            shell.record_input_line(outcome);
+        }
         if !is_only_a_look {
             if self.app.start_ocr_warm_up(&read, &*shell) {
                 shell.warm_up_ocr();

@@ -5,7 +5,7 @@
 use crate::desktop::{
     Confidence, CursorLook, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenText, Surroundings,
 };
-use crate::engine::{Engine, Reaction};
+use crate::engine::{Engine, InputLineOutcome, NoInputLineText, Reaction};
 use crate::inference::{InferenceRequest, TypoCheck};
 use crate::key::{Key, Press};
 use crate::settings::{HistoryAccess, HistoryScope, KeptTexts, Settings};
@@ -107,6 +107,60 @@ fn read_that_shows_the_typed_key_adds_no_second_copy_of_it() {
     session_after_read_of(&mut engine, &terminal(), "❯ fix the bug");
 
     assert_eq!(engine.text_before_caret(), "fix the bug");
+}
+
+#[test]
+fn read_of_the_session_tells_once_what_it_took_from_the_input_line() {
+    let rows = ["❯ fix the bu", "❯", "fix the bu"];
+
+    let outcomes = rows.map(|line| {
+        let mut engine = engine_with(&Settings::default());
+        session_after_read_of(&mut engine, &terminal(), line);
+        (engine.take_input_line_outcome(), engine.take_input_line_outcome())
+    });
+
+    assert_eq!(
+        outcomes,
+        [
+            (Some(InputLineOutcome::Taken), None),
+            (
+                Some(InputLineOutcome::NotTaken(NoInputLineText::OnlyPromptMark)),
+                None
+            ),
+            (
+                Some(InputLineOutcome::NotTaken(NoInputLineText::NoPromptMark)),
+                None
+            ),
+        ]
+    );
+}
+
+#[test]
+fn read_that_started_in_the_session_before_tells_that_it_gave_no_input_line() {
+    let mut engine = engine_with(&Settings::default());
+    let desktop = terminal();
+    type_text_in(&mut engine, &desktop, "fix the parser");
+    let id = engine
+        .start_screen_read(WINDOW_TREE_READ)
+        .expect("the session reads the screen");
+    engine.on_key(Key::Enter, Press::First, &desktop);
+    engine.on_key(Key::Char('g'), Press::First, &desktop);
+
+    answer_with_input_line(&mut engine, &desktop, id, "❯ fix the parser");
+
+    assert_eq!(
+        engine.take_input_line_outcome(),
+        Some(InputLineOutcome::NotTaken(NoInputLineText::EarlierRead))
+    );
+}
+
+#[test]
+fn field_with_readable_text_tells_nothing_about_its_input_line() {
+    let mut engine = engine_with(&Settings::default());
+
+    session_after_read_of(&mut engine, &FakeDesktop::default(), "❯ fix the bu");
+
+    assert_eq!(engine.take_input_line_outcome(), None);
 }
 
 #[test]

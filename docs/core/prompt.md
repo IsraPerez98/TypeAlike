@@ -211,6 +211,14 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-03. The part passes eac
   - A line that goes past the middle of the cursor gives no text, because it is a placeholder or the cursor is inside the line. A line that the OCR is not sure of also gives no text.
   - When the typed text starts with the end of the line, as when the read shows the first key, that part does not come twice.
   - A read that ran when the session started gives no text (`InputLineText::Closed`). Its capture can show the input line of the session before, which the user sent with Enter.
+  - Core tells the platform what each such read gave the session (`InputLineOutcome`, `Shell::record_input_line`), and the suggestion log of macOS writes it (`read the input line`). `Taken` is a session that starts with the text of the line. `NotTaken` gives the reason (`NoInputLineText`):
+    - `EarlierRead`: the read ran when the session started.
+    - `NoCursor`: the look of the read found no block cursor.
+    - `NoLine`: no line ends right before the cursor on its row.
+    - `UnsureText`: text recognition is not sure of the line.
+    - `CursorOnText`: the line goes on past the middle of the cursor.
+    - `NoPromptMark`: the line does not start with a prompt mark, as the second row of a long input.
+    - `OnlyPromptMark`: the line holds only its prompt mark, so the input was empty.
   - The earlier writing, the word bias of the session, the phrases and the typo fixes do not use this text, because the OCR can read it wrong (`Session::text_without_screen_text`). The typo fixes stay off while the word at the caret or the word before it holds a part of it.
   - On `terminal_agent.jsonl` with `--session-start first-key --replay word` (Gemma 4 E4B on Metal, 2026-12-03), 15 of its 57 prompts changed: the 10 cases with text on the input line, their 3 replays, and the 2 shell cases with the robbyrussell prompt. The next word matched in 48 of 57 against 42 (6 helped, 0 harmed, sign test p = 0.031), the wrong words went from 38 to 29, and the log probability of the next word changed by +0.300 (95% interval +0.037 to +0.564). The shell cases with a zsh or a bash prompt did not change.
 - The lines of the field below the row of the caret, such as the status lines of an agent, are below the caret. The other lines of the field count as above it, also a line on the row of the caret that does not match the typed text, such as text that the user typed before the session and that the session did not take.

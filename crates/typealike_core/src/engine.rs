@@ -40,7 +40,8 @@ use session::{InputLineText, Session};
 use spelling::Dictionary;
 use suggestion::{ends_with_typo, fix_after_delimiter, typed_after_letters};
 
-pub use cursor_anchor::{MirrorAnchor, MirrorAnchorKind};
+pub use crate::screen::NoInputLineText;
+pub use cursor_anchor::{InputLineOutcome, MirrorAnchor, MirrorAnchorKind};
 pub use offer::NoGhostReason;
 pub(crate) use preface::ScreenAnswer;
 pub use reaction::{AfterAccept, Reaction, WordFix};
@@ -113,6 +114,8 @@ pub(crate) struct Engine {
     hiding_rule: Option<HidingRule>,
     /// Why the answer of the last completion shows no ghost text, when no rule hid it.
     no_ghost_reason: Option<NoGhostReason>,
+    /// What the newest read of the screen gave the session from its input line.
+    input_line_outcome: Option<InputLineOutcome>,
 }
 
 impl Default for Engine {
@@ -154,6 +157,7 @@ impl Default for Engine {
             last_key: None,
             hiding_rule: None,
             no_ghost_reason: None,
+            input_line_outcome: None,
         };
         engine.use_settings(&settings);
         engine

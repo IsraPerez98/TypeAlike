@@ -20,7 +20,9 @@ use crate::desktop::{
     TreeRead,
 };
 use crate::diagnostics::KeptItems;
-use crate::engine::{Engine, HidingRule, MirrorAnchor, NoGhostReason, Reaction, ScreenAnswer};
+use crate::engine::{
+    Engine, HidingRule, InputLineOutcome, MirrorAnchor, NoGhostReason, Reaction, ScreenAnswer,
+};
 use crate::history::HistoryEntry;
 use crate::inference::{Completion, InferenceError, InferenceRequest};
 use crate::key::{Key, Press};
@@ -905,6 +907,12 @@ impl App {
     /// ghost text shows, or a rule hid its suggestion.
     pub fn take_no_ghost_reason(&mut self) -> Option<NoGhostReason> {
         self.engine.take_no_ghost_reason()
+    }
+
+    /// Returns what the newest read of the screen gave the session from the input line of a field
+    /// that shows its text only on the screen, once.
+    pub fn take_input_line_outcome(&mut self) -> Option<InputLineOutcome> {
+        self.engine.take_input_line_outcome()
     }
 
     /// Handles `text`, the text that the completion of the last [`Reaction::Request`] added so far.

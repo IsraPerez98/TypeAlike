@@ -8,7 +8,7 @@ use objc2_application_services::AXUIElement;
 use tracing::Span;
 use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView, SuggestionEnd};
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
-use typealike_core::engine::{HidingRule, NoGhostReason};
+use typealike_core::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use typealike_core::inference::InferenceEvent;
 use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
@@ -299,6 +299,16 @@ impl ShellRecords {
             ?reason,
             ended_by = ended_by.map(tracing::field::debug),
             "drew no ghost text"
+        );
+    }
+
+    /// Writes what the newest screen read gave the session from the input line of a terminal.
+    pub(crate) fn input_line(&self, outcome: InputLineOutcome) {
+        tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            screen_read = self.screen_read.map(tracing::field::debug),
+            ?outcome,
+            "read the input line"
         );
     }
 

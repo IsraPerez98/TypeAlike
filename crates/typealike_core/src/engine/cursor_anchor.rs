@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use crate::desktop::{CursorLook, ScreenRead, ScreenReadId, ScreenRect, ScreenText};
-use crate::screen;
+use crate::screen::{self, NoInputLineText};
 
 use super::Engine;
 use super::session::{FieldTextAccess, InputLineText, Session};
@@ -285,23 +285,45 @@ impl CursorLooks {
     }
 }
 
+/// What a read of the screen gave a session from the input line of a field that shows its text only
+/// on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputLineOutcome {
+    /// The session starts with the text before the block cursor.
+    Taken,
+    /// The session knows only the typed keys.
+    NotTaken(NoInputLineText),
+}
+
 /// Starts the text of `session` with the text before `cursor` on the input line of `read`
 /// ([`screen::text_before_cursor`]), when `read` is the read of the screen of the session and
 /// `cursor` is the block cursor of its capture. The user can start a session on an input line that
 /// holds text from before, and the field gives only its keys. The session takes that text once,
-/// and never from a read that ran when it started ([`InputLineText::Closed`]).
-fn take_input_line_text(session: &mut Session, read: &ScreenRead, cursor: ScreenRect) {
-    let is_open = !session.has_screen_read && session.input_line == InputLineText::Open;
-    if !is_open || session.field.text != FieldTextAccess::OnlyOnScreen {
-        return;
+/// and never from a read that ran when it started ([`InputLineText::Closed`]). Returns what the
+/// session took, or `None` for a read that has no input line for the session.
+fn take_input_line_text(
+    session: &mut Session,
+    read: &ScreenRead,
+    cursor: Option<ScreenRect>,
+) -> Option<InputLineOutcome> {
+    let screen_text = read.text.as_ref()?;
+    if session.has_screen_read || session.field.text != FieldTextAccess::OnlyOnScreen {
+        return None;
     }
-    if let Some(text) = read
-        .text
-        .as_ref()
-        .and_then(|text| screen::text_before_cursor(text, cursor))
-    {
-        session.start_with_screen_text(&text);
-    }
+    let held = match session.input_line {
+        InputLineText::Taken(_) => return None,
+        InputLineText::Closed => Err(NoInputLineText::EarlierRead),
+        InputLineText::Open => cursor
+            .ok_or(NoInputLineText::NoCursor)
+            .and_then(|cursor| screen::text_before_cursor(screen_text, cursor)),
+    };
+    Some(match held {
+        Ok(text) => {
+            session.start_with_screen_text(&text);
+            InputLineOutcome::Taken
+        }
+        Err(reason) => InputLineOutcome::NotTaken(reason),
+    })
 }
 
 impl Engine {
@@ -359,10 +381,15 @@ impl Engine {
         let found_before = looks.found;
         let cursor = looks.keep(read.id, read.cursor.as_ref(), spot, cell);
         let is_moved = looks.found != found_before;
-        if let Some(cursor) = cursor {
-            take_input_line_text(session, read, cursor);
+        if let Some(outcome) = take_input_line_text(session, read, cursor) {
+            self.input_line_outcome = Some(outcome);
         }
         is_moved
+    }
+
+    /// Returns what the newest read of the screen gave the session from its input line, once.
+    pub(crate) fn take_input_line_outcome(&mut self) -> Option<InputLineOutcome> {
+        self.input_line_outcome.take()
     }
 
     /// Returns `read` without the screen lines beside the pane of its field, when the read looked
