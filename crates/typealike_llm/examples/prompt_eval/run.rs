@@ -1,5 +1,7 @@
 //! The model session of the eval, and the run of one case through a new app.
 
+mod typing;
+
 use std::num::NonZeroU32;
 use std::path::Path;
 use std::sync::{Arc, mpsc};
@@ -29,6 +31,8 @@ use crate::score::{
     CaseKind, Outcome, cumulative_log_probabilities, fixed_word, holds_leak, intended_word, is_match,
     next_word, words,
 };
+
+pub use typing::TypedKeys;
 
 /// The label of the screen of the previous app in a prompt.
 const PREVIOUS_SCREEN_LABEL: &str = "The screen of the app that I used just before:";
@@ -285,22 +289,7 @@ impl Typing<'_> {
         model: &mut ModelSession,
         preparation: Preparation,
     ) -> anyhow::Result<(App, KeyRun)> {
-        let mut app = App::new();
-        app.use_settings(self.settings);
-        app.use_history(self.history.to_vec());
-        if !self.dictionaries.is_empty() {
-            app.use_spell_checkers(
-                self.dictionaries
-                    .iter()
-                    .map(|dictionary| Box::new(dictionary.clone()) as Box<dyn SpellChecker>)
-                    .collect(),
-            );
-        }
-        self.leave_previous_app(model, &mut app)?;
-        for (screen, field) in self.case.earlier_reads(&self.field) {
-            self.settle(model, &mut app, &field, Some(screen), Preparation::Skip)?;
-            app.on_scroll();
-        }
+        let mut app = self.open_app(model)?;
         let screen = self.case.screen.as_ref();
         let opened = match self.session_start {
             SessionStart::LastKey => self.settle(model, &mut app, &self.field, screen, preparation)?,
@@ -328,6 +317,28 @@ impl Typing<'_> {
             bail!("case {} shows no screen of the previous app", self.case.id);
         }
         Ok((app, KeyRun { answer, millis }))
+    }
+
+    /// Returns a new app that knows the settings and the earlier writing of the case, the previous
+    /// app and the earlier screens, each followed by a scroll.
+    fn open_app(&self, model: &mut ModelSession) -> anyhow::Result<App> {
+        let mut app = App::new();
+        app.use_settings(self.settings);
+        app.use_history(self.history.to_vec());
+        if !self.dictionaries.is_empty() {
+            app.use_spell_checkers(
+                self.dictionaries
+                    .iter()
+                    .map(|dictionary| Box::new(dictionary.clone()) as Box<dyn SpellChecker>)
+                    .collect(),
+            );
+        }
+        self.leave_previous_app(model, &mut app)?;
+        for (screen, field) in self.case.earlier_reads(&self.field) {
+            self.settle(model, &mut app, &field, Some(screen), Preparation::Skip)?;
+            app.on_scroll();
+        }
+        Ok(app)
     }
 
     /// Whether the case has a previous app, both apps share their earlier writing with all apps,
@@ -428,7 +439,13 @@ impl Typing<'_> {
     ) -> anyhow::Result<Settled> {
         let screen = self.case.screen.as_ref();
         let (before_key, _) = self.case.last_key()?;
-        let mut settled = self.settle(model, app, &self.case.field(String::new()), screen, preparation)?;
+        let mut settled = self.settle(
+            model,
+            app,
+            &self.case.field(String::new()),
+            self.case.screen_at_focus(),
+            preparation,
+        )?;
         let held = self.case.typed_before_session();
         let to_type = before_key
             .strip_prefix(held)
@@ -566,6 +583,41 @@ impl Typing<'_> {
     }
 }
 
+impl<'case> Typing<'case> {
+    fn of(setup: CaseSetup<'case>, arguments: &Arguments) -> anyhow::Result<Self> {
+        let CaseSetup {
+            case,
+            history,
+            settings,
+            dictionaries,
+            version,
+        } = setup;
+        let (before_key, last_key) = case.last_key()?;
+        Ok(Self {
+            case,
+            history,
+            settings,
+            dictionaries,
+            field: case.field(before_key),
+            last_key,
+            typed_field: case.field(case.before.clone()),
+            version,
+            word_bias: arguments.word_bias,
+            tail_cut: arguments.tail_cut,
+            session_start: arguments.session_start,
+        })
+    }
+}
+
+/// Types the text of the case of `setup` in a new app at the pace of a writer.
+pub fn type_case(
+    model: &mut ModelSession,
+    setup: CaseSetup<'_>,
+    arguments: &Arguments,
+) -> anyhow::Result<TypedKeys> {
+    Typing::of(setup, arguments)?.type_in_time(model)
+}
+
 /// Runs the case of `setup` in a new app: presses its last key, then Tab, then the last key again
 /// after the app prepared the prompt.
 pub fn run_case(
@@ -573,27 +625,8 @@ pub fn run_case(
     setup: CaseSetup<'_>,
     arguments: &Arguments,
 ) -> anyhow::Result<CaseRun> {
-    let CaseSetup {
-        case,
-        history,
-        settings,
-        dictionaries,
-        version,
-    } = setup;
-    let (before_key, last_key) = case.last_key()?;
-    let typing = Typing {
-        case,
-        history,
-        settings,
-        dictionaries,
-        field: case.field(before_key),
-        last_key,
-        typed_field: case.field(case.before.clone()),
-        version,
-        word_bias: arguments.word_bias,
-        tail_cut: arguments.tail_cut,
-        session_start: arguments.session_start,
-    };
+    let case = setup.case;
+    let typing = Typing::of(setup, arguments)?;
     let (mut app, cold) = typing.press_last_key(model, Preparation::Skip)?;
     let accepted = match app.on_key(Key::Tab, Press::First, &typing.typed_field) {
         Reaction::Accept { text, .. } | Reaction::Replace { text, .. } => text,

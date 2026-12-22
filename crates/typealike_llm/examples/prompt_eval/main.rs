@@ -280,6 +280,16 @@
 //! cases are in a notes or document app. Run it with `--reply-words on` and `off` for a change to
 //! the words of the answered messages.
 //!
+//! `--timed-typing on` types the whole text of each case, `before` and then `next`, at the pace of
+//! a writer: 150 ms after a letter, 250 ms after a word and 700 ms after each third word. The model
+//! answers in its real time, a key replaces a request that still runs, and the read of the screen
+//! at the first key answers after 200 ms. The report gives the keys whose ghost text showed before
+//! the next key, and how many of them start with the text that the writer typed next. `--save`
+//! writes these counts of each case. A case with a `focus_screen` shows that screen when the field
+//! gets the focus, and `screen` at the first key, so the run also measures a prompt that changes
+//! while the writer types. `cases/screen_change.jsonl` has made-up cases of this kind. Do not
+//! compare runs that shared the computer with other heavy work.
+//!
 //! `cases/register.jsonl` has cases from the chat and email texts of the stores of `writers/`, each
 //! with its text left out of the history, as in `left_out.jsonl`. The caret is before a word that
 //! the writer uses mostly in one kind of place: at least 80 percent of its counts in chats or in
@@ -307,11 +317,11 @@ use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
-use crate::arguments::{Arguments, USAGE};
+use crate::arguments::{Arguments, TimedTyping, USAGE};
 use crate::case::{Case, history_of, read_writers, settings_for_case};
 use crate::dictionary::FileDictionary;
-use crate::report::write_report;
-use crate::run::{CaseRun, CaseSetup, ModelSession, run_case, with_measures};
+use crate::report::{write_report, write_typing_report};
+use crate::run::{CaseRun, CaseSetup, ModelSession, run_case, type_case, with_measures};
 use crate::score::{Comparison, Outcome, Summary};
 
 /// The variable with the log levels, as in the app.
@@ -406,9 +416,21 @@ fn main() -> anyhow::Result<()> {
         arguments.drafter,
     )?;
     let mut runs = Vec::new();
+    let mut typed = Vec::new();
     for (case, version) in cases.iter().zip(1..) {
         let history = history_of(case, &writers)?;
         let settings = settings_for_case(&settings, case, &history, arguments.shared_history);
+        if arguments.timed_typing == TimedTyping::On {
+            let setup = CaseSetup {
+                case: &case.at_time_of(&history),
+                history: &history,
+                settings: &settings,
+                dictionaries: &dictionaries,
+                version,
+            };
+            typed.push(type_case(&mut model, setup, &arguments)?);
+            continue;
+        }
         for checkpoint in case.at_time_of(&history).checkpoints(arguments.replay) {
             let setup = CaseSetup {
                 case: &checkpoint,
@@ -421,6 +443,13 @@ fn main() -> anyhow::Result<()> {
         }
     }
     drop(model);
+    if arguments.timed_typing == TimedTyping::On {
+        if let Some(path) = &arguments.save {
+            write_json_lines(path, &typed)?;
+        }
+        write_typing_report(&mut io::stdout().lock(), &typed)?;
+        return Ok(());
+    }
     if let Some(path) = &arguments.prompts {
         write_prompts(path, &runs)?;
     }

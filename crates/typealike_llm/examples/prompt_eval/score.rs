@@ -96,7 +96,7 @@ fn joins(edge: Option<char>, neighbor: Option<char>) -> bool {
 
 /// Returns whether the first word of `accepted` is the first word of `next`. Signs after the word,
 /// such as a period or a comma, do not count.
-fn is_next_word(accepted: &str, next: &str) -> bool {
+pub fn is_next_word(accepted: &str, next: &str) -> bool {
     let word = next_word(accepted);
     !word.trim().is_empty() && word == next_word(next)
 }

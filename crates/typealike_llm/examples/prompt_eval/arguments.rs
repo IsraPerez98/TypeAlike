@@ -16,7 +16,7 @@ pub const USAGE: &str = "usage: prompt_eval MODEL.gguf CASES.jsonl [--baseline R
      [--batch TOKENS] [--drafter on|off] [--word-choice off|light|medium|strong] [--word-bias on|off] [--shared-history on|off] [--tail-cut on|off] \
      [--typo-rule on|off] [--sentence-stop on|off] [--length very_short|short|medium|long|very_long] [--replay off|word|character] \
      [--screen on|off] [--clipboard on|off] [--history on|off] [--reply-words on|off] [--preparation on-focus|first-key] \
-     [--session-start last-key|first-key] [--previous-app on|off]";
+     [--session-start last-key|first-key] [--previous-app on|off] [--timed-typing on|off]";
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Arguments {
@@ -50,6 +50,15 @@ pub struct Arguments {
     pub reply_words: ReplyWords,
     pub preparation: PromptPreparation,
     pub session_start: SessionStart,
+    pub timed_typing: TimedTyping,
+}
+
+/// Whether the eval types the whole text of each case at the pace of a writer, in place of the
+/// scores of the last key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimedTyping {
+    On,
+    Off,
 }
 
 /// Whether the model runs with its drafter, when the folder of the model holds the drafter.
@@ -135,6 +144,7 @@ impl Arguments {
             reply_words: ReplyWords::On,
             preparation: PromptPreparation::default(),
             session_start: SessionStart::LastKey,
+            timed_typing: TimedTyping::Off,
         };
         for option in options.chunks(2) {
             match option {
@@ -191,6 +201,9 @@ impl Arguments {
                 }
                 [name, preparation] if name == "--preparation" => {
                     parsed.preparation = preparation_named(preparation)?;
+                }
+                [name, timed] if name == "--timed-typing" => {
+                    parsed.timed_typing = switch_named(timed, TimedTyping::On, TimedTyping::Off)?;
                 }
                 _ => return None,
             }
@@ -352,6 +365,7 @@ mod tests {
                 reply_words: ReplyWords::On,
                 preparation: PromptPreparation::OnFocus,
                 session_start: SessionStart::LastKey,
+                timed_typing: TimedTyping::Off,
             })
         );
     }
@@ -439,6 +453,18 @@ mod tests {
         });
 
         assert_eq!(accesses, cases.map(|(_, accesses)| accesses));
+    }
+
+    #[test]
+    fn timed_typing_option_types_at_the_pace_of_a_writer() {
+        let names = ["on", "off", "maybe"];
+
+        let choices = names.map(|name| {
+            parse(&["model.gguf", "cases.jsonl", "--timed-typing", name])
+                .map(|arguments| arguments.timed_typing)
+        });
+
+        assert_eq!(choices, [Some(TimedTyping::On), Some(TimedTyping::Off), None]);
     }
 
     #[test]

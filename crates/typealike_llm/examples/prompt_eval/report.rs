@@ -2,9 +2,18 @@
 
 use std::io::{self, Write};
 
+use crate::run::TypedKeys;
 use crate::score::{Comparison, ReferenceScore, SizeTime, Summary};
 
 const SMALLEST_SHOWN_P_VALUE: f64 = 0.001;
+
+/// Writes the keys of `typed` whose ghost text showed in time, and how many of them were right.
+pub fn write_typing_report(output: &mut impl Write, typed: &[TypedKeys]) -> io::Result<()> {
+    let sum = |count: fn(&TypedKeys) -> usize| typed.iter().map(count).sum::<usize>();
+    writeln!(output, "typed keys:    {}", sum(|case| case.keys))?;
+    writeln!(output, "shown in time: {}", sum(|case| case.shown))?;
+    writeln!(output, "right:         {}", sum(|case| case.right))
+}
 
 pub fn write_report(
     output: &mut impl Write,

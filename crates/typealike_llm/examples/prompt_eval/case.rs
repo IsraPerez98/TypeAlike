@@ -40,6 +40,10 @@ pub struct Case {
     after: String,
     clipboard: Option<String>,
     pub screen: Option<CaseScreen>,
+    /// The screen of the read when the field got the focus, when the read at the first key shows
+    /// another screen.
+    #[serde(default)]
+    focus_screen: Option<CaseScreen>,
     /// The reads of the screen of the same window before `screen`, oldest first.
     #[serde(default)]
     earlier_screens: Vec<CaseScreen>,
@@ -164,6 +168,11 @@ impl Case {
             now: self.now.or(newest.map(|written_at| written_at.0)),
             ..self.clone()
         }
+    }
+
+    /// Returns the screen of the read when the field got the focus.
+    pub fn screen_at_focus(&self) -> Option<&CaseScreen> {
+        self.focus_screen.as_ref().or(self.screen.as_ref())
     }
 
     /// Returns the text that the field held before the session, empty when it held none.

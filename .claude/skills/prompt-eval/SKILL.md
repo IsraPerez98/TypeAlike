@@ -49,6 +49,8 @@ cargo run --release -p typealike_llm --example prompt_eval -- MODEL.gguf crates/
 - `first-key`: field opens without that text, session starts at first character, like new message. Eval then types text: screen read answers first key, input settles after each line break + after space after sentence end. Newer key replaces request of each key, so model runs only at last key.
 - Run earlier-writing sets with both values for examples change. Gap = what examples lose when user types whole text in one session.
 
+- `--timed-typing on` types whole text of each case at writer pace (150 ms after letter, 250 ms after word, 700 ms after each third word) while model answers in real time. Report gives keys with ghost text before next key + how many right, no other scores. `--save` writes counts per case. Run nothing heavy at same time.
+
 ### Backend and speed
 
 - `--backend cpu|vulkan|cuda|metal` sets backend (default: Metal on macOS, else CPU).
@@ -216,6 +218,10 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - `message_times.jsonl` does not use these five groups.
   - Run with `--name "Sara Novak"` on graphics card for change to screen reads or chat lines user scrolled past.
   - `cases/scrolled_gen.py` rewrites set, `--check` makes sure of reads per group.
+- `cases/screen_change.jsonl`: made-up chats + terminals where screen changes between focus and first key. Case field `focus_screen` holds screen of focus, `screen` holds read at first key.
+  - Groups: `status` (only count or contact status changes), `message` (long message arrives, reply needs it), `short` (short message arrives), `agent` (terminal footer changes).
+  - Run with `--timed-typing on --name "Sara Novak" --length long --sentence-stop off --word-choice medium` for change to when session takes new prompt. Run each build twice, second run shows noise. Compare groups from `--save`, not total.
+  - `cases/screen_change_gen.py` rewrites set, `--check` makes sure of new words per group.
 - `cases/message_times.jsonl`: Telegram + WhatsApp chats of `conversation.jsonl` + `scrolled.jsonl`, where text recognition joins message time to end of its last line ("see you there 9:57"), as macOS does when small gap divides them.
   - Groups: `joined` (same caret + next word, for change harm) + `end` (caret after whole message, leak case whose leaks = joined times).
   - Groups `joinedpm` + `endpm` = same cases on 12-hour clock, half of day joined to each time ("9:41PM"), as text recognition reads it.
@@ -251,13 +257,13 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
 cargo run --release -p typealike_llm --example replay_eval -- MODEL.gguf --log PATH --max-rows 200 --out SCORES.jsonl
 ```
 
-- The log holds what the user wrote. Give its path only on the command line. Never copy the log or a part of it into the repository.
-- For each key request at the start of a word, the eval finds the word that the user typed next in the later requests of the same app.
-- It scores that word with the whole prompt and with a copy without each section: `screen`, `previous_app`, `examples`, `clipboard`, `last_line` and `after_caret`.
-- The gain is the log probability with the section less the log probability without it. The report gives the rows, the mean gain, its 95% interval, and `up` and `down` for each section, for all apps and for each app. It shows no text of the log.
-- The comparison is paired on the same prompts, so it shows cause and effect. A comparison of two days can point the wrong way.
-- `--max-rows N --seed N` picks a random sample. `--apps` keeps only the named apps. A gain for one app needs a few hundred rows.
-- `--out` keeps the scores of the finished rows (ids, variant names and numbers).
+- Log holds what user wrote. Give its path only on command line. Never copy log or any part of it into repository.
+- Per key request at word start, eval finds word user typed next in later requests of same app.
+- Scores that word with whole prompt + with copy lacking each section: `screen`, `previous_app`, `examples`, `clipboard`, `last_line`, `after_caret`.
+- Gain = log probability with section minus without it. Report gives rows, mean gain, its 95% interval, `up` + `down` per section, for all apps + per app. Shows no log text.
+- Comparison paired on same prompts, so shows cause and effect. Comparing two days can point wrong way.
+- `--max-rows N --seed N` picks random sample. `--apps` keeps only named apps. Gain for one app needs few hundred rows.
+- `--out` keeps scores of finished rows (ids, variant names, numbers).
 
 ## First key
 
