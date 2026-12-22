@@ -280,11 +280,12 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-03. The part passes eac
   - A new prompt makes the model decode all the text after the change, and each key stops that decode. Thus the next suggestions came late.
   - Few new words are at most 6 estimated tokens, about 3 words (`FEW_NEW_TOKENS`), as when a count or the status of a contact changes. The words of the examples do not count, so a new pick of the examples also waits.
   - Another last line above the field takes the new prompt at once, also when the line is short, because it is often the message that the user answers. The same applies to an answer after the input settled, and to a prompt that had no screen text.
+  - A prompt that does not know the row of the caret, as in a terminal where no look finds the cursor, has no last line above the field ("Field that hides its text"). Thus a short new line there waits for the settle.
   - At the settle, the session takes the new prompt with new examples, and TypeAlike prepares it. A shown suggestion stays.
-  - While a suggestion still runs at the settle, the old prompt stays until the settle after it, because the model could not prepare the new prompt before the next key.
+  - While a suggestion still runs at the settle, the old prompt stays until the settle after it, because the model could not prepare the new prompt before the next key. When the text reached the next step of the examples, the session takes the new prompt also then (`docs/core/earlier-writing.md`, "Examples of the prompt").
   - Measured on the made-up set `screen_change.jsonl` with `--timed-typing on` (26 cases, 1675 keys, `--name "Sara Novak" --length long --sentence-stop off --word-choice medium`, Gemma 4 E4B on Metal, 2026-12-22) against the build before this rule. Two runs of each build gave the same counts:
     - `status` (a count or the status of the contact changes, 539 keys): 534 keys got a ghost text before the next key, against 520. The ghost text was right at 390 keys, against 382. 5 of the 8 cases got more, and none got fewer.
-    - `message` and `short` (a new message comes) and `agent` (the last line of a terminal changes): no count changed.
+    - `message` and `short` (a new message comes) and `agent` (the footer of a terminal changes): no count changed. In `agent`, each of the 147 keys got a ghost text in both builds, so this set does not show a gain in terminals.
 - A scroll moves the text on the screen, so the next key of the session reads the screen again, and its answer replaces the text of the session one more time.
 - Each read has a deadline: 5 s after the start of the newest read (`SCREEN_READ_DEADLINE`, `Timer::ScreenReadDeadline`). A read that gets no answer by then ends as an answer without text (`App::end_unanswered_screen_reads`):
   - On macOS, one read that did not answer stopped each later screen read, OCR, prepared prompt and look at the cursor for 7 h, while the user typed.
