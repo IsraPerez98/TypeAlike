@@ -47,7 +47,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 
 - The read of the AX tree looks at the siblings of the focused field first, then at the siblings of each parent, up to the window. It looks at 2000 elements at most (`MAX_ELEMENTS`).
 - The read skips each secure text field (`AXSecureTextField`) and its children.
-- The window is the window of the field, else the focused window of its app (`FocusedField::window`). The text view of some apps, as Telegram, gives no window. In the log of one day, each of the 29 reads of the tree in Telegram gave no text, so each session needed an OCR of the whole window.
+- The window is the window of the field, else the focused window of its app (`FocusedField::window`). The text view of some apps, as Telegram, gives no window. Without the focused window of the app, the read of the tree gave no text there, so each session needed an OCR of the whole window.
   - When the parents of the field end before the read gets to the window, the read then looks at the rest of that window. It skips the part of the tree that it read before.
   - The OCR uses the same window for the visible part of the field.
 - An element that does not overlap the window does not show. An element without area can hold elements that show, so the read looks at its children.
@@ -129,7 +129,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 
 - One event reads the focused field at most once (`AppKitShell::surroundings`). Core asks for the field up to 8 times in one event, and each read is many AX queries on the main thread. The next event reads the field again, and so does a call after `Shell::refresh_focus` or `Shell::wake_field_text` in the same event.
   - The class of the focused field (`Desktop::field`) follows the same rule (`AppKitShell::field_class`). Core asks for it more than once in some events, as the first key of a session and the settle of the input.
-  - In the log of one day, TypeAlike read the field 2.26 times for each key down, and 61 percent of the reads came within 15 ms of a read of the same field (about 26 s for each day on the main thread).
+  - Without this rule, most reads of the field came some milliseconds after a read of the same field.
 - Chromium browsers and Electron apps build the AX tree of their web content only after an assistive app asks for it. When an app comes to the front, the focus tracker sets `AXEnhancedUserInterface` on a Chromium browser and `AXManualAccessibility` on any other app (`wake_web_accessibility`).
 - An Electron app that still starts answers that request with `CannotComplete`, and then it builds no tree. Thus the tracker asks again at each key and each settled input until the app answers (`FrontmostApp::is_web_content_asleep`). The request waits at most as long as the other AX queries (`bound_queries`).
 - Word builds the text area of a document only after an assistive app reads the tree of its window. Until then, the focused element is an `AXSplitGroup` and the page is an empty `AXLayoutArea`. Word refuses `AXManualAccessibility` and `AXEnhancedUserInterface` (`AttributeUnsupported`, `NotImplemented`), and they do not help.
@@ -157,16 +157,14 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - In a test on 2026-12-21, the first search of a window took 2 to 16 ms, and a later search of the same window took 0.2 to 7 ms. A search of 64 elements in the window of Chrome took 3 to 12 ms. A search of the window of Herdr read 6 elements in 0.2 to 2 ms.
   - A field with a text range or a value needs no search, so the check adds no AX query there.
 - A focused control that takes no typed text gets no suggestions and no prompt (`is_control_element`, `Field::Excluded`): a button, a check box, a link, a menu button, a menu item, an outline (a tree or a list of files), a pop-up button, a progress bar (`AXProgressIndicator`), a radio button, a row or a slider. Chromium gives some of them a text, as if they were fields.
-  - In the log of one later day, a focused progress bar of Chrome got 4 prepared prompts, 10 screen reads and 3 OCR runs, and no request.
   - A cell is not such a control, because it can be the cell of a spreadsheet.
-  - A list, a heading or a stepper (`AXList`, `AXHeading`, `AXIncrementor`) without a text range is also such a control (`TEXT_RANGE_CONTROL_ROLES`), as the list of the icons of Finder during a type-select. In the log of one day, such a list of Finder got 3 key requests, and a stepper or a heading of Chrome got 4, each with an empty ghost text draw.
+  - A list, a heading or a stepper (`AXList`, `AXHeading`, `AXIncrementor`) without a text range is also such a control (`TEXT_RANGE_CONTROL_ROLES`), as the list of the icons of Finder during a type-select.
   - Such an element with a text range takes typed text, as a list in a web editor of Chrome. But a heading with a text range takes typed text only when an assistive app may set its `AXValue` (the next rule).
-  - A focus without an element is not a control. A chat app can give its field text without a focused element: Telegram showed 46 ghost texts after such reads of the field.
+  - A focus without an element is not a control. A chat app can give its field text without a focused element, as Telegram does.
 - Chromium gives a text range also to a web area, a group, static text and a heading that the user cannot edit, as a video player, a page body or the body of a chat page. Such an element (`AXWebArea`, `AXGroup`, `AXStaticText` or `AXHeading`) gives field text only when an assistive app may set its `AXValue` (`is_editable`).
   - Else it is an excluded field (`has_read_only_text_range`, `Field::Excluded`), as a control is. Its keys get no suggestion and no ghost text, as the shortcut keys of a video player. It also gets no prepared prompt, no screen read and no wake of the field text.
-  - A heading with a settable `AXValue`, as the editable heading of a web editor, stays a field. In the log of one day, a read-only heading of Chrome got 14 prepared prompts and 18 screen reads, and no request. A live check of an editable heading in Chrome is not done yet.
+  - A heading with a settable `AXValue`, as the editable heading of a web editor, stays a field. A live check of an editable heading in Chrome is not done yet.
   - An element without a text range never counts, so the focus on a window (Herdr) and the text-marker path stay as they are. A text area and a text field never count either (the terminal of Ghostty is an `AXTextArea`).
-  - In the log of one day, these elements got about 490 prepared prompts, 840 screen reads, 314 OCR runs and no Tab.
   - The text markers of a web area already need a settable `AXValue` ("Text markers").
   - Checked in Chrome on 2026-11-28 with a DOM focus: a textarea, an input, a contenteditable element with any role, a contenteditable body and CodeMirror 6 give a settable `AXTextArea` or `AXTextField`. A designMode page gives a settable `AXGroup`. A page body, a focusable paragraph, a video and a focusable div give an `AXWebArea` or `AXGroup` that is not settable.
 - A field with the subrole `AXSearchField` (a native search field or an HTML search box) is a search field. The address bar of Chrome gives no subrole.
@@ -176,7 +174,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The terminal of Ghostty gives its mouse selection as its selection, never its cursor. Its text then does not tell where the caret is. The value would put the whole screen after the caret.
   - Herdr (`dev.herdr.`, an app for coding agents with gpui and libghostty) draws its whole window itself. Its focused element is the `AXWindow`, whose content is one `AXGroup` without children, value or selection. `AXManualAccessibility` and `AXEnhancedUserInterface` change nothing (checked with Herdr 0.1.16 on 2026-11-21).
   - Thus a field of these apps without a caret gives no field text and has unreadable text, and core reads its text from the OCR of the screen (`docs/core/prompt.md`, "Field that hides its text").
-  - A sheet (`AXSheet`) or a dialog window (subrole `AXDialog` or `AXSystemDialog`) of these apps is not their surface (`is_surface_without_caret`, `is_dialog`). It shows no terminal, so it does not show its text only on the screen. Without field text, it then gets no screen read and no prepared prompt, and its frame is a field frame only with a text selection. In the log of one day, a small dialog of Herdr got 12 prepared prompts and 14 OCR runs of the whole main window, and no key.
+  - A sheet (`AXSheet`) or a dialog window (subrole `AXDialog` or `AXSystemDialog`) of these apps is not their surface (`is_surface_without_caret`, `is_dialog`). It shows no terminal, so it does not show its text only on the screen. Without field text, it then gets no screen read and no prepared prompt, and its frame is a field frame only with a text selection.
   - The block cursor that the OCR read finds in its capture is the caret of that read in core, so the status bar under the input line is below the caret (`docs/core/prompt.md`, "Field that hides its text").
   - Its field frame is the frame of the focused element, also without a text selection. In Herdr, that is the frame of the window. The OCR, the mirror and the badge use it.
   - In a split of Ghostty, the focused element is the `AXTextArea` of the focused pane, with the frame of that pane. No `AXSplitGroup` is above it (checked with Ghostty 1.4.1 on 2026-11-28).
@@ -269,7 +267,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The background and both text colors follow a switch between the light and the dark appearance while the mirror shows. `colorWithAlphaComponent` gives a color of only one appearance, so the ghost text color comes from a provider that AppKit calls at each draw (`color::dynamic_color`).
 - The mirror shows on the screen that holds the bottom row of points of its anchor, else on the nearest screen (`visible_frame_of`). The anchor at the bottom edge of a field has no height, so its row is the row above that edge, inside the field.
   - A field at the bottom of a display has its bottom edge on the bottom edge of the display, and no screen holds that edge. The left edge and the top edge of a screen are in the screen, the right edge and the bottom edge are not.
-  - When the lookup used the top left corner of the anchor, the mirror did not show there. In the log of one day, the mirror at the field bottom on a display left of the main display drew nothing in 99 of 99 cases.
+  - When the lookup used the top left corner of the anchor, the mirror did not show there, for example at the field bottom on a display left of the main display.
 - A control without a text selection gets no mirror, except in an app that gives no caret ("Fields").
 - When text follows the caret on its line, the mirror shows the typed word and the ghost text below the line of the caret, with the first letter of the ghost text under the caret, or above the line.
 
