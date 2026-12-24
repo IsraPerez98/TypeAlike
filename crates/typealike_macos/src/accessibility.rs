@@ -14,6 +14,7 @@ use objc2_core_foundation::{
     CGSize,
 };
 
+pub(crate) const FOCUSED_ATTRIBUTE: &str = "AXFocused";
 pub(crate) const FOCUSED_ELEMENT_ATTRIBUTE: &str = "AXFocusedUIElement";
 pub(crate) const FOCUSED_WINDOW_ATTRIBUTE: &str = "AXFocusedWindow";
 pub(crate) const MAIN_WINDOW_ATTRIBUTE: &str = "AXMainWindow";
@@ -101,13 +102,10 @@ pub(crate) fn is_search_field(element: &AXUIElement) -> bool {
     copy_string(element, SUBROLE_ATTRIBUTE).is_some_and(|subrole| subrole == SEARCH_FIELD_SUBROLE)
 }
 
-/// Whether the focused element of `system_wide` is a control that takes no typed text, as a button,
-/// a link or a list of files.
-pub(crate) fn is_focused_control(system_wide: &AXUIElement) -> bool {
-    copy_element(system_wide, FOCUSED_ELEMENT_ATTRIBUTE).is_some_and(|element| {
-        is_control(copy_string(&element, ROLE_ATTRIBUTE).as_deref(), || {
-            selected_range(&element).is_some()
-        })
+/// Whether `element` is a control that takes no typed text, as a button, a link or a list of files.
+pub(crate) fn is_control_element(element: &AXUIElement) -> bool {
+    is_control(copy_string(element, ROLE_ATTRIBUTE).as_deref(), || {
+        selected_range(element).is_some()
     })
 }
 
@@ -138,7 +136,17 @@ fn focused_subrole(system_wide: &AXUIElement) -> Result<Option<String>, AXError>
     else {
         return Ok(None);
     };
-    Ok(read_attribute(&element, SUBROLE_ATTRIBUTE)?
+    subrole(&element)
+}
+
+/// Whether `element` can hide its text: a password field, or an element whose app did not answer
+/// in time.
+pub(crate) fn can_element_hide_text(element: &AXUIElement) -> bool {
+    can_hide_text(subrole(element))
+}
+
+fn subrole(element: &AXUIElement) -> Result<Option<String>, AXError> {
+    Ok(read_attribute(element, SUBROLE_ATTRIBUTE)?
         .and_then(|value| value.downcast::<CFString>().ok())
         .map(|subrole| subrole.to_string()))
 }

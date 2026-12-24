@@ -5,6 +5,8 @@ mod caret;
 mod surroundings;
 mod window_tree;
 
+use std::cell::OnceCell;
+
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CGRect};
@@ -14,9 +16,10 @@ use typealike_core::desktop::{Field, Surroundings};
 
 use crate::accessibility::{
     FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, MAIN_WINDOW_ATTRIBUTE, MINIMIZED_ATTRIBUTE,
-    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ATTRIBUTE, bound_queries,
-    can_focused_element_hide_text, copy_attribute, copy_bool, copy_element, copy_string, frame,
-    is_focused_control, is_same, is_search_field, is_secure_text, selected_range,
+    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ATTRIBUTE, WINDOW_ROLE,
+    bound_queries, can_element_hide_text, can_focused_element_hide_text, copy_attribute, copy_bool,
+    copy_element, copy_string, frame, is_control_element, is_same, is_search_field, is_secure_text,
+    selected_range,
 };
 pub(crate) use crate::focus::caret::{FontFace, TextStyle};
 use crate::focus::caret::{caret_bounds, is_terminal_input, terminal_screen_frame, text_style};
@@ -24,7 +27,7 @@ use crate::focus::surroundings::{
     WebPlace, field_labels, field_text, has_read_only_text_range, has_unreadable_text, web_place,
     window_title,
 };
-use crate::focus::window_tree::{holds_password_field, walk_window};
+use crate::focus::window_tree::{focused_text_field, holds_password_field, walk_window};
 use crate::geometry::{Caret, intersection, is_finite_frame};
 
 const MANUAL_ACCESSIBILITY_ATTRIBUTE: &str = "AXManualAccessibility";
@@ -53,6 +56,9 @@ pub(crate) struct FocusTracker {
     frontmost: Option<FrontmostApp>,
     /// The window whose tree [`FocusTracker::wake_field_text`] read last.
     walked_window: Option<CFRetained<AXUIElement>>,
+    /// The focused element in the event that runs now ([`FocusTracker::focused_element`]). One event
+    /// needs it several times, and each search of a window can delay the key.
+    focused: OnceCell<Option<CFRetained<AXUIElement>>>,
 }
 
 /// The frontmost app when [`FocusTracker::refresh`] looked last.
@@ -77,7 +83,13 @@ impl FocusTracker {
             system_wide,
             frontmost: None,
             walked_window: None,
+            focused: OnceCell::new(),
         }
+    }
+
+    /// Drops the focused element of the event before, as the user can move the focus between events.
+    pub(crate) fn forget_focused_element(&mut self) {
+        self.focused = OnceCell::new();
     }
 
     /// Observes the frontmost app; returns whether it changed since the last call.
@@ -156,8 +168,15 @@ impl FocusTracker {
         frame(&element).filter(is_finite_frame)
     }
 
+    /// The focused element ([`field_in_focused_window`]).
     fn focused_element(&self) -> Option<CFRetained<AXUIElement>> {
-        copy_element(&self.system_wide, FOCUSED_ELEMENT_ATTRIBUTE)
+        self.focused
+            .get_or_init(|| {
+                let app_id = self.frontmost.as_ref().and_then(|app| app.app_id.as_deref());
+                copy_element(&self.system_wide, FOCUSED_ELEMENT_ATTRIBUTE)
+                    .map(|element| field_in_focused_window(element, app_id))
+            })
+            .clone()
     }
 
     /// Reads the tree of the focused window of the frontmost app, once for each window. Word builds
@@ -188,10 +207,11 @@ impl FocusTracker {
     pub(crate) fn field(&self) -> Field {
         if self.is_frontmost_eligible()
             && !can_focused_element_hide_text(&self.system_wide)
-            && !is_focused_control(&self.system_wide)
-            && !self
-                .focused_element()
-                .is_some_and(|element| holds_no_typed_text(&element))
+            && !self.focused_element().is_some_and(|element| {
+                can_element_hide_text(&element)
+                    || is_control_element(&element)
+                    || holds_no_typed_text(&element)
+            })
         {
             Field::Open
         } else {
@@ -233,6 +253,20 @@ impl FocusTracker {
         crate::suggestion_log::field(element.as_deref(), &surroundings, shows_text_only_on_screen);
         surroundings
     }
+}
+
+/// The text field that has the focus in `element`, the element that the app `app_id` reports as
+/// focused, when that element is a window. `RSCode` always reports its window, and only the field
+/// below it says that it has the focus. Any other element, and the window of an app that gives no
+/// caret ([`gives_no_caret`]), stays the focused element.
+fn field_in_focused_window(
+    element: CFRetained<AXUIElement>,
+    app_id: Option<&str>,
+) -> CFRetained<AXUIElement> {
+    if gives_no_caret(app_id) || copy_string(&element, ROLE_ATTRIBUTE).as_deref() != Some(WINDOW_ROLE) {
+        return element;
+    }
+    focused_text_field(&element).unwrap_or(element)
 }
 
 /// Whether the focused `element` takes no typed text because of what it holds: a text range that
@@ -362,13 +396,13 @@ pub(crate) struct FocusedField {
 /// Returns the focused field of the app of `process`, or `None` for a password field.
 pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
     let app = application_element(process);
-    let element = copy_element(&app, FOCUSED_ELEMENT_ATTRIBUTE)?;
-    if is_secure_text(&element) {
-        return None;
-    }
     let app_id = NSRunningApplication::runningApplicationWithProcessIdentifier(process)
         .and_then(|application| application.bundleIdentifier())
         .map(|identifier| identifier.to_string());
+    let element = field_in_focused_window(copy_element(&app, FOCUSED_ELEMENT_ATTRIBUTE)?, app_id.as_deref());
+    if is_secure_text(&element) {
+        return None;
+    }
     Some(FocusedField {
         frame: terminal_screen_frame(&element).or_else(|| frame(&element))?,
         caret: caret_bounds(&element),
