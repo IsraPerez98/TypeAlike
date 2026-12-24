@@ -40,7 +40,10 @@ impl ProcessUsage {
         let (user_time, system_time) = read_cpu_times()?;
         Some(Self {
             footprint: memory.ri_phys_footprint,
-            peak_footprint: memory.ri_lifetime_max_phys_footprint,
+            // macOS updates its peak later than the footprint of the same read.
+            peak_footprint: memory
+                .ri_lifetime_max_phys_footprint
+                .max(memory.ri_phys_footprint),
             resident: memory.ri_resident_size,
             user_time,
             system_time,
