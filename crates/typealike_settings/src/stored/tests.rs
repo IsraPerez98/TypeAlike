@@ -2,10 +2,10 @@
 
 use super::*;
 use typealike_core::settings::{
-    EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, HistoryAccess, HistoryApp, HistoryScope,
-    IdleTimeout, KeptTexts, PersonalizationSettings, PreviousAppText, PrivateWindowRule, ReplyWords,
-    ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SpellingSettings, SuggestionApp, SuggestionPlaces,
-    SuggestionSite, WordChoice,
+    EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, GpuMemoryRule, HistoryAccess,
+    HistoryApp, HistoryScope, IdleTimeout, KeptTexts, PersonalizationSettings, PreviousAppText,
+    PrivateWindowRule, ReplyWords, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SpellingSettings,
+    SuggestionApp, SuggestionPlaces, SuggestionSite, WordChoice,
 };
 
 fn model_file() -> ModelFile {
@@ -615,6 +615,33 @@ fn file_without_the_full_screen_rule_stops_in_full_screen() {
 }
 
 #[test]
+fn gpu_memory_rule_reads_from_its_name() {
+    let files = [
+        r#"{ "energy_saving": { "gpu_memory": "stop_suggestions" } }"#,
+        r#"{ "energy_saving": { "gpu_memory": "keep_suggestions" } }"#,
+    ];
+
+    let rules = files.map(|json| parse(json).map(|settings| settings.energy_saving.gpu_memory).ok());
+
+    assert_eq!(
+        rules,
+        [
+            Some(GpuMemoryRule::StopSuggestions),
+            Some(GpuMemoryRule::KeepSuggestions)
+        ]
+    );
+}
+
+#[test]
+fn file_without_the_gpu_memory_rule_stops_on_a_full_graphics_card() {
+    let rule = parse(r#"{ "energy_saving": { "full_screen": "keep_suggestions" } }"#)
+        .map(|settings| settings.energy_saving.gpu_memory)
+        .ok();
+
+    assert_eq!(rule, Some(GpuMemoryRule::StopSuggestions));
+}
+
+#[test]
 fn file_without_energy_saving_stops_after_30_minutes_and_in_energy_saver() {
     let energy_saving = parse("{}").map(|settings| settings.energy_saving).ok();
 
@@ -628,6 +655,7 @@ fn energy_saving_survives_a_save_and_a_load() {
         energy_saver: EnergySaverRule::KeepSuggestions,
         game: GameRule::KeepSuggestions,
         full_screen: FullScreenRule::KeepSuggestions,
+        gpu_memory: GpuMemoryRule::KeepSuggestions,
     };
     let settings = Settings {
         energy_saving,

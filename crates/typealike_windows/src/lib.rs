@@ -26,6 +26,7 @@ mod focus;
 mod front_app_watch;
 mod full_screen;
 mod gdi;
+mod gpu_memory_watch;
 mod injection;
 mod key_file;
 mod keys;

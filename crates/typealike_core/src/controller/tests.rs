@@ -11,6 +11,7 @@ mod field_room;
 mod first_run;
 mod full_screen;
 mod games;
+mod gpu_memory;
 mod guess_turn;
 mod harness;
 mod history;

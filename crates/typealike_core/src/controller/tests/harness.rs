@@ -6,15 +6,15 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crate::app::{BadgeView, TrayCommand, TrayView};
+use crate::app::{BadgeView, GpuMemoryState, TrayCommand, TrayView};
 use crate::controller::{
     AppWindowRead, BackendChoice, CaretLook, CaretRead, Controller, Delivery, DeliverySink, FocusChange,
     Ghost, GhostAtKey, GhostView, MAX_CARET_MOVE_CHECKS, Services, Shell, Startup, SuggestionEnd, Timer,
 };
 use crate::desktop::{
     AppWindow, CopiedText, Desktop, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity,
-    OcrAvailability, OcrStart, Permission, PermissionState, ScreenReadId, ScreenRect, ScreenSource,
-    Surroundings, Timestamp,
+    GpuMemory, OcrAvailability, OcrStart, Permission, PermissionState, ScreenReadId, ScreenRect,
+    ScreenSource, Surroundings, Timestamp,
 };
 use crate::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use crate::history::{HistoryEntry, HistorySink, WritingHistory};
@@ -876,6 +876,10 @@ impl Harness {
 
     pub(super) fn change_full_screen(&mut self, full_screen: FullScreenActivity) {
         self.controller.on_full_screen(full_screen, &mut self.shell);
+    }
+
+    pub(super) fn read_gpu_memory(&mut self, read: GpuMemory) -> Option<GpuMemoryState> {
+        self.controller.on_gpu_memory(read, &mut self.shell)
     }
 
     pub(super) fn toggle_pause(&mut self) {

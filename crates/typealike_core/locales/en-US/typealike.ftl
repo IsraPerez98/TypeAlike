@@ -13,6 +13,7 @@ status-off-here = TypeAlike (off here)
 status-energy-saver = TypeAlike (off while the computer saves energy)
 status-game = TypeAlike (off while you play a game)
 status-full-screen = TypeAlike (off while an app fills the screen)
+status-gpu-memory = TypeAlike (off while the graphics card is full)
 
 ## The menu of the badge at the caret. The page of an app in the Apps and websites pane uses the same texts for its rows, below a heading with the name of the app. $app is the name of an app, and $host is the host of a website, such as mail.example.com.
 
@@ -107,6 +108,7 @@ model-paused = Suggestions are paused. To resume them, select “Resume suggesti
 model-energy-saver = Suggestions are off while the computer saves energy. To use them now, turn off “Stop in energy saver”.
 model-game = Suggestions stopped to free memory for a game. They start again when you type in a text field.
 model-full-screen = Suggestions stopped to free memory for an app in full screen. They start again when you type in a text field.
+model-gpu-memory = Suggestions stopped to free memory of the graphics card for other apps. They start again when the apps use less memory and you type in a text field.
 model-idle = Suggestions stopped to free memory, because you did not type or click for some time. They start again when you type in a text field.
 model-error-missing = TypeAlike cannot find the model file. Download the model again.
 model-error-invalid = TypeAlike cannot use this model. The file can be damaged, or of a type that TypeAlike does not support. Download it again, or select another model.
@@ -242,7 +244,7 @@ personalization-delete-confirm = Press again to delete
 ## The Energy saving pane of the settings window.
 
 energy-saving-title = Energy saving
-# The footer below the four stops. “Stop in energy saver” is not a stop to free memory, and its own description tells when suggestions start again.
+# The footer below the stops. “Stop in energy saver” is not a stop to free memory, and its own description tells when suggestions start again.
 energy-saving-footer = After suggestions stop to free memory, they start again when you type in a text field.
 energy-saving-idle-timeout = Stop after a time without use
 energy-saving-idle-timeout-description = When you do not type or click for this time, suggestions stop to free memory.
@@ -257,6 +259,9 @@ energy-saving-game = Stop during games
 energy-saving-game-description = While you play a game, suggestions stop to free memory for the game.
 energy-saving-full-screen = Stop in full screen
 energy-saving-full-screen-description = While an app fills the whole screen, such as a video or a game, suggestions stop to free memory.
+# A switch that shows only when the model runs on a graphics card with memory of its own (Vulkan or CUDA). Other apps, such as a game, use the same memory.
+energy-saving-gpu-memory = Stop when the graphics card is full
+energy-saving-gpu-memory-description = While other apps, such as a game, use almost all the memory of the graphics card, suggestions stop to free memory for them. They start again when the apps use less memory.
 energy-saving-preparation = Prepare suggestions early
 energy-saving-preparation-description = When you go to a text field, the model reads the text in it at once. The first suggestion then shows sooner, but this uses more power.
 

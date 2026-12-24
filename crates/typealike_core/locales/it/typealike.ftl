@@ -13,6 +13,7 @@ status-off-here = TypeAlike (disattivato qui)
 status-energy-saver = TypeAlike (disattivato mentre il computer risparmia energia)
 status-game = TypeAlike (disattivato mentre giochi)
 status-full-screen = TypeAlike (disattivato mentre un’app occupa tutto lo schermo)
+status-gpu-memory = TypeAlike (disattivato mentre la scheda video è piena)
 
 ## The menu of the badge at the caret. The page of an app in the Apps and websites pane uses the same texts for its rows, below a heading with the name of the app. $app is the name of an app, and $host is the host of a website, such as mail.example.com.
 
@@ -107,6 +108,7 @@ model-paused = I suggerimenti sono in pausa. Per riprenderli, seleziona “Ripre
 model-energy-saver = I suggerimenti sono disattivati mentre il computer risparmia energia. Per usarli ora, disattiva “Interrompi con il risparmio energetico”.
 model-game = I suggerimenti si sono fermati per lasciare memoria a un gioco. Ripartono quando scrivi in un campo di testo.
 model-full-screen = I suggerimenti si sono fermati per lasciare memoria a un’app a schermo intero. Ripartono quando scrivi in un campo di testo.
+model-gpu-memory = I suggerimenti si sono fermati per lasciare la memoria della scheda video ad altre app. Ripartono quando le app usano meno memoria e scrivi in un campo di testo.
 model-idle = I suggerimenti si sono fermati per liberare memoria, perché non hai scritto né fatto clic per un po’. Ripartono quando scrivi in un campo di testo.
 model-error-missing = TypeAlike non trova il file del modello. Scarica di nuovo il modello.
 model-error-invalid = TypeAlike non può usare questo modello. Il file potrebbe essere danneggiato o di un tipo che TypeAlike non supporta. Scaricalo di nuovo o seleziona un altro modello.
@@ -261,6 +263,8 @@ energy-saving-game = Interrompi durante i giochi
 energy-saving-game-description = Mentre giochi, i suggerimenti si fermano per lasciare memoria al gioco.
 energy-saving-full-screen = Interrompi a schermo intero
 energy-saving-full-screen-description = Mentre un’app occupa tutto lo schermo, come un video o un gioco, i suggerimenti si fermano per liberare memoria.
+energy-saving-gpu-memory = Interrompi con la scheda video piena
+energy-saving-gpu-memory-description = Mentre altre app, come un gioco, usano quasi tutta la memoria della scheda video, i suggerimenti si fermano per lasciare loro memoria. Ripartono quando le app usano meno memoria.
 energy-saving-preparation = Prepara i suggerimenti in anticipo
 energy-saving-preparation-description = Quando entri in un campo di testo, il modello legge subito il testo al suo interno. Il primo suggerimento compare prima, ma questo consuma più energia.
 

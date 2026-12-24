@@ -13,6 +13,7 @@ status-off-here = TypeAlike (hier aus)
 status-energy-saver = TypeAlike (aus, solange der Computer Energie spart)
 status-game = TypeAlike (aus, während du spielst)
 status-full-screen = TypeAlike (aus, solange eine App den ganzen Bildschirm füllt)
+status-gpu-memory = TypeAlike (aus, solange die Grafikkarte voll ist)
 
 ## The menu of the badge at the caret. The page of an app in the Apps and websites pane uses the same texts for its rows, below a heading with the name of the app. $app is the name of an app, and $host is the host of a website, such as mail.example.com.
 
@@ -107,6 +108,7 @@ model-paused = Vorschläge sind pausiert. Um sie fortzusetzen, wähle „Vorschl
 model-energy-saver = Vorschläge sind aus, solange der Computer Energie spart. Um sie jetzt zu verwenden, schalte „Beim Energiesparen stoppen“ aus.
 model-game = Vorschläge wurden gestoppt, um Speicher für ein Spiel freizugeben. Sie starten wieder, wenn du in ein Textfeld tippst.
 model-full-screen = Vorschläge wurden gestoppt, um Speicher für eine App im Vollbild freizugeben. Sie starten wieder, wenn du in ein Textfeld tippst.
+model-gpu-memory = Vorschläge wurden gestoppt, um Speicher der Grafikkarte für andere Apps freizugeben. Sie starten wieder, wenn die Apps weniger Speicher belegen und du in ein Textfeld tippst.
 model-idle = Vorschläge wurden gestoppt, um Speicher freizugeben, weil du eine Zeit lang weder getippt noch geklickt hast. Sie starten wieder, wenn du in ein Textfeld tippst.
 model-error-missing = TypeAlike findet die Modelldatei nicht. Lade das Modell erneut herunter.
 model-error-invalid = TypeAlike kann dieses Modell nicht verwenden. Die Datei ist vielleicht beschädigt oder hat ein Format, das TypeAlike nicht unterstützt. Lade sie erneut herunter oder wähle ein anderes Modell.
@@ -261,6 +263,8 @@ energy-saving-game = Während Spielen stoppen
 energy-saving-game-description = Während du spielst, stoppen Vorschläge, um Speicher für das Spiel freizugeben.
 energy-saving-full-screen = Im Vollbild stoppen
 energy-saving-full-screen-description = Solange eine App den ganzen Bildschirm füllt, etwa ein Video oder ein Spiel, stoppen Vorschläge, um Speicher freizugeben.
+energy-saving-gpu-memory = Bei voller Grafikkarte stoppen
+energy-saving-gpu-memory-description = Solange andere Apps, etwa ein Spiel, fast den ganzen Speicher der Grafikkarte belegen, stoppen Vorschläge, um Speicher für sie freizugeben. Sie starten wieder, wenn die Apps weniger Speicher belegen.
 energy-saving-preparation = Vorschläge früh vorbereiten
 energy-saving-preparation-description = Wenn du in ein Textfeld wechselst, liest das Modell den Text darin sofort. Der erste Vorschlag erscheint dann früher, aber das braucht mehr Strom.
 

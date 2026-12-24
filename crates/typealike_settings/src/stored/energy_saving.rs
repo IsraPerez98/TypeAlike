@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use typealike_core::settings::{
-    EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, IdleTimeout,
+    EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, GpuMemoryRule, IdleTimeout,
 };
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -12,6 +12,7 @@ pub(super) struct StoredEnergySaving {
     energy_saver: StoredEnergySaverRule,
     game: StoredGameRule,
     full_screen: StoredFullScreenRule,
+    gpu_memory: StoredGpuMemoryRule,
 }
 
 impl Default for StoredEnergySaving {
@@ -50,6 +51,13 @@ enum StoredFullScreenRule {
     KeepSuggestions,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum StoredGpuMemoryRule {
+    StopSuggestions,
+    KeepSuggestions,
+}
+
 impl From<EnergySavingSettings> for StoredEnergySaving {
     fn from(settings: EnergySavingSettings) -> Self {
         let idle_timeout = match settings.idle_timeout {
@@ -70,11 +78,16 @@ impl From<EnergySavingSettings> for StoredEnergySaving {
             FullScreenRule::StopSuggestions => StoredFullScreenRule::StopSuggestions,
             FullScreenRule::KeepSuggestions => StoredFullScreenRule::KeepSuggestions,
         };
+        let gpu_memory = match settings.gpu_memory {
+            GpuMemoryRule::StopSuggestions => StoredGpuMemoryRule::StopSuggestions,
+            GpuMemoryRule::KeepSuggestions => StoredGpuMemoryRule::KeepSuggestions,
+        };
         Self {
             idle_timeout,
             energy_saver,
             game,
             full_screen,
+            gpu_memory,
         }
     }
 }
@@ -99,11 +112,16 @@ impl From<StoredEnergySaving> for EnergySavingSettings {
             StoredFullScreenRule::StopSuggestions => FullScreenRule::StopSuggestions,
             StoredFullScreenRule::KeepSuggestions => FullScreenRule::KeepSuggestions,
         };
+        let gpu_memory = match stored.gpu_memory {
+            StoredGpuMemoryRule::StopSuggestions => GpuMemoryRule::StopSuggestions,
+            StoredGpuMemoryRule::KeepSuggestions => GpuMemoryRule::KeepSuggestions,
+        };
         Self {
             idle_timeout,
             energy_saver,
             game,
             full_screen,
+            gpu_memory,
         }
     }
 }

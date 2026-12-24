@@ -119,9 +119,9 @@ mod tests {
     use typealike_core::inference::{Backend, SentenceEnd};
     use typealike_core::localization::UiLanguage;
     use typealike_core::settings::{
-        ClipboardAccess, EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, HistoryAccess,
-        HistoryApp, HistoryScope, IdleTimeout, KeptTexts, PersonalizationSettings, PreviousAppText,
-        PrivateWindowRule, PromptPreparation, ReplyWords, ScreenTextAccess, ScreenTextApp,
+        ClipboardAccess, EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, GpuMemoryRule,
+        HistoryAccess, HistoryApp, HistoryScope, IdleTimeout, KeptTexts, PersonalizationSettings,
+        PreviousAppText, PrivateWindowRule, PromptPreparation, ReplyWords, ScreenTextAccess, ScreenTextApp,
         ScreenTextSettings, Setup, SpellingSettings, SuggestionDisplay, SuggestionLength, SuggestionPlaces,
         SuggestionSite, TypoFix, TypoRule, Updates, WordChoice, WriterName, WriterNotes,
     };
@@ -185,6 +185,7 @@ mod tests {
                 energy_saver: EnergySaverRule::KeepSuggestions,
                 game: GameRule::KeepSuggestions,
                 full_screen: FullScreenRule::KeepSuggestions,
+                gpu_memory: GpuMemoryRule::KeepSuggestions,
             },
             prompt_preparation: PromptPreparation::OnFirstKey,
             suggestion_display: SuggestionDisplay::WhenComplete,

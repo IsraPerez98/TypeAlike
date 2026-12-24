@@ -24,13 +24,13 @@ use services::delivering_sink;
 use tab_hold::TabHold;
 
 use crate::app::{
-    App, BadgeCommand, BadgeMenu, BadgeSettings, BadgeView, INPUT_SETTLE_DELAY, SettledWork, TrayCommand,
-    TrayOutcome, TrayView,
+    App, BadgeCommand, BadgeMenu, BadgeSettings, BadgeView, GpuMemoryState, INPUT_SETTLE_DELAY,
+    ModelPresence, SettledWork, TrayCommand, TrayOutcome, TrayView,
 };
 use crate::desktop::{
     AfterCaret, CopiedText, CursorLook, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity,
-    LinesBelow, OcrAvailability, OcrStart, Permission, PermissionState, ScreenRead, ScreenReadId, ScreenRect,
-    ScreenText, Surroundings, Timestamp,
+    GpuMemory, LinesBelow, OcrAvailability, OcrStart, Permission, PermissionState, ScreenRead, ScreenReadId,
+    ScreenRect, ScreenText, Surroundings, Timestamp,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{AfterAccept, NoGhostReason, Reaction};
@@ -563,6 +563,30 @@ impl Controller {
         }
         self.app.use_full_screen(full_screen);
         self.on_stop_change(shell);
+    }
+
+    /// Handles `read`, a read of the memory of the graphics card that the platform gives at a
+    /// regular time. It counts only while the suggestion model runs on a graphics card with memory
+    /// of its own ([`Backend::uses_graphics_card_memory`]), and not while the model loads. When the
+    /// card becomes full and the Energy saving pane stops suggestions then, the session ends, the
+    /// suggestion model unloads, and the tray and the badge show the stop. After the card has room
+    /// again, the next request for a suggestion that adds text loads the model again. Returns the
+    /// new state when the card became full or got room again.
+    pub fn on_gpu_memory(&mut self, read: GpuMemory, shell: &mut dyn Shell) -> Option<GpuMemoryState> {
+        if !self.general.settings().backend.uses_graphics_card_memory() || self.suggestion_model.is_loading()
+        {
+            return None;
+        }
+        let model = if self.suggestion_model.loaded_model().is_some() {
+            ModelPresence::InMemory
+        } else {
+            ModelPresence::NotInMemory
+        };
+        let change = self.app.on_gpu_memory(read, model);
+        if change.is_some() {
+            self.on_stop_change(shell);
+        }
+        change
     }
 
     /// Handles the end of the delay of a game or an app in full screen: when the stop still
@@ -1344,7 +1368,11 @@ impl Controller {
     }
 
     fn on_suggestion_model_event(&mut self, event: InferenceEvent, shell: &mut dyn Shell) {
+        let is_load = matches!(event, InferenceEvent::Loaded { result: Ok(()), .. });
         self.suggestion_model.on_event(event);
+        if is_load && self.suggestion_model.loaded_model().is_some() {
+            self.app.on_model_load();
+        }
         if let Some(settings) = self.general.keep_suggestion_model(&self.suggestion_model) {
             self.save_settings(settings);
         }
@@ -1370,6 +1398,9 @@ impl Controller {
             self.runner.submit(request, &self.suggestion_model_sink);
         }
         if self.general.settings().backend != backend {
+            if self.app.end_gpu_memory_watch() {
+                self.on_stop_change(shell);
+            }
             self.read_gpu_memory_for_recommendation();
         }
         self.use_language(shell);
@@ -1404,10 +1435,11 @@ impl Controller {
         );
     }
 
-    /// Submits `request` for a suggestion. After the idle timeout, a game or an app in full
-    /// screen, it first loads the suggestion model again, so that the runner completes the
-    /// request after the load. The app gives no preparation of the prompt while a game or an app
-    /// in full screen keeps the model unloaded, so only a request that adds text ends their stop.
+    /// Submits `request` for a suggestion. After the idle timeout, a game, an app in full screen
+    /// or a full graphics card, it first loads the suggestion model again, so that the runner
+    /// completes the request after the load. The app gives no preparation of the prompt while a
+    /// game, an app in full screen or a full graphics card keeps the model unloaded, so only a
+    /// request that adds text ends their stop.
     fn request_suggestion(&mut self, request: InferenceRequest, shell: &mut dyn Shell) {
         if self.app.end_stops_before_request() {
             self.submit_model_request();
@@ -1516,7 +1548,7 @@ impl Controller {
                 )
                 .with_first_section(general.copied_text_section(translations)),
             self.energy_saving
-                .page(self.app.energy_saver(), translations)
+                .page(self.app.energy_saver(), backend, translations)
                 .with_last_section(general.preparation_section(translations)),
             self.models.page(
                 general.model_section(&self.suggestion_model, &installed, translations),
