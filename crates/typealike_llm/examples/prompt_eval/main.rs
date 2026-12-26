@@ -40,7 +40,12 @@
 //!   case. The case needs a time (`now`). The input first settles in an empty field of that app
 //!   at the time of its read, and the app gets `screen` as its screen read. Then the focus moves
 //!   to the field of the case. A previous app where suggestions are off, such as a spreadsheet,
-//!   gets no screen read, so the session of the case reads its window and gets `screen`.
+//!   gets no screen read, so the session of the case reads its window and gets `screen`. With a
+//!   `domain`, the window is a web page that the writer reads, without a text field. It also gets no
+//!   screen read.
+//! - `older_screens`: the windows of the apps that the writer used before the app of
+//!   `previous_screen`, oldest first, each in the format of `previous_screen`. The input settles in
+//!   each of them in turn. It can be left out.
 //! - `screen_gap_seconds`: the seconds between two reads of the screen (default: 20). The clock of
 //!   each earlier read is that much before the next read. It can be left out.
 //! - `writer`: the name of a store of earlier texts, or `null`. The store is the file

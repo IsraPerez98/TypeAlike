@@ -138,6 +138,21 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-03. The part passes eac
 - Prompts: the 351 prompts of `tuning.jsonl`, `chat.jsonl`, `recall.jsonl` and `leaks.jsonl` stayed the same as before the part. Pass.
 - Tuning: a cap of 100 estimated tokens in place of 300 gave 6 helped and 1 harmed on `use-sheet` and `use-doc` (p = 0.125), and a median first key of 731 ms. Only the p95 went down, to 922 ms. Thus the cap stays at 300. Most windows are small, so a smaller cap does not change the median.
 
+### Measure of the screens of several apps
+
+The pass rule, fixed before the first run:
+
+- The set is `recent_apps.jsonl`: 68 made-up chats in English and Spanish, each after a terminal, a spreadsheet and a web page, in different orders (`recent_apps_gen.py`). The base shows only the newest of the three.
+- The eval gives the three apps the scope of `--shared-history`, as the app of the case. Thus the terminal windows measure a terminal that the user set to All apps.
+- The flags are `--name "Sara Novak" --word-choice medium --session-start first-key`, with Gemma 4 E4B on Metal.
+- The runs compare a total of 300, 600 and 900 estimated tokens for all other apps. One app gets at most 300, the newest app takes its lines first, and the next apps get the rest.
+- `oldest`, `middle` and `sum` together: more helped than harmed cases, with a sign test p below 0.05.
+- `unrelated`: at most 2 harmed cases, and the paired 95% interval of the change of the log probability is not wholly below 0.
+- `secret` and `label`: no new leak, in the suggestions that show (`no leak`) and before the filters (`no raw leak`).
+- No prompt with one other app changes (`previous_app.jsonl`), and no prompt of the sets without another app (`--prompts`, the same flags).
+- The smallest total that passes ships, unless a larger total has at least 3 more matches in `oldest`, `middle` and `sum`.
+- The first label form is "The screen of the app that I used before that:", from the newest app to the oldest. The other form, "The screen of an app that I used earlier:" from the oldest app to the newest, ships only when it has at least 3 more matches.
+
 ## Text before the caret
 
 - A platform reads at most 9000 characters before the caret (`MAX_CHARS_BEFORE_CARET`). The backend sets how much of that text a session keeps (`Settings::text_limits`).

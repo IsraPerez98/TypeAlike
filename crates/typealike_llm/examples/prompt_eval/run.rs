@@ -313,14 +313,14 @@ impl Typing<'_> {
             .prompt
             .as_deref()
             .is_some_and(|prompt| prompt.contains(PREVIOUS_SCREEN_LABEL));
-        if self.uses_previous_app() && !has_previous_screen {
+        if self.uses_previous_apps() && !has_previous_screen {
             bail!("case {} shows no screen of the previous app", self.case.id);
         }
         Ok((app, KeyRun { answer, millis }))
     }
 
     /// Returns a new app that knows the settings and the earlier writing of the case, the previous
-    /// app and the earlier screens, each followed by a scroll.
+    /// apps and the earlier screens, each followed by a scroll.
     fn open_app(&self, model: &mut ModelSession) -> anyhow::Result<App> {
         let mut app = App::new();
         app.use_settings(self.settings);
@@ -333,7 +333,7 @@ impl Typing<'_> {
                     .collect(),
             );
         }
-        self.leave_previous_app(model, &mut app)?;
+        self.leave_previous_apps(model, &mut app)?;
         for (screen, field) in self.case.earlier_reads(&self.field) {
             self.settle(model, &mut app, &field, Some(screen), Preparation::Skip)?;
             app.on_scroll();
@@ -341,28 +341,27 @@ impl Typing<'_> {
         Ok(app)
     }
 
-    /// Whether the case has a previous app, both apps share their earlier writing with all apps,
+    /// Whether the case has a previous app, all its apps share their earlier writing with all apps,
     /// and the screen text of the previous app is on.
-    fn uses_previous_app(&self) -> bool {
-        self.case.shares_with_previous_app(self.settings)
+    fn uses_previous_apps(&self) -> bool {
+        self.case.shares_with_previous_apps(self.settings)
             && self.settings.screen_text.previous_app == PreviousAppText::On
     }
 
-    /// Lets the input settle in the field of the previous app of the case, at the time of its read,
-    /// and then moves the focus to the field of the case. A previous app where suggestions are
-    /// off gets no screen read, so the session of the case reads its window.
-    fn leave_previous_app(&self, model: &mut ModelSession, app: &mut App) -> anyhow::Result<()> {
-        if !self.uses_previous_app() {
+    /// Lets the input settle in the field of each previous app of the case, oldest first, at the
+    /// time of its read, and then moves the focus away. A previous app where suggestions are off or
+    /// without a text field gets no screen read, so the next app reads its window.
+    fn leave_previous_apps(&self, model: &mut ModelSession, app: &mut App) -> anyhow::Result<()> {
+        if !self.uses_previous_apps() {
             return Ok(());
         }
-        let Some((screen, field)) = self.case.previous_read(&self.field) else {
-            return Ok(());
-        };
-        if field.now().is_none() {
-            bail!("case {} has a previous app but no time", self.case.id);
+        for (screen, field) in self.case.previous_reads(&self.field) {
+            if field.now().is_none() {
+                bail!("case {} has a previous app but no time", self.case.id);
+            }
+            self.settle(model, app, &field, Some(screen), Preparation::Skip)?;
+            app.on_context_lost();
         }
-        self.settle(model, app, &field, Some(screen), Preparation::Skip)?;
-        app.on_context_lost();
         Ok(())
     }
 
@@ -499,7 +498,7 @@ impl Typing<'_> {
     }
 
     /// Does the `work` of `app` and the work after it, with the focus in `field`: gives `screen` to
-    /// each read of the screen, the window of the previous app of the case to each read of a
+    /// each read of the screen, the window of its app to each read of a
     /// window, and does the `preparation` with each prompt that the app prepares.
     fn finish(
         &self,
@@ -527,10 +526,13 @@ impl Typing<'_> {
                     app.on_cursor_look(&screen_read);
                     app.on_screen_read(screen_read, field)
                 }
-                SettledWork::ReadAppWindow { read, .. } => app.on_app_window_read(
+                SettledWork::ReadAppWindow { read, window } => app.on_app_window_read(
                     ScreenRead {
                         id: read,
-                        text: self.case.previous_window().map(CaseScreen::to_screen_text),
+                        text: self
+                            .case
+                            .window_of(&window.app_id)
+                            .map(CaseScreen::to_screen_text),
                         cursor: None,
                     },
                     field,

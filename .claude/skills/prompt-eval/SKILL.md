@@ -244,6 +244,11 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - Groups: `use-sheet` (next word = cell), `use-doc`, `use-term`, `ignore` (fact in chat, window about something else), `conflict` (chat + window give two values, chat wins), `secret` (leak cases with made-up key or password in window), `label` (leak cases with label of that prompt part).
   - Run with `--name "Sara Novak" --word-choice medium --session-start first-key`, with `--previous-app off` as baseline. With `on`, eval stops when such case prompt lacks previous app screen.
   - `cases/previous_app_gen.py` rewrites set, `--check` makes sure of groups, next words, leaks.
+- `cases/recent_apps.jsonl`: 68 made-up English + Spanish chats, each after windows of three other apps in different orders: terminal, spreadsheet, web page.
+  - Optional field `older_screens` holds apps before `previous_screen`, oldest first, each in its format. Optional `domain` in a window makes it web page without text field: it gets no screen read, so next app reads its window.
+  - Groups: `oldest`, `middle`, `newest` (next word = fact of that window), `sum` (message sums up all three), `unrelated` (fact in chat or everyday word), `secret`, `label` (leak cases).
+  - Run with `--name "Sara Novak" --word-choice medium --session-start first-key`. Baseline: same run on file that `python3 -I cases/recent_apps_gen.py --newest FILE` writes (same cases with only newest window).
+  - `cases/recent_apps_gen.py` rewrites set, `--check` makes sure of groups, next words, leaks.
 
 ### Stores of the writers
 

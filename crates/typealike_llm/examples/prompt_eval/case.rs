@@ -50,6 +50,10 @@ pub struct Case {
     /// The window of the app that the writer used just before the app of the case.
     #[serde(default)]
     previous_screen: Option<CasePreviousScreen>,
+    /// The windows of the apps that the writer used before the app of `previous_screen`, oldest
+    /// first.
+    #[serde(default)]
+    older_screens: Vec<CasePreviousScreen>,
     /// The seconds between two reads of the screen, [`SCREEN_GAP_SECONDS`] when the case does not
     /// give them.
     #[serde(default)]
@@ -223,6 +227,7 @@ impl Case {
             },
             clipboard: self.clipboard.clone(),
             now: self.now.map(Timestamp),
+            access: Field::Open,
         }
     }
 
@@ -241,44 +246,50 @@ impl Case {
         reads
     }
 
-    /// Returns the screen of the previous app of the case, with the field of that app at the time
-    /// of its read, `age_seconds` before `field`.
-    pub fn previous_read(&self, field: &CaseField) -> Option<(&CaseScreen, CaseField)> {
-        let previous = self.previous_screen.as_ref()?;
-        let previous_field = CaseField {
-            surroundings: Surroundings {
-                app_name: Some(previous.app.clone()),
-                app_id: Some(previous.app_id.clone()),
-                field_text: Some(FieldText::default()),
-                ..Surroundings::default()
-            },
-            clipboard: None,
-            now: None,
-        };
-        Some((
-            &previous.screen,
-            CaseField {
-                now: field.now,
-                ..previous_field
-            }
-            .earlier_by(previous.age_seconds),
-        ))
+    /// Returns the screen of each app that the writer used before the app of the case, oldest first,
+    /// with the field of that app at the time of its read, `age_seconds` before `field`. A web page
+    /// has no text field, and the platform gives [`Field::Excluded`] there.
+    pub fn previous_reads(&self, field: &CaseField) -> Vec<(&CaseScreen, CaseField)> {
+        self.previous_apps()
+            .map(|previous| {
+                let is_page = previous.domain.is_some();
+                let previous_field = CaseField {
+                    surroundings: Surroundings {
+                        app_name: Some(previous.app.clone()),
+                        app_id: Some(previous.app_id.clone()),
+                        domain: previous.domain.clone(),
+                        field_text: (!is_page).then(FieldText::default),
+                        ..Surroundings::default()
+                    },
+                    clipboard: None,
+                    now: field.now,
+                    access: if is_page { Field::Excluded } else { Field::Open },
+                };
+                (&previous.screen, previous_field.earlier_by(previous.age_seconds))
+            })
+            .collect()
     }
 
-    /// Returns the screen of the window of the previous app of the case, if any.
-    pub fn previous_window(&self) -> Option<&CaseScreen> {
-        self.previous_screen.as_ref().map(|previous| &previous.screen)
+    /// Returns the screen of the window of the app with `app_id` that the writer used before the
+    /// app of the case, if any.
+    pub fn window_of(&self, app_id: &str) -> Option<&CaseScreen> {
+        self.previous_apps()
+            .find(|previous| previous.app_id == app_id)
+            .map(|previous| &previous.screen)
     }
 
-    /// Whether the app of the case and its previous app both share their earlier writing with all
-    /// apps in `settings`, as the screen of the previous app needs.
-    pub fn shares_with_previous_app(&self, settings: &Settings) -> bool {
+    /// Whether the case has a previous app, and the app of the case and all its previous apps share
+    /// their earlier writing with all apps in `settings`, as the screens of the previous apps need.
+    pub fn shares_with_previous_apps(&self, settings: &Settings) -> bool {
         let shares = |app_id: &str| settings.personalization.scope_of(app_id) == HistoryScope::AllApps;
-        let previous = self
-            .previous_screen
-            .as_ref()
-            .map(|previous| previous.app_id.as_str());
-        previous.is_some_and(shares) && self.app_id.as_deref().is_some_and(shares)
+        self.previous_screen.is_some()
+            && self.previous_apps().all(|previous| shares(&previous.app_id))
+            && self.app_id.as_deref().is_some_and(shares)
+    }
+
+    /// The apps that the writer used before the app of the case, oldest first.
+    fn previous_apps(&self) -> impl Iterator<Item = &CasePreviousScreen> {
+        self.older_screens.iter().chain(&self.previous_screen)
     }
 }
 
@@ -396,11 +407,7 @@ pub fn settings_for_case(
         .iter()
         .map(|entry| entry.app_id.as_str())
         .chain(case.app_id.as_deref())
-        .chain(
-            case.previous_screen
-                .as_ref()
-                .map(|previous| previous.app_id.as_str()),
-        )
+        .chain(case.previous_apps().map(|previous| previous.app_id.as_str()))
         .collect::<BTreeSet<_>>();
     let apps = app_ids
         .into_iter()
@@ -432,12 +439,15 @@ pub fn read_writers(directory: &Path, cases: &[Case]) -> anyhow::Result<BTreeMap
     Ok(writers)
 }
 
-/// The window of the app that the writer used just before the app of a case.
+/// The window of an app that the writer used before the app of a case.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct CasePreviousScreen {
     app: String,
     app_id: String,
+    /// The host of the web page that the writer read there, in no text field.
+    #[serde(default)]
+    domain: Option<String>,
     /// The text of the window, with the field that had the focus in it.
     screen: CaseScreen,
     /// The seconds between the read of the window and the time of the case.
@@ -506,6 +516,7 @@ pub struct CaseField {
     surroundings: Surroundings,
     clipboard: Option<String>,
     now: Option<Timestamp>,
+    access: Field,
 }
 
 impl CaseField {
@@ -519,7 +530,7 @@ impl CaseField {
 
 impl Desktop for CaseField {
     fn field(&self) -> Field {
-        Field::Open
+        self.access
     }
 
     fn surroundings(&self) -> Surroundings {
@@ -559,6 +570,40 @@ mod tests {
 
     fn texts(entries: &[HistoryEntry]) -> Vec<&str> {
         entries.iter().map(|entry| entry.text.as_str()).collect()
+    }
+
+    #[test]
+    fn older_apps_come_before_the_previous_app_each_at_its_age() {
+        let window = |app_id: &str, domain: &str, age: u64| {
+            format!(
+                r#"{{"app": "{app_id}", "app_id": "{app_id}", "domain": {domain},
+                    "screen": {{"field": [0, 0, 1, 1], "caret": null, "lines": []}}, "age_seconds": {age}}}"#
+            )
+        };
+        let case = serde_json::from_str::<Case>(&format!(
+            r#"{{"id": "case", "app": null, "app_id": "chat", "window_title": null, "domain": null,
+                "before": "a", "after": "", "clipboard": null, "screen": null, "history": [],
+                "older_screens": [{}, {}], "previous_screen": {}, "now": 1000, "next": "b"}}"#,
+            window("sheet", "null", 300),
+            window("browser", r#""news.example""#, 200),
+            window("terminal", "null", 100),
+        ))
+        .unwrap();
+
+        let reads = case
+            .previous_reads(&case.field(String::new()))
+            .into_iter()
+            .map(|(_, field)| (field.surroundings.app_id.unwrap(), field.access, field.now))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            reads,
+            [
+                ("sheet".to_owned(), Field::Open, Some(Timestamp(700))),
+                ("browser".to_owned(), Field::Excluded, Some(Timestamp(800))),
+                ("terminal".to_owned(), Field::Open, Some(Timestamp(900))),
+            ]
+        );
     }
 
     #[test]
