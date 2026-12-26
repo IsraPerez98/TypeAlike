@@ -679,9 +679,9 @@ impl Shell for AppKitShell {
     /// Reads the caret and the frame of the focused field through Accessibility, and keeps them
     /// for the draw. The style of the text before the caret waits for its first use.
     fn read_caret(&mut self) -> CaretLook {
-        (self.caret, self.field_frame) = self.clock.time(Operation::CaretRead, || {
-            (self.focus.caret(), self.focus.field_frame())
-        });
+        let look = self.clock.time(Operation::CaretRead, || self.focus.look());
+        self.caret = look.caret;
+        self.field_frame = look.field_frame;
         self.caret_text_style = OnceCell::new();
         CaretLook::Now(CaretRead {
             caret: self.caret.map(Caret::to_screen_rect),

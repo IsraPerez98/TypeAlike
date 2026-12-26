@@ -16,10 +16,9 @@ use typealike_core::desktop::{Field, Surroundings};
 
 use crate::accessibility::{
     FOCUSED_ELEMENT_ATTRIBUTE, FOCUSED_WINDOW_ATTRIBUTE, MAIN_WINDOW_ATTRIBUTE, MINIMIZED_ATTRIBUTE,
-    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ATTRIBUTE, WINDOW_ROLE,
-    bound_queries, can_element_hide_text, can_focused_element_hide_text, copy_attribute, copy_bool,
-    copy_element, copy_string, frame, is_control_element, is_same, is_search_field, is_secure_text,
-    selected_range,
+    ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, TITLE_ATTRIBUTE, VALUE_ATTRIBUTE, WINDOW_ATTRIBUTE, bound_queries,
+    can_element_hide_text, can_focused_element_hide_text, copy_attribute, copy_bool, copy_element,
+    copy_string, frame, is_control_element, is_same, is_search_field, is_secure_text, selected_range,
 };
 pub(crate) use crate::focus::caret::{FontFace, TextStyle};
 use crate::focus::caret::{caret_bounds, is_terminal_input, terminal_screen_frame, text_style};
@@ -27,7 +26,7 @@ use crate::focus::surroundings::{
     WebPlace, field_labels, field_text, has_read_only_text_range, has_unreadable_text, web_place,
     window_title,
 };
-use crate::focus::window_tree::{focused_text_field, holds_password_field, walk_window};
+use crate::focus::window_tree::{FocusedElement, walk_window};
 use crate::geometry::{Caret, intersection, is_finite_frame};
 
 const MANUAL_ACCESSIBILITY_ATTRIBUTE: &str = "AXManualAccessibility";
@@ -49,6 +48,15 @@ const SHEET_ROLE: &str = "AXSheet";
 /// The subroles of a dialog window, as a confirm dialog of Herdr or a settings dialog of Ghostty.
 const DIALOG_SUBROLES: [&str; 2] = ["AXDialog", "AXSystemDialog"];
 
+/// A look at the focused control.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct FieldLook {
+    /// The caret, when the control exposes one through Accessibility.
+    pub(crate) caret: Option<Caret>,
+    /// The frame of the control, when it holds text.
+    pub(crate) field_frame: Option<CGRect>,
+}
+
 /// Follows the frontmost app and classifies whether TypeAlike may observe and type into it.
 #[derive(Debug)]
 pub(crate) struct FocusTracker {
@@ -56,9 +64,13 @@ pub(crate) struct FocusTracker {
     frontmost: Option<FrontmostApp>,
     /// The window whose tree [`FocusTracker::wake_field_text`] read last.
     walked_window: Option<CFRetained<AXUIElement>>,
-    /// The focused element in the event that runs now ([`FocusTracker::focused_element`]). One event
-    /// needs it several times, and each search of a window can delay the key.
-    focused: OnceCell<Option<CFRetained<AXUIElement>>>,
+    /// The focused element in the event that runs now ([`FocusTracker::focused`]). One event needs
+    /// it several times, and each search of a window can delay the key.
+    focused: OnceCell<Option<FocusedElement>>,
+    /// The focused element of the newest event that needed it before the event that runs now.
+    earlier_focused: Option<FocusedElement>,
+    /// The element of the newest look at the caret ([`FocusTracker::look`]).
+    looked_element: Option<CFRetained<AXUIElement>>,
 }
 
 /// The frontmost app when [`FocusTracker::refresh`] looked last.
@@ -84,12 +96,17 @@ impl FocusTracker {
             frontmost: None,
             walked_window: None,
             focused: OnceCell::new(),
+            earlier_focused: None,
+            looked_element: None,
         }
     }
 
     /// Drops the focused element of the event before, as the user can move the focus between events.
+    /// Only a look at the caret can use it again ([`FocusTracker::look`]).
     pub(crate) fn forget_focused_element(&mut self) {
-        self.focused = OnceCell::new();
+        if let Some(Some(focused)) = self.focused.take() {
+            self.earlier_focused = Some(focused);
+        }
     }
 
     /// Observes the frontmost app; returns whether it changed since the last call.
@@ -143,40 +160,69 @@ impl FocusTracker {
         self.frontmost.as_ref().is_some_and(|app| app.is_eligible)
     }
 
-    /// Locates the caret of the focused control, when it exposes one through Accessibility.
-    pub(crate) fn caret(&self) -> Option<Caret> {
-        caret_bounds(&*self.focused_element()?).and_then(Caret::from_bounds)
-    }
-
-    /// The color and the font face of the text before the caret of the focused control, as far as
-    /// the control tells them.
-    pub(crate) fn text_style(&self) -> TextStyle {
-        self.focused_element()
-            .map(|element| text_style(&element))
+    /// Looks at the caret and the frame of the focused control, without a search of the focused
+    /// window when the search of an earlier event still holds. The keys and the settle of the input
+    /// always search again, and a look decides only where the ghost text shows. Thus an old answer
+    /// can never open a field that takes no text.
+    pub(crate) fn look(&mut self) -> FieldLook {
+        self.looked_element = self.element_for_look();
+        self.looked_element
+            .as_deref()
+            .map(|element| FieldLook {
+                caret: caret_bounds(element).and_then(Caret::from_bounds),
+                field_frame: self.field_frame(element),
+            })
             .unwrap_or_default()
     }
 
-    /// The frame of the focused control when it holds text, as a field does, even when it gives
-    /// no caret. In an app that gives no caret, the focused element holds the text that the
-    /// screen shows, also without a text selection.
-    pub(crate) fn field_frame(&self) -> Option<CGRect> {
-        let element = self.focused_element()?;
-        let app_id = self.frontmost.as_ref().and_then(|app| app.app_id.as_deref());
-        if selected_range(&element).is_none() && !is_surface_without_caret(&element, app_id) {
+    fn element_for_look(&self) -> Option<CFRetained<AXUIElement>> {
+        if self.focused.get().is_some() {
+            return self.focused_element();
+        }
+        let reported = self.reported_element()?;
+        self.earlier_focused
+            .as_ref()
+            .and_then(|earlier| earlier.element_for_look(&reported).cloned())
+            .or_else(|| self.focused_element())
+    }
+
+    /// The color and the font face of the text before the caret of the last look, as far as the
+    /// control tells them.
+    pub(crate) fn text_style(&self) -> TextStyle {
+        self.looked_element.as_deref().map(text_style).unwrap_or_default()
+    }
+
+    /// The frame of `element`, the focused control, when it holds text, as a field does, even when
+    /// it gives no caret. In an app that gives no caret, the focused element holds the text that
+    /// the screen shows, also without a text selection.
+    fn field_frame(&self, element: &AXUIElement) -> Option<CGRect> {
+        if selected_range(element).is_none() && !is_surface_without_caret(element, self.frontmost_app_id()) {
             return None;
         }
-        frame(&element).filter(is_finite_frame)
+        frame(element).filter(is_finite_frame)
+    }
+
+    fn frontmost_app_id(&self) -> Option<&str> {
+        self.frontmost.as_ref()?.app_id.as_deref()
+    }
+
+    /// The element that the app in front reports as focused.
+    fn reported_element(&self) -> Option<CFRetained<AXUIElement>> {
+        copy_element(&self.system_wide, FOCUSED_ELEMENT_ATTRIBUTE)
     }
 
     /// The focused element ([`field_in_focused_window`]).
-    fn focused_element(&self) -> Option<CFRetained<AXUIElement>> {
+    fn focused(&self) -> Option<&FocusedElement> {
         self.focused
             .get_or_init(|| {
-                let app_id = self.frontmost.as_ref().and_then(|app| app.app_id.as_deref());
-                copy_element(&self.system_wide, FOCUSED_ELEMENT_ATTRIBUTE)
-                    .map(|element| field_in_focused_window(element, app_id))
+                self.reported_element()
+                    .map(|element| field_in_focused_window(element, self.frontmost_app_id()))
             })
-            .clone()
+            .as_ref()
+    }
+
+    fn focused_element(&self) -> Option<CFRetained<AXUIElement>> {
+        self.focused().map(|focused| focused.element.clone())
     }
 
     /// Reads the tree of the focused window of the frontmost app, once for each window. Word builds
@@ -207,10 +253,10 @@ impl FocusTracker {
     pub(crate) fn field(&self) -> Field {
         if self.is_frontmost_eligible()
             && !can_focused_element_hide_text(&self.system_wide)
-            && !self.focused_element().is_some_and(|element| {
-                can_element_hide_text(&element)
-                    || is_control_element(&element)
-                    || holds_no_typed_text(&element)
+            && !self.focused().is_some_and(|focused| {
+                can_element_hide_text(&focused.element)
+                    || is_control_element(&focused.element)
+                    || holds_no_typed_text(focused)
             })
         {
             Field::Open
@@ -259,25 +305,23 @@ impl FocusTracker {
 /// focused, when that element is a window. `RSCode` always reports its window, and only the field
 /// below it says that it has the focus. Any other element, and the window of an app that gives no
 /// caret ([`gives_no_caret`]), stays the focused element.
-fn field_in_focused_window(
-    element: CFRetained<AXUIElement>,
-    app_id: Option<&str>,
-) -> CFRetained<AXUIElement> {
-    if gives_no_caret(app_id) || copy_string(&element, ROLE_ATTRIBUTE).as_deref() != Some(WINDOW_ROLE) {
-        return element;
+fn field_in_focused_window(element: CFRetained<AXUIElement>, app_id: Option<&str>) -> FocusedElement {
+    if gives_no_caret(app_id) {
+        return FocusedElement::reported(element);
     }
-    focused_text_field(&element).unwrap_or(element)
+    FocusedElement::find(element)
 }
 
-/// Whether the focused `element` takes no typed text because of what it holds: a text range that
-/// the user cannot edit, or no text and a password field below it ([`hides_password_field`]).
-fn holds_no_typed_text(element: &AXUIElement) -> bool {
+/// Whether the element of `focused` takes no typed text because of what it holds: a text range
+/// that the user cannot edit, or no text and a password field below it ([`hides_password_field`]).
+fn holds_no_typed_text(focused: &FocusedElement) -> bool {
+    let element = &focused.element;
     let has_text_range = selected_range(element).is_some();
     has_read_only_text_range(element, has_text_range)
         || hides_password_field(
             has_text_range,
             || copy_attribute(element, VALUE_ATTRIBUTE).is_some(),
-            || holds_password_field(element),
+            || focused.holds_password_field(),
         )
 }
 
@@ -399,7 +443,8 @@ pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
     let app_id = NSRunningApplication::runningApplicationWithProcessIdentifier(process)
         .and_then(|application| application.bundleIdentifier())
         .map(|identifier| identifier.to_string());
-    let element = field_in_focused_window(copy_element(&app, FOCUSED_ELEMENT_ATTRIBUTE)?, app_id.as_deref());
+    let reported = copy_element(&app, FOCUSED_ELEMENT_ATTRIBUTE)?;
+    let element = field_in_focused_window(reported, app_id.as_deref()).element;
     if is_secure_text(&element) {
         return None;
     }

@@ -11,7 +11,7 @@ use objc2_application_services::AXUIElement;
 use objc2_core_foundation::{CFRetained, Type};
 
 use crate::accessibility::{
-    FOCUSED_ATTRIBUTE, ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, children, copy_bool, copy_string,
+    FOCUSED_ATTRIBUTE, ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, WINDOW_ROLE, children, copy_bool, copy_string,
     is_password_field, selected_range,
 };
 
@@ -33,14 +33,139 @@ const TEXT_FIELD_ROLES: [&str; 3] = ["AXTextArea", "AXTextField", "AXComboBox"];
 /// A popover can close when an assistive app reads its tree, as the event popover of Calendar does.
 const POPOVER_ROLE: &str = "AXPopover";
 
+/// An element of an accessibility tree, as the walks read it. Each call is a query to the app.
+pub(super) trait TreeElement: Clone + PartialEq {
+    fn role(&self) -> Option<String>;
+    fn subrole(&self) -> Option<String>;
+    /// Whether the element says that it has the focus.
+    fn has_focus(&self) -> bool;
+    fn has_text_range(&self) -> bool;
+    fn children(&self) -> Vec<Self>;
+}
+
+impl TreeElement for CFRetained<AXUIElement> {
+    fn role(&self) -> Option<String> {
+        copy_string(self, ROLE_ATTRIBUTE)
+    }
+
+    fn subrole(&self) -> Option<String> {
+        copy_string(self, SUBROLE_ATTRIBUTE)
+    }
+
+    fn has_focus(&self) -> bool {
+        copy_bool(self, FOCUSED_ATTRIBUTE) == Some(true)
+    }
+
+    fn has_text_range(&self) -> bool {
+        selected_range(self).is_some()
+    }
+
+    fn children(&self) -> Vec<Self> {
+        children(self)
+    }
+}
+
+/// The element that has the focus of an app: the element that the app reports, or the text field
+/// that has the focus below the window that the app reports ([`FocusedElement::find`]).
+#[derive(Debug, Clone)]
+pub(super) struct FocusedElement<T = CFRetained<AXUIElement>> {
+    pub(super) element: T,
+    /// The element that the app reports as focused.
+    reported: T,
+    /// Whether a password field is below `element`, when the search of the window told it.
+    has_password_field_below: Option<bool>,
+}
+
+impl<T: TreeElement> FocusedElement<T> {
+    /// The element `reported` itself, without a search.
+    pub(super) fn reported(reported: T) -> Self {
+        Self {
+            element: reported.clone(),
+            reported,
+            has_password_field_below: None,
+        }
+    }
+
+    /// The text field that has the focus below `reported` when `reported` is a window, else
+    /// `reported`. One search of the window also tells whether it holds a password field.
+    pub(super) fn find(reported: T) -> Self {
+        if reported.role().as_deref() != Some(WINDOW_ROLE) {
+            return Self::reported(reported);
+        }
+        match search_window(&reported) {
+            WindowSearch::Focused(field) => Self {
+                element: field,
+                reported,
+                has_password_field_below: None,
+            },
+            WindowSearch::NotFocused { has_password_field } => Self {
+                has_password_field_below: has_password_field,
+                ..Self::reported(reported)
+            },
+        }
+    }
+
+    /// Whether a password field is below the element. It searches only when the search of the
+    /// window did not tell it.
+    pub(super) fn holds_password_field(&self) -> bool {
+        self.has_password_field_below
+            .unwrap_or_else(|| holds_password_field(&self.element))
+    }
+
+    /// The element for a look at the caret in a later event, in which the app reports
+    /// `reported_now`, without a search. `None` when the app reports another element, or when the
+    /// found field does not have the focus any more.
+    pub(super) fn element_for_look(&self, reported_now: &T) -> Option<&T> {
+        let is_same_report = *reported_now == self.reported;
+        let is_still_focused = is_same_report && (self.element == self.reported || self.element.has_focus());
+        is_still_focused.then_some(&self.element)
+    }
+}
+
+/// What a search of a focused window found.
+#[derive(Debug, PartialEq, Eq)]
+enum WindowSearch<T> {
+    /// The text field that has the focus ([`Visited::is_focused_text_field`]).
+    Focused(T),
+    /// No text field has the focus.
+    NotFocused {
+        /// Whether a password field is in the window. `None` when the search ran out of time
+        /// before it found one.
+        has_password_field: Option<bool>,
+    },
+}
+
+/// An element that a walk read, with its role.
+struct Visited<T> {
+    element: T,
+    role: Option<String>,
+}
+
+impl<T: TreeElement> Visited<T> {
+    fn is_password_field(&self) -> bool {
+        is_password_field(self.role.as_deref(), || self.element.subrole())
+    }
+
+    /// Whether the element is a text field that has the focus and gives a text range. The reads of
+    /// the focus and the range run only for a role of [`TEXT_FIELD_ROLES`]. A window also says that
+    /// it has the focus.
+    fn is_focused_text_field(&self) -> bool {
+        self.role
+            .as_deref()
+            .is_some_and(|role| TEXT_FIELD_ROLES.contains(&role))
+            && self.element.has_focus()
+            && self.element.has_text_range()
+    }
+}
+
 /// Reads the elements of `window` breadth first, without the elements in a popover.
 pub(super) fn walk_window(window: &AXUIElement) {
     let started = Instant::now();
     let visited = walk_breadth_first(
         window.retain(),
         MAX_WALKED_ELEMENTS,
+        ChildReads::OfEachElement,
         || started.elapsed() > MAX_WALK_TIME,
-        children_outside_popovers,
     )
     .count();
     tracing::debug!(
@@ -53,175 +178,518 @@ pub(super) fn walk_window(window: &AXUIElement) {
 /// Whether `root` or an element below it is a password field ([`is_password_field`]), as in the
 /// window of a sign-in dialog. A search that stops at a limit ([`searched_elements`]) finds no
 /// password field.
-pub(super) fn holds_password_field(root: &AXUIElement) -> bool {
-    searched_elements(root).any(|element| {
-        is_password_field(copy_string(&element, ROLE_ATTRIBUTE).as_deref(), || {
-            copy_string(&element, SUBROLE_ATTRIBUTE)
-        })
-    })
+fn holds_password_field<T: TreeElement>(root: &T) -> bool {
+    searched_elements(root, search_clock()).any(|visited| visited.is_password_field())
 }
 
-/// The text field below `window` that has the focus ([`is_focused_text_field`]), for an app that
-/// reports its window as the focused element. A search that stops at a limit
-/// ([`searched_elements`]) finds no field.
-pub(super) fn focused_text_field(window: &AXUIElement) -> Option<CFRetained<AXUIElement>> {
-    searched_elements(window).find(|element| {
-        is_focused_text_field(
-            copy_string(element, ROLE_ATTRIBUTE).as_deref(),
-            || copy_bool(element, FOCUSED_ATTRIBUTE) == Some(true),
-            || selected_range(element).is_some(),
-        )
-    })
+/// Searches `window`, which an app reports as the focused element, for the text field that has the
+/// focus, and for a password field, in one walk.
+fn search_window<T: TreeElement>(window: &T) -> WindowSearch<T> {
+    search_window_until(window, search_clock())
 }
 
-/// Whether an element with `role` is a text field that has the focus (`has_focus`) and gives a text
-/// range (`has_text_range`). The reads run only for a role of [`TEXT_FIELD_ROLES`]. A window also
-/// says that it has the focus.
-fn is_focused_text_field(
-    role: Option<&str>,
-    has_focus: impl FnOnce() -> bool,
-    has_text_range: impl FnOnce() -> bool,
-) -> bool {
-    role.is_some_and(|role| TEXT_FIELD_ROLES.contains(&role)) && has_focus() && has_text_range()
+/// [`search_window`] until `is_out_of_time` is true.
+fn search_window_until<T: TreeElement>(window: &T, is_out_of_time: impl Fn() -> bool) -> WindowSearch<T> {
+    let mut has_password_field = false;
+    for visited in searched_elements(window, &is_out_of_time) {
+        if visited.is_focused_text_field() {
+            return WindowSearch::Focused(visited.element);
+        }
+        has_password_field = has_password_field || visited.is_password_field();
+    }
+    WindowSearch::NotFocused {
+        has_password_field: (has_password_field || !is_out_of_time()).then_some(has_password_field),
+    }
+}
+
+/// Tells when a search that starts now is out of time ([`MAX_SEARCH_TIME`]).
+fn search_clock() -> impl Fn() -> bool {
+    let started = Instant::now();
+    move || started.elapsed() > MAX_SEARCH_TIME
 }
 
 /// The elements that a search for a field reads: `root` and the elements below it, at most
-/// [`MAX_SEARCHED_ELEMENTS`] elements for at most [`MAX_SEARCH_TIME`], without the elements in a
+/// [`MAX_SEARCHED_ELEMENTS`] elements until `is_out_of_time` is true, without the elements in a
 /// popover.
-fn searched_elements(root: &AXUIElement) -> impl Iterator<Item = CFRetained<AXUIElement>> {
-    let started = Instant::now();
+fn searched_elements<T: TreeElement>(
+    root: &T,
+    is_out_of_time: impl Fn() -> bool,
+) -> impl Iterator<Item = Visited<T>> {
     walk_breadth_first(
-        root.retain(),
+        root.clone(),
         MAX_SEARCHED_ELEMENTS,
-        move || started.elapsed() > MAX_SEARCH_TIME,
-        children_outside_popovers,
+        ChildReads::UntilEnoughElements,
+        is_out_of_time,
     )
 }
 
-/// The children of `element`, or none when `element` is a popover.
-fn children_outside_popovers(element: &CFRetained<AXUIElement>) -> Vec<CFRetained<AXUIElement>> {
-    if copy_string(element, ROLE_ATTRIBUTE).as_deref() == Some(POPOVER_ROLE) {
-        return Vec::new();
-    }
-    children(element)
+/// The elements whose children a walk reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ChildReads {
+    /// Each element, also when the walk does not get to its children. Word builds its text only for
+    /// these reads.
+    OfEachElement,
+    /// The elements until the walk knows as many elements as it reads.
+    UntilEnoughElements,
 }
 
-/// The elements of a tree breadth first from `root`, at most `max_elements`. It gets the children
-/// of each element above [`MAX_WALK_DEPTH`] from `children` when it gives the element. It ends
-/// when `is_out_of_time` is true.
-fn walk_breadth_first<T>(
+/// The elements of a tree breadth first from `root`, at most `max_elements`, each with one read of
+/// its role. It reads the children of each element above [`MAX_WALK_DEPTH`] that is no popover, as
+/// `child_reads` tells, when it gives the element. It ends when `is_out_of_time` is true.
+fn walk_breadth_first<T: TreeElement>(
     root: T,
     max_elements: usize,
+    child_reads: ChildReads,
     is_out_of_time: impl Fn() -> bool,
-    mut children: impl FnMut(&T) -> Vec<T>,
-) -> impl Iterator<Item = T> {
+) -> impl Iterator<Item = Visited<T>> {
     let mut pending = VecDeque::from([(root, 0)]);
+    let mut known_elements = 1;
     iter::from_fn(move || {
         if is_out_of_time() {
             return None;
         }
         let (element, depth) = pending.pop_front()?;
-        if depth < MAX_WALK_DEPTH {
-            pending.extend(children(&element).into_iter().map(|child| (child, depth + 1)));
+        let role = element.role();
+        let needs_children = child_reads == ChildReads::OfEachElement || known_elements < max_elements;
+        if needs_children && depth < MAX_WALK_DEPTH && role.as_deref() != Some(POPOVER_ROLE) {
+            let children = element.children();
+            known_elements += children.len();
+            pending.extend(children.into_iter().map(|child| (child, depth + 1)));
         }
-        Some(element)
+        Some(Visited { element, role })
     })
     .take(max_elements)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
     use super::*;
+
+    /// An attribute that a walk can read of an element.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum Attribute {
+        Role,
+        Subrole,
+        Focus,
+        TextRange,
+        Children,
+    }
+
+    /// An element of a made-up tree, which notes each read of its attributes.
+    #[derive(Debug, Clone, Default)]
+    struct FakeElement {
+        name: &'static str,
+        role: &'static str,
+        subrole: Option<&'static str>,
+        has_focus: Rc<Cell<bool>>,
+        has_text_range: bool,
+        children: Vec<Self>,
+        reads: Reads,
+    }
+
+    type Reads = Rc<RefCell<Vec<(&'static str, Attribute)>>>;
+
+    impl PartialEq for FakeElement {
+        fn eq(&self, other: &Self) -> bool {
+            self.name == other.name
+        }
+    }
+
+    impl FakeElement {
+        fn new(name: &'static str, role: &'static str) -> Self {
+            Self {
+                name,
+                role,
+                ..Self::default()
+            }
+        }
+
+        fn password_field(name: &'static str) -> Self {
+            Self {
+                subrole: Some("AXSecureTextField"),
+                ..Self::new(name, "AXTextField")
+            }
+        }
+
+        /// A text area that has the focus and gives a text range.
+        fn focused_text_area(name: &'static str) -> Self {
+            Self {
+                has_focus: Rc::new(Cell::new(true)),
+                has_text_range: true,
+                ..Self::new(name, "AXTextArea")
+            }
+        }
+
+        fn with(mut self, children: Vec<Self>) -> Self {
+            self.children = children;
+            self
+        }
+
+        /// The element as the root of a tree whose elements note their reads together.
+        fn noting_reads(mut self) -> Self {
+            let reads = Rc::clone(&self.reads);
+            self.note_reads_in(&reads);
+            self
+        }
+
+        fn note_reads_in(&mut self, reads: &Reads) {
+            self.reads = Rc::clone(reads);
+            for child in &mut self.children {
+                child.note_reads_in(reads);
+            }
+        }
+
+        fn note(&self, attribute: Attribute) {
+            self.reads.borrow_mut().push((self.name, attribute));
+        }
+
+        /// The names of the elements whose `attribute` was read, in the order of the reads.
+        fn elements_read(&self, attribute: Attribute) -> Vec<&'static str> {
+            self.reads
+                .borrow()
+                .iter()
+                .filter(|(_, read)| *read == attribute)
+                .map(|(name, _)| *name)
+                .collect()
+        }
+    }
+
+    impl TreeElement for FakeElement {
+        fn role(&self) -> Option<String> {
+            self.note(Attribute::Role);
+            Some(self.role.to_owned())
+        }
+
+        fn subrole(&self) -> Option<String> {
+            self.note(Attribute::Subrole);
+            self.subrole.map(str::to_owned)
+        }
+
+        fn has_focus(&self) -> bool {
+            self.note(Attribute::Focus);
+            self.has_focus.get()
+        }
+
+        fn has_text_range(&self) -> bool {
+            self.note(Attribute::TextRange);
+            self.has_text_range
+        }
+
+        fn children(&self) -> Vec<Self> {
+            self.note(Attribute::Children);
+            self.children.clone()
+        }
+    }
+
+    /// A window with a tool bar, a panel that draws its text itself, and a `field`.
+    fn window_with(field: FakeElement) -> FakeElement {
+        FakeElement::new("window", "AXWindow")
+            .with(vec![
+                FakeElement::new("tool bar", "AXToolbar").with(vec![FakeElement::new("button", "AXButton")]),
+                FakeElement::new("panel", "AXGroup").with(vec![field]),
+            ])
+            .noting_reads()
+    }
+
+    /// A chain of `levels` groups below a group.
+    fn chain(levels: usize) -> FakeElement {
+        (0..levels).fold(FakeElement::new("group", "AXGroup"), |child, _| {
+            FakeElement::new("group", "AXGroup").with(vec![child])
+        })
+    }
 
     #[test]
     fn walk_reads_the_children_of_each_level_above_the_deepest_level() {
-        let mut levels_read = Vec::new();
+        let root = chain(MAX_WALK_DEPTH + 3).noting_reads();
 
         let visited = walk_breadth_first(
-            0,
+            root.clone(),
             MAX_WALKED_ELEMENTS,
+            ChildReads::OfEachElement,
             || false,
-            |&level| {
-                levels_read.push(level);
-                vec![level + 1]
-            },
         )
         .count();
 
         assert_eq!(
-            (visited, levels_read),
-            (MAX_WALK_DEPTH + 1, (0..MAX_WALK_DEPTH).collect())
+            (visited, root.elements_read(Attribute::Children).len()),
+            (MAX_WALK_DEPTH + 1, MAX_WALK_DEPTH)
         );
     }
 
     #[test]
     fn walk_reads_the_elements_of_one_level_before_the_next_level() {
-        let mut elements_read = Vec::new();
+        let root = window_with(FakeElement::new("text", "AXStaticText"));
 
         walk_breadth_first(
-            1,
+            root.clone(),
             MAX_WALKED_ELEMENTS,
+            ChildReads::OfEachElement,
             || false,
-            |&element| {
-                elements_read.push(element);
-                if element < 4 {
-                    vec![element * 2, element * 2 + 1]
-                } else {
-                    Vec::new()
-                }
-            },
         )
         .for_each(drop);
 
-        assert_eq!(elements_read, [1, 2, 3, 4, 5, 6, 7]);
-    }
-
-    #[test]
-    fn field_with_the_focus_and_a_text_range_is_the_focused_text_field() {
-        let roles = [Some("AXTextArea"), Some("AXTextField"), Some("AXComboBox")];
-
-        let answers = roles.map(|role| is_focused_text_field(role, || true, || true));
-
-        assert_eq!(answers, [true; 3]);
-    }
-
-    #[test]
-    fn field_without_the_focus_or_without_a_text_range_is_not_the_focused_text_field() {
-        let fields = [(false, true), (true, false)];
-
-        let answers = fields.map(|(has_focus, has_text_range)| {
-            is_focused_text_field(Some("AXTextArea"), || has_focus, || has_text_range)
-        });
-
-        assert_eq!(answers, [false; 2]);
-    }
-
-    #[test]
-    fn window_and_other_elements_with_the_focus_are_no_text_field_and_need_no_read() {
-        let roles = [Some("AXWindow"), Some("AXOutline"), Some("AXButton"), None];
-
-        let answers = roles.map(|role| {
-            is_focused_text_field(
-                role,
-                || unreachable!("no read of the focus"),
-                || unreachable!("no read of the range"),
-            )
-        });
-
-        assert_eq!(answers, [false; 4]);
+        assert_eq!(
+            root.elements_read(Attribute::Role),
+            ["window", "tool bar", "panel", "button", "text"]
+        );
     }
 
     #[test]
     fn walk_stops_after_the_most_elements() {
-        let visited = walk_breadth_first(0, MAX_WALKED_ELEMENTS, || false, |_| vec![0; 50]).count();
+        let root = FakeElement::new("window", "AXWindow").with(vec![chain(0); MAX_WALKED_ELEMENTS + 50]);
+
+        let visited =
+            walk_breadth_first(root, MAX_WALKED_ELEMENTS, ChildReads::OfEachElement, || false).count();
 
         assert_eq!(visited, MAX_WALKED_ELEMENTS);
     }
 
     #[test]
     fn walk_stops_when_out_of_time() {
-        let visited = walk_breadth_first(0, MAX_WALKED_ELEMENTS, || true, |_| vec![0; 50]).count();
+        let visited =
+            walk_breadth_first(chain(3), MAX_WALKED_ELEMENTS, ChildReads::OfEachElement, || true).count();
 
         assert_eq!(visited, 0);
+    }
+
+    #[test]
+    fn walk_never_reads_the_children_of_a_popover() {
+        let popover =
+            FakeElement::new("popover", "AXPopover").with(vec![FakeElement::password_field("password")]);
+        let root = window_with(popover);
+
+        walk_breadth_first(
+            root.clone(),
+            MAX_WALKED_ELEMENTS,
+            ChildReads::OfEachElement,
+            || false,
+        )
+        .for_each(drop);
+
+        assert_eq!(
+            root.elements_read(Attribute::Children),
+            ["window", "tool bar", "panel", "button"]
+        );
+    }
+
+    #[test]
+    fn walk_of_each_element_reads_children_that_it_does_not_get_to_and_a_search_does_not() {
+        let root = FakeElement::new("window", "AXWindow")
+            .with(vec![chain(0); MAX_SEARCHED_ELEMENTS])
+            .noting_reads();
+        let child_reads = [ChildReads::OfEachElement, ChildReads::UntilEnoughElements];
+
+        let reads = child_reads.map(|child_reads| {
+            root.reads.borrow_mut().clear();
+            let visited =
+                walk_breadth_first(root.clone(), MAX_SEARCHED_ELEMENTS, child_reads, || false).count();
+            (visited, root.elements_read(Attribute::Children).len())
+        });
+
+        assert_eq!(
+            reads,
+            [
+                (MAX_SEARCHED_ELEMENTS, MAX_SEARCHED_ELEMENTS),
+                (MAX_SEARCHED_ELEMENTS, 1)
+            ]
+        );
+    }
+
+    #[test]
+    fn focused_text_field_and_password_field_need_one_read_of_the_role_of_each_element() {
+        let window = window_with(FakeElement::new("text", "AXStaticText"));
+
+        let focused = FocusedElement::find(window.clone());
+        let holds_password_field = focused.holds_password_field();
+
+        assert_eq!(
+            (
+                focused.element.name,
+                holds_password_field,
+                window.elements_read(Attribute::Role)
+            ),
+            (
+                "window",
+                false,
+                vec!["window", "window", "tool bar", "panel", "button", "text"]
+            ),
+            "the first read finds that the app reports a window"
+        );
+    }
+
+    #[test]
+    fn window_without_a_focused_text_field_tells_its_password_field() {
+        let window = window_with(FakeElement::password_field("password"));
+
+        let focused = FocusedElement::find(window);
+
+        assert_eq!(
+            (focused.element.name, focused.holds_password_field()),
+            ("window", true)
+        );
+    }
+
+    #[test]
+    fn focused_text_field_after_a_password_field_is_the_focused_element() {
+        let window = FakeElement::new("window", "AXWindow")
+            .with(vec![
+                FakeElement::password_field("password"),
+                FakeElement::focused_text_area("notes"),
+            ])
+            .noting_reads();
+
+        let focused = FocusedElement::find(window);
+
+        assert_eq!(
+            (focused.element.name, focused.holds_password_field()),
+            ("notes", false)
+        );
+    }
+
+    #[test]
+    fn text_area_text_field_and_combo_box_with_the_focus_and_a_text_range_are_the_focused_element() {
+        let roles = ["AXTextArea", "AXTextField", "AXComboBox"];
+
+        let found = roles.map(|role| {
+            let field = FakeElement {
+                role,
+                ..FakeElement::focused_text_area("field")
+            };
+            FocusedElement::find(window_with(field)).element.name
+        });
+
+        assert_eq!(found, ["field"; 3]);
+    }
+
+    #[test]
+    fn field_without_the_focus_or_without_a_text_range_is_not_the_focused_element() {
+        let without_focus = FakeElement {
+            has_focus: Rc::default(),
+            ..FakeElement::focused_text_area("field")
+        };
+        let without_text_range = FakeElement {
+            has_text_range: false,
+            ..FakeElement::focused_text_area("field")
+        };
+
+        let found = [without_focus, without_text_range]
+            .map(|field| FocusedElement::find(window_with(field)).element.name);
+
+        assert_eq!(found, ["window"; 2]);
+    }
+
+    #[test]
+    fn search_reads_the_focus_only_of_text_fields_and_the_subrole_only_of_an_unknown_text_field() {
+        let window = window_with(FakeElement::password_field("password"));
+
+        FocusedElement::find(window.clone());
+
+        assert_eq!(
+            [Attribute::Focus, Attribute::TextRange, Attribute::Subrole]
+                .map(|attribute| window.elements_read(attribute)),
+            [vec!["password"], vec![], vec!["password"]]
+        );
+    }
+
+    #[test]
+    fn element_that_is_no_window_stays_the_focused_element_without_a_search() {
+        let group = FakeElement::new("group", "AXGroup")
+            .with(vec![FakeElement::focused_text_area("field")])
+            .noting_reads();
+
+        let focused = FocusedElement::find(group.clone());
+
+        assert_eq!(
+            (focused.element.name, group.elements_read(Attribute::Role)),
+            ("group", vec!["group"])
+        );
+    }
+
+    #[test]
+    fn element_without_a_search_of_its_window_searches_its_password_field() {
+        let window = window_with(FakeElement::password_field("password"));
+
+        let focused = FocusedElement::reported(window);
+
+        assert!(focused.holds_password_field());
+    }
+
+    #[test]
+    fn search_that_runs_out_of_time_does_not_tell_that_a_window_has_no_password_field() {
+        let window = window_with(FakeElement::password_field("password"));
+        let checks_left = Cell::new(3_usize);
+        let is_out_of_time = || {
+            checks_left.set(checks_left.get().saturating_sub(1));
+            checks_left.get() == 0
+        };
+
+        let search = search_window_until(&window, is_out_of_time);
+
+        assert_eq!(
+            search,
+            WindowSearch::NotFocused {
+                has_password_field: None
+            }
+        );
+    }
+
+    #[test]
+    fn password_field_found_before_the_search_runs_out_of_time_counts() {
+        let window = window_with(FakeElement::password_field("password"));
+        let checks_left = Cell::new(6_usize);
+        let is_out_of_time = || {
+            checks_left.set(checks_left.get().saturating_sub(1));
+            checks_left.get() == 0
+        };
+
+        let search = search_window_until(&window, is_out_of_time);
+
+        assert_eq!(
+            search,
+            WindowSearch::NotFocused {
+                has_password_field: Some(true)
+            }
+        );
+    }
+
+    #[test]
+    fn look_after_a_search_that_found_no_field_reads_nothing() {
+        let window = window_with(FakeElement::new("text", "AXStaticText"));
+        let focused = FocusedElement::find(window.clone());
+        window.reads.borrow_mut().clear();
+
+        let element = focused.element_for_look(&window).map(|element| element.name);
+
+        assert_eq!((element, window.reads.borrow().len()), (Some("window"), 0));
+    }
+
+    #[test]
+    fn look_after_a_search_that_found_a_field_reads_only_whether_it_still_has_the_focus() {
+        let field = FakeElement::focused_text_area("notes");
+        let has_focus = Rc::clone(&field.has_focus);
+        let window = window_with(field);
+        let focused = FocusedElement::find(window.clone());
+        window.reads.borrow_mut().clear();
+
+        let elements = [true, false].map(|is_focused| {
+            has_focus.set(is_focused);
+            focused.element_for_look(&window).map(|element| element.name)
+        });
+
+        assert_eq!(elements, [Some("notes"), None]);
+        assert_eq!(*window.reads.borrow(), [("notes", Attribute::Focus); 2]);
+    }
+
+    #[test]
+    fn look_at_another_reported_element_needs_a_new_search() {
+        let focused = FocusedElement::find(window_with(FakeElement::new("text", "AXStaticText")));
+        let other_window = FakeElement::new("other window", "AXWindow");
+
+        let element = focused.element_for_look(&other_window);
+
+        assert_eq!(element, None);
     }
 }
