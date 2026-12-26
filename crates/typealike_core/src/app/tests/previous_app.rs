@@ -836,6 +836,43 @@ fn recent_app_shows_after_a_pause_when_the_user_typed_its_topic_and_then_stays()
     );
 }
 
+/// The prompt of the suggestion that `app` asks for when the input settles after the user typed
+/// `text` in an empty chat. `None` when the settle asks for no suggestion.
+fn suggestion_prompt_after_pause(app: &mut App, text: &'static str) -> Option<String> {
+    app.use_settings(&Settings {
+        prompt_preparation: PromptPreparation::OnFocus,
+        ..settings_on(Backend::Metal)
+    });
+    for character in text.chars() {
+        app.on_key(Key::Char(character), Press::First, &empty_chat());
+    }
+    let settled = Window {
+        typed: text,
+        ..empty_chat()
+    };
+    match app.on_input_settled(&settled) {
+        Some(SettledWork::Suggest(reaction)) => Some(prompt_of(&reaction)),
+        _ => None,
+    }
+}
+
+#[test]
+fn suggestion_that_shows_comes_again_with_the_text_of_an_app_that_the_user_named() {
+    let prompt = suggestion_prompt_after_pause(&mut app_after_three_topics(), "So the harbor ");
+
+    assert_eq!(
+        prompt.map(|prompt| topics_in(&prompt)),
+        Some([false, true, false])
+    );
+}
+
+#[test]
+fn suggestion_that_shows_stays_after_a_pause_when_the_text_names_no_app() {
+    let prompt = suggestion_prompt_after_pause(&mut app_after_three_topics(), "So the bakery ");
+
+    assert_eq!(prompt, None);
+}
+
 #[test]
 fn suggestion_log_tells_that_a_recent_app_has_another_topic() {
     let left_out = left_out_after_key(&mut app_after_three_topics(), &empty_chat());

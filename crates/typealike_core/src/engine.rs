@@ -397,7 +397,7 @@ impl Engine {
     }
 
     /// Whether a suggestion runs or shows, and the user pressed no key after its request.
-    fn has_untouched_offer(&self) -> bool {
+    pub(crate) fn has_untouched_offer(&self) -> bool {
         self.has_offer()
             && self
                 .session

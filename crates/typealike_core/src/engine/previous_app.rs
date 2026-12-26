@@ -20,7 +20,7 @@ use crate::prompt::PreviousScreen;
 use crate::screen::{self, FieldContent, LineScope};
 use crate::settings::{HistoryAccess, HistoryScope, is_terminal};
 
-use super::session::Session;
+use super::preface::newest_lines;
 use super::{Engine, read_surroundings};
 
 /// The age after which the screen of another app has no relation to the text that the user types.
@@ -444,9 +444,12 @@ impl Engine {
         }
     }
 
-    /// Whether the text of the user in `session` has a topic word of an app whose screen the preface
-    /// does not show.
-    pub(super) fn names_another_app(&self, session: &Session) -> bool {
+    /// Whether the last lines of the text of the user in the session have a topic word of an app
+    /// whose screen the preface does not show.
+    pub(crate) fn names_another_app(&self) -> bool {
+        let Some(session) = &self.session else {
+            return false;
+        };
         let mut hidden = session
             .found_apps
             .screens
@@ -456,7 +459,7 @@ impl Engine {
         if hidden.peek().is_none() {
             return false;
         }
-        let words = self.words_of_others(&session.text_before);
+        let words = self.words_of_others(&newest_lines(&session.text_before));
         hidden.any(|screen| screen.shares_one_of(&words))
     }
 

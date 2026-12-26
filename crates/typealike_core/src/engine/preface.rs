@@ -402,7 +402,7 @@ impl Engine {
         };
         let cause = if session.example_step_now() != session.example_step {
             PrefaceCause::ExampleStep
-        } else if self.names_another_app(session) {
+        } else if self.names_another_app() {
             PrefaceCause::RelatedApp
         } else {
             return false;
@@ -545,11 +545,16 @@ fn topic_context(surroundings: &Surroundings, session_text: &str, screen: Option
     let messages = screen
         .map(|screen| screen::message_lines_above(screen, FieldContent::of(surroundings, "")))
         .unwrap_or_default();
-    let newest_messages = messages.iter().rev().take(TOPIC_LINES).map(String::as_str);
-    [field_text, session_text]
-        .into_iter()
-        .flat_map(|text| text.lines().rev().take(TOPIC_LINES))
-        .chain(newest_messages)
+    [field_text, session_text, &messages.join("\n")]
+        .map(newest_lines)
+        .join("\n")
+}
+
+/// Returns the last [`TOPIC_LINES`] lines of `text`, the newest first.
+pub(super) fn newest_lines(text: &str) -> String {
+    text.lines()
+        .rev()
+        .take(TOPIC_LINES)
         .collect::<Vec<_>>()
         .join("\n")
 }
