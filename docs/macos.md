@@ -68,6 +68,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - Two windows of one app can have the same frame. Of the windows that hold that point, the OCR captures the window with the longest title that starts the window title, else the first one (`picked_window`). Chrome gives its name after the title of the page only in the AX title.
 - When the frame of the AX window is unknown, or the field has no part in it, the OCR uses the full frame of the field.
 - An OCR of the field (`ReadArea::Field`) reads only the visible part of the field: the focused pane of a split of Ghostty, or the whole window of Herdr.
+- An OCR of the pane around a cell (`ReadArea::PaneAround`) captures the window, finds the pane in its pixels and reads only the part of the image with that pane (`Capture::pane_around`, `docs/core/prompt.md`, "Pane of a terminal"). When the pixels show no pane, the OCR does not run and the read gives no text.
 - An OCR of the content (`ReadArea::Content`) reads only the part of the window that holds the content of the field (`content_frame`, `content_position`). The read looks at 64 elements at most on the way up from the field to its window (`MAX_CONTENT_DEPTH`).
   - A read of the tree keeps the same part (`area_frame`, `capture_area`). An element outside of that part gives no lines, and the read skips its children.
   - The content is the outermost web area above the field: the page of a browser tab, without the tabs, the address bar and the bookmarks bar. A field in a frame of the page gets the whole page.
@@ -87,6 +88,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The OCR keeps the lines of its last read, and reads again only when the pixels of the band change (`pixels_hash`). The pixels of the field do not count, so that typing does not start a new OCR.
 - In a field that shows its text only on the screen, the OCR reads the text of the field, so its pixels count. Thus a new answer in a terminal starts a new OCR.
 - In a field that shows its text only on the screen and gives no caret, the OCR read also looks for the block cursor in its capture (`cursor_look`, `docs/core/ghost-text.md`). A look without OCR (`look_at_cursor`) captures only the band around the field.
+  - A window without a field gets the same looks, in a capture of the whole window ("Fields").
   - The OCR read gives that look to core right after the capture, before Vision reads the text (`Delivery::CursorLook`). Then the answer of the read gives the same look with the text.
   - The look takes one pixel for each point of the field: the top left pixel of the point (`field_pixels`). It reads the order of the color bytes from the alpha and the byte order of the image (`ChannelOffsets`).
   - The pixels and the search for the blocks took about 14 ms for each capture of a Herdr window of 1512 x 882 pt in a release build, on the queue of the screen reads.
@@ -153,7 +155,12 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The same walk also tells whether the window holds a password field ("A focused element without text" below), so that a key needs one walk and not two. A text field with the focus wins, also when a password field comes before it in the tree.
   - The walk costs two AX queries for most elements: the role, then the children. The subrole, the focus and the text range are read only for the roles of a text field. When the walk knows 64 elements, it reads no more children.
   - One query for all attributes of an element (`AXUIElementCopyMultipleAttributeValues`) would also read the children of a popover, because the role comes with the same answer. Thus the walk does not use it.
-  - When no field below the window says it has the focus, the window stays the focused element. It then gives no field text and no ghost text, and TypeAlike does not read the whole window as if it were a field.
+  - When no field below the window says it has the focus, the window stays the focused element. It then gives no field text and no field frame, and TypeAlike does not read the whole window as if it were a field.
+  - Such a window counts as a window without a field (`Surroundings::is_window_without_field`, `FocusedElement::is_window_without_field`). Core then looks in its pixels for a terminal that the app draws there (`docs/core/ghost-text.md`, "Terminal that an app draws in its window"). All of these conditions apply:
+    - It is a standard window (`AXStandardWindow`), so no sheet and no dialog.
+    - It gives no text range and no caret. The window of an app that gives its caret, as Telegram, keeps the ghost text at that caret.
+    - The search ended in time and found no password field.
+    - The app is a regular app (`NSApplicationActivationPolicy`). The sign-in windows of macOS belong to apps that are not.
   - The window of an app that gives no caret (`gives_no_caret`, as Herdr) needs no search and stays the focused element.
   - One event searches once (`FocusTracker::focused`). The class, the text, the caret and the frame of the field share the answer. The read of the screen searches again on its own queue (`focused_field`).
   - A look at the caret after a key uses the answer of the newest event that searched, without a search of its own (`FocusTracker::look`, `FocusedElement::element_for_look`). The app must still report the same window, and a found field must still say that it has the focus. Else the look searches.
@@ -161,7 +168,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The rules for a password field and for a control also apply to the field that the search finds.
   - RSCode (`com.rokartur.rscode`, a code editor) is such an app. It builds its tree about 2 s after the first read, so its first keys can still go to the window. Its editor gives its text and its selection, but empty bounds for each range. Thus its ghost text shows in the mirror next to the editor.
   - In a test of RSCode 1.151.0 on 2026-12-23 with made-up files, the editor was element 23 to 26 of the tree. A search took 1 to 2 ms, and the first search of each test process took 31 to 65 ms. The text before the caret was right after arrow keys, after typed text and in a file of 4,000 lines.
-  - The find box, the search panel, the command palette and the terminal of RSCode give no field with the focus, so they get no ghost text.
+  - The find box, the search panel, the command palette and the terminal of RSCode give no field with the focus. The terminal gets its ghost text at its block cursor, and the other places get none.
 - Each look at the caret also gives the frame of the focused field.
 - A look does not tell what follows the caret yet (`AfterCaret::Unknown`), so core uses the text that the session read at its start.
 - A field whose app does not answer the read of its subrole in time (0.1 s, `AXError::CannotComplete`) counts as a password field.
@@ -285,7 +292,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 - The mirror shows on the screen that holds the bottom row of points of its anchor, else on the nearest screen (`visible_frame_of`). The anchor at the bottom edge of a field has no height, so its row is the row above that edge, inside the field.
   - A field at the bottom of a display has its bottom edge on the bottom edge of the display, and no screen holds that edge. The left edge and the top edge of a screen are in the screen, the right edge and the bottom edge are not.
   - When the lookup used the top left corner of the anchor, the mirror did not show there, for example at the field bottom on a display left of the main display.
-- A control without a text selection gets no mirror, except in an app that gives no caret ("Fields").
+- A control without a text selection gets no mirror, except in an app that gives no caret and in a window where core found a terminal ("Fields"). That window gives no field frame, so its mirror shows only at the cursor, and the badge does not show there.
 - When text follows the caret on its line, the mirror shows the typed word and the ghost text below the line of the caret, with the first letter of the ghost text under the caret, or above the line.
 
 ## Injection
@@ -393,7 +400,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
 ## Suggestion log
 
 - With the `suggestion-log` feature, `suggestion_log` writes these records:
-  - `read the field`: the app, the window title, the domain, whether the field is outside each web page, the labels, the Accessibility role and subrole, the frame and the text length of each field that the focus tracker reads: at most one record for each event ("Fields").
+  - `read the field`: the app, the window title, the domain, whether the field is outside each web page, the labels, the Accessibility role and subrole, the frame, the text length and whether it is a window without a field, for each field that the focus tracker reads: at most one record for each event ("Fields").
   - `read the screen`: the id, the source and the lines of each screen read, with the time that it waited for the reader (`waited_ms`) and the time of the read (`duration_ms`). The source tells whether the time is for the Accessibility tree, for the OCR, or for a look at the cursor without OCR (`Cursor`). `cursor_blocks` is the count of the blocks that the look at the cursor of the read found, when the read looked.
     - `line_frames` gives the frame of each line, in the order of `lines`. `field` and `caret` are the frames of the field and of the caret of the read. Thus a later log can tell the row and the pane of each line.
     - `cursor_block_frames` gives the frame of each block that the look found, and `cursor_field` the frame of the field of the look. Thus a later log can tell which block was the cursor.

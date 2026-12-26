@@ -30,6 +30,8 @@ const MAX_SEARCHED_ELEMENTS: usize = 64;
 const MAX_SEARCH_TIME: Duration = Duration::from_millis(20);
 /// The roles of the fields that take typed text.
 const TEXT_FIELD_ROLES: [&str; 3] = ["AXTextArea", "AXTextField", "AXComboBox"];
+/// The subrole of a normal window, which is no dialog and no panel.
+const STANDARD_WINDOW_SUBROLE: &str = "AXStandardWindow";
 /// A popover can close when an assistive app reads its tree, as the event popover of Calendar does.
 const POPOVER_ROLE: &str = "AXPopover";
 
@@ -110,6 +112,15 @@ impl<T: TreeElement> FocusedElement<T> {
     pub(super) fn holds_password_field(&self) -> bool {
         self.has_password_field_below
             .unwrap_or_else(|| holds_password_field(&self.element))
+    }
+
+    /// Whether the element is a standard window without a text range, and the search of that window
+    /// found neither a text field that has the focus nor a password field. A search that ran out of
+    /// time does not tell it.
+    pub(super) fn is_window_without_field(&self) -> bool {
+        self.has_password_field_below == Some(false)
+            && self.element.subrole().as_deref() == Some(STANDARD_WINDOW_SUBROLE)
+            && !self.element.has_text_range()
     }
 
     /// The element for a look at the caret in a later event, in which the app reports
@@ -530,6 +541,44 @@ mod tests {
             (focused.element.name, focused.holds_password_field()),
             ("window", true)
         );
+    }
+
+    /// A standard window as an app that draws its content gives it: only the buttons of its title.
+    fn drawn_window() -> FakeElement {
+        FakeElement {
+            subrole: Some("AXStandardWindow"),
+            ..FakeElement::new("window", "AXWindow")
+        }
+        .with(vec![FakeElement::new("close", "AXButton")])
+    }
+
+    #[test]
+    fn standard_window_without_a_field_is_a_window_without_a_field() {
+        assert!(FocusedElement::find(drawn_window()).is_window_without_field());
+    }
+
+    #[test]
+    fn window_with_a_field_dialog_and_element_in_a_window_are_no_window_without_a_field() {
+        let dialog = FakeElement {
+            subrole: Some("AXDialog"),
+            ..drawn_window()
+        };
+        let window_with_a_text_range = FakeElement {
+            has_text_range: true,
+            ..drawn_window()
+        };
+        let elements = [
+            drawn_window().with(vec![FakeElement::password_field("password")]),
+            drawn_window().with(vec![FakeElement::focused_text_area("text area")]),
+            dialog,
+            window_with_a_text_range,
+            FakeElement::new("sheet", "AXSheet"),
+            FakeElement::new("group", "AXGroup"),
+        ];
+
+        let answers = elements.map(|element| FocusedElement::find(element).is_window_without_field());
+
+        assert_eq!(answers, [false; 6]);
     }
 
     #[test]

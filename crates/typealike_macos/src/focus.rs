@@ -7,7 +7,7 @@ mod window_tree;
 
 use std::cell::OnceCell;
 
-use objc2_app_kit::{NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXUIElement};
 use objc2_core_foundation::{CFBoolean, CFRetained, CFString, CGRect};
 use objc2_foundation::NSString;
@@ -81,6 +81,8 @@ struct FrontmostApp {
     app_id: Option<String>,
     /// Whether TypeAlike may observe and type into the app, which is not TypeAlike itself.
     is_eligible: bool,
+    /// Whether the app is a regular app ([`is_regular_app`]).
+    is_regular: bool,
     /// Whether the app did not answer the request for its web content tree yet, as an Electron app
     /// that still starts does.
     is_web_content_asleep: bool,
@@ -171,6 +173,7 @@ impl FocusTracker {
                     .bundleIdentifier()
                     .map(|identifier| identifier.to_string()),
                 is_eligible: !is_own_process(process),
+                is_regular: is_regular_app(application),
                 is_web_content_asleep: true,
                 place: FocusedPlace::default(),
             });
@@ -351,7 +354,8 @@ impl FocusTracker {
             has_unreadable_text: shows_text_only_on_screen
                 || element.as_deref().is_some_and(has_unreadable_text),
             shows_text_only_on_screen,
-            is_window_without_field: false,
+            is_window_without_field: self.frontmost.as_ref().is_some_and(|app| app.is_regular)
+                && self.focused().is_some_and(is_window_without_field),
         };
         #[cfg(feature = "suggestion-log")]
         crate::suggestion_log::field(element.as_deref(), &surroundings, shows_text_only_on_screen);
@@ -368,6 +372,18 @@ fn field_in_focused_window(element: CFRetained<AXUIElement>, app_id: Option<&str
         return FocusedElement::reported(element);
     }
     FocusedElement::find(element)
+}
+
+/// Whether `focused` is a standard window without a field that gives no caret, in which the app can
+/// draw a terminal. The window of Telegram gives its caret, so it is none.
+fn is_window_without_field(focused: &FocusedElement) -> bool {
+    focused.is_window_without_field() && caret_bounds(&focused.element).is_none()
+}
+
+/// Whether `application` is a regular app, with an icon in the Dock. A sign-in window of macOS
+/// belongs to an app without one.
+fn is_regular_app(application: &NSRunningApplication) -> bool {
+    application.activationPolicy() == NSApplicationActivationPolicy::Regular
 }
 
 /// Whether the element of `focused` takes no typed text because of what it holds: a text range
@@ -489,20 +505,35 @@ pub(crate) struct FocusedField {
     /// Whether the field shows its text only on the screen, as a terminal does. Its lines on the
     /// screen are then its text.
     pub(crate) shows_text_only_on_screen: bool,
+    /// Whether the field is the window itself, in which the app can draw a terminal
+    /// ([`is_window_without_field`]).
+    pub(crate) is_window_without_field: bool,
     pub(crate) window_title: Option<String>,
     /// The window of the field, else the focused window of its app. The text view of some apps,
     /// as Telegram, gives no window.
     pub(crate) window: Option<CFRetained<AXUIElement>>,
 }
 
+impl FocusedField {
+    /// Whether only the pixels of the field tell its text and its cursor.
+    pub(crate) fn is_drawn(&self) -> bool {
+        self.shows_text_only_on_screen || self.is_window_without_field
+    }
+}
+
 /// Returns the focused field of the app of `process`, or `None` for a password field.
 pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
     let app = application_element(process);
-    let app_id = NSRunningApplication::runningApplicationWithProcessIdentifier(process)
+    let application = NSRunningApplication::runningApplicationWithProcessIdentifier(process);
+    let app_id = application
+        .as_ref()
         .and_then(|application| application.bundleIdentifier())
         .map(|identifier| identifier.to_string());
     let reported = copy_element(&app, FOCUSED_ELEMENT_ATTRIBUTE)?;
-    let element = field_in_focused_window(reported, app_id.as_deref()).element;
+    let focused = field_in_focused_window(reported, app_id.as_deref());
+    let is_window_without_field =
+        application.as_deref().is_some_and(is_regular_app) && is_window_without_field(&focused);
+    let element = focused.element;
     if is_secure_text(&element) {
         return None;
     }
@@ -510,6 +541,7 @@ pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
         frame: terminal_screen_frame(&element).or_else(|| frame(&element))?,
         caret: caret_bounds(&element),
         shows_text_only_on_screen: shows_text_only_on_screen(&element, app_id.as_deref()),
+        is_window_without_field,
         window_title: window_title(Some(&element), Some(&app)),
         window: copy_element(&element, WINDOW_ATTRIBUTE)
             .or_else(|| copy_element(&app, FOCUSED_WINDOW_ATTRIBUTE)),

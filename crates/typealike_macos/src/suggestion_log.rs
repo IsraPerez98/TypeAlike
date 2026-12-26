@@ -49,6 +49,7 @@ pub(crate) fn field(
         is_caret_line_hidden = surroundings.is_caret_line_hidden,
         has_unreadable_text = surroundings.has_unreadable_text,
         shows_text_only_on_screen,
+        is_window_without_field = surroundings.is_window_without_field,
         "read the field"
     );
 }

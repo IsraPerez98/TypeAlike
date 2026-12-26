@@ -144,6 +144,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - When the read of such a field gives no text, the field shows its text only on the screen (`Surroundings::shows_text_only_on_screen`) and has unreadable text. Core then reads its text from the screen and shows the mirror (`docs/core/prompt.md`, "Field that hides its text").
   - When such an app gives the text of its field, that text counts again.
   - Its field frame is the UIA frame of the window inside its client area, as for each field.
+- The platform reports no window without a field (`Surroundings::is_window_without_field`). Thus a terminal that another app draws in its window gets no ghost text on Windows (`docs/core/ghost-text.md`, "Terminal that an app draws in its window").
 - After a click or a focus move, the field also counts as a password field until a read of the new field tells that it shows its text.
 - A read that gives no focused element (`FieldAnswer::Unknown`: the request failed or did not finish in time) does not change whether the field counts as a password field.
 - The caret reader waits at most 500 ms for an element and 3 s for each request about an element (`Uia::limit_waits`), so that one app that does not answer cannot stop the reads in all apps. Only the UIA object of Windows 8 and later (`CUIAutomation8`) can set these limits, so `Uia::connect` makes that object.

@@ -187,7 +187,9 @@ impl Ocr {
     /// capture or the OCR fails.
     /// A field that shows its text only on the screen and gives no caret also gets the look at its
     /// block cursor in the same capture. That look also goes to `found_cursor` before Vision
-    /// recognizes the text, which takes about 200 ms more.
+    /// recognizes the text, which takes about 200 ms more. The text of a pane has the frame of the
+    /// pane as its field. `None` when the capture shows no such pane, or when the focus is not on a
+    /// window without a field any more.
     pub(crate) fn read(
         &mut self,
         process: i32,
@@ -206,14 +208,23 @@ impl Ocr {
         if let Some(look) = &cursor {
             found_cursor(look);
         }
-        let typing_area = (!field.shows_text_only_on_screen).then_some(field.frame);
+        let typing_area = (!field.is_drawn()).then_some(field.frame);
         let text = capture.and_then(|capture| {
+            let (capture, field_frame) = match ocr.area {
+                ReadArea::PaneAround(_) if !field.is_window_without_field => return None,
+                ReadArea::PaneAround(cell) => {
+                    let pane = capture.pane_around(cell)?;
+                    let frame = pane.band;
+                    (pane, frame)
+                }
+                ReadArea::Window | ReadArea::Content | ReadArea::Field => (capture, field.frame),
+            };
             let lines = self.recognize_capture(&capture, typing_area, &mut run)?;
             Some(screen_text_of(
                 lines,
                 capture.band.origin,
                 field.caret,
-                field.frame,
+                field_frame,
             ))
         });
         run.log(ocr.area);
@@ -289,6 +300,28 @@ impl Ocr {
     }
 }
 
+impl Capture {
+    /// The part of the capture that shows the pane around `cell` ([`ScreenPixels::pane_around`]),
+    /// or `None` when it shows no such pane.
+    fn pane_around(&self, cell: ScreenRect) -> Option<Self> {
+        let pixels = field_pixels(&self.image, self.band, self.scale, self.band)?;
+        let pane = intersection(frame_of(pixels.pane_around(cell)?), self.band)?;
+        let pixels_of_pane = CGRect::new(
+            CGPoint::new(
+                (pane.origin.x - self.band.origin.x) * self.scale,
+                (pane.origin.y - self.band.origin.y) * self.scale,
+            ),
+            CGSize::new(pane.size.width * self.scale, pane.size.height * self.scale),
+        );
+        Some(Self {
+            image: CGImage::with_image_in_rect(Some(&self.image), pixels_of_pane)?,
+            window: self.window,
+            band: pane,
+            scale: self.scale,
+        })
+    }
+}
+
 /// Looks for the block cursor of the focused field of the app of `process` in a capture of the
 /// field, without OCR. `None` when the field does not show its text only on the screen, gives a
 /// caret, or the capture fails.
@@ -301,9 +334,9 @@ pub(crate) fn look_at_cursor(process: i32) -> Option<CursorLook> {
 }
 
 /// The block cursors in the pixels of `field` in `capture`, when the field shows its text only on
-/// the screen and gives no caret.
+/// the screen, or is a window in which the app can draw a terminal, and gives no caret.
 fn cursor_look(capture: &Capture, field: &FocusedField) -> Option<CursorLook> {
-    if !field.shows_text_only_on_screen || field.caret.is_some() {
+    if !field.is_drawn() || field.caret.is_some() {
         return None;
     }
     let pixels = field_pixels(&capture.image, capture.band, capture.scale, field.frame)?;
@@ -505,7 +538,8 @@ struct FieldWindow {
     /// The title of the window. Two windows of one app can have the same frame.
     title: Option<String>,
     /// The frame of the content that holds the field for an OCR of [`ReadArea::Content`], or of the
-    /// field for an OCR of [`ReadArea::Field`].
+    /// field for an OCR of [`ReadArea::Field`]. `None` for the whole window, also for an OCR of
+    /// [`ReadArea::PaneAround`], because only the pixels of the window tell the pane.
     content: Option<CGRect>,
 }
 
@@ -517,12 +551,16 @@ impl FieldWindow {
                 .and_then(|window| intersection(field.frame, window))
                 .unwrap_or(field.frame),
             title: field.window_title.clone(),
-            content: area_frame(field, area, window),
+            content: match area {
+                ReadArea::PaneAround(_) => None,
+                ReadArea::Window | ReadArea::Content | ReadArea::Field => area_frame(field, area, window),
+            },
         }
     }
 }
 
-/// Reads the frame of `area` around `field` in its `window`: `None` for the whole window.
+/// Reads the frame of `area` around `field` in its `window`: `None` for the whole window. The tree
+/// of a window does not tell its panes, so the area of a pane there is only its cell.
 pub(crate) fn area_frame(field: &FocusedField, area: ReadArea, window: Option<CGRect>) -> Option<CGRect> {
     match area {
         ReadArea::Window => None,
@@ -1398,6 +1436,92 @@ mod tests {
                 None
             ]
         );
+    }
+
+    /// A capture with 2 pixels for each point of a window of 60 x 40 points at (100, 50): a pane of
+    /// 40 x 30 points at its bottom right corner has the gray `pane`, and the rest has `outside`.
+    /// The pixel at the bottom right corner of the pane has the gray `corner`.
+    fn capture_with_a_pane(outside: u8, pane: u8, corner: u8) -> Capture {
+        let (width, height) = (120, 80);
+        let bytes = (0..height)
+            .flat_map(|row| (0..width).map(move |column| (column, row)))
+            .flat_map(|position| match position {
+                (119, 79) => [corner; 4],
+                (40.., 20..) => [pane; 4],
+                _ => [outside; 4],
+            })
+            .collect::<Vec<u8>>();
+        let provider = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(&bytes))).expect("a provider");
+        let color_space = CGColorSpace::new_device_rgb().expect("a color space");
+        // SAFETY: the provider holds four bytes for each pixel, and the decode array can be null.
+        let image = unsafe {
+            CGImage::new(
+                width,
+                height,
+                8,
+                32,
+                4 * width,
+                Some(&color_space),
+                CGBitmapInfo(CGImageAlphaInfo::NoneSkipLast.0),
+                Some(&provider),
+                ptr::null(),
+                false,
+                CGColorRenderingIntent::RenderingIntentDefault,
+            )
+        };
+        Capture {
+            image: image.expect("an image"),
+            window: 7,
+            band: frame(100.0, 50.0, 60.0, 40.0),
+            scale: 2.0,
+        }
+    }
+
+    const CELL_IN_THE_PANE: ScreenRect = ScreenRect {
+        left: 125,
+        top: 65,
+        right: 129,
+        bottom: 73,
+    };
+
+    #[test]
+    fn capture_of_a_pane_holds_only_the_pixels_of_the_pane() {
+        let pane = capture_with_a_pane(9, 30, 30)
+            .pane_around(CELL_IN_THE_PANE)
+            .expect("a pane");
+
+        let size = (
+            CGImage::width(Some(&pane.image)),
+            CGImage::height(Some(&pane.image)),
+        );
+        let pixels = field_pixels(&pane.image, pane.band, pane.scale, pane.band).expect("its pixels");
+        assert_eq!((pane.band, size), (frame(120.0, 60.0, 40.0, 30.0), (80, 60)));
+        assert_eq!(pixels.pane_around(CELL_IN_THE_PANE), Some(screen_rect(pane.band)));
+    }
+
+    #[test]
+    fn only_a_change_in_the_pane_changes_the_hash_of_its_capture() {
+        let captures = [(9, 30, 30), (12, 30, 30), (9, 30, 31)];
+
+        let [before, change_outside, change_inside] = captures.map(|(outside, pane, corner)| {
+            capture_with_a_pane(outside, pane, corner)
+                .pane_around(CELL_IN_THE_PANE)
+                .and_then(|capture| pixels_hash(&capture, None))
+                .expect("a hash of the pane")
+        });
+
+        assert_eq!((before == change_outside, before == change_inside), (true, false));
+    }
+
+    #[test]
+    fn capture_without_the_cell_gives_no_pane() {
+        let cell = ScreenRect {
+            left: 25,
+            right: 29,
+            ..CELL_IN_THE_PANE
+        };
+
+        assert!(capture_with_a_pane(9, 30, 30).pane_around(cell).is_none());
     }
 
     #[test]
