@@ -11,8 +11,8 @@ use crate::inference::{Backend, InferenceRequest, Prompt};
 use crate::key::{Key, Press};
 use crate::settings::{
     HistoryAccess, HistoryScope, PersonalizationSettings, PreviousAppText, PrivateWindowRule,
-    PromptPreparation, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings, SuggestionPlaces,
-    SuggestionSite,
+    PromptPreparation, RecentTerminalText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings,
+    SuggestionPlaces, SuggestionSite,
 };
 use crate::test_support::history_app;
 
@@ -35,6 +35,7 @@ struct Window {
     domain: Option<&'static str>,
     field: Field,
     is_search_field: bool,
+    is_terminal_panel: bool,
     now: Option<Timestamp>,
 }
 
@@ -47,6 +48,7 @@ impl Window {
             domain: None,
             field: Field::Open,
             is_search_field: false,
+            is_terminal_panel: false,
             now: Some(START),
         }
     }
@@ -70,6 +72,7 @@ impl Desktop for Window {
             domain: self.domain.map(str::to_owned),
             field_text: Some(FieldText::default()),
             is_search_field: self.is_search_field,
+            is_caret_line_hidden: self.is_terminal_panel,
             ..Surroundings::default()
         }
     }
@@ -713,6 +716,50 @@ fn older_apps_share_the_rest_of_the_lines_on_a_graphics_card_and_get_none_on_the
     });
 
     assert_eq!(line_counts, [[23, 11, 11], [23, 0, 0]]);
+}
+
+#[test]
+fn terminal_shows_in_the_next_app_only_while_the_user_allows_it() {
+    let terminal_app = Window::of("com.apple.Terminal", "Terminal");
+    let panel_of_an_editor = Window {
+        is_terminal_panel: true,
+        ..document()
+    };
+    let cases = [
+        (&terminal_app, RecentTerminalText::Off, HistoryAccess::On, false),
+        (&terminal_app, RecentTerminalText::On, HistoryAccess::On, true),
+        (&terminal_app, RecentTerminalText::On, HistoryAccess::Off, false),
+        (
+            &panel_of_an_editor,
+            RecentTerminalText::Off,
+            HistoryAccess::On,
+            false,
+        ),
+        (
+            &panel_of_an_editor,
+            RecentTerminalText::On,
+            HistoryAccess::On,
+            true,
+        ),
+    ];
+
+    let shown = cases.map(|(terminal, recent_terminals, history, _)| {
+        let mut app = App::new();
+        app.use_settings(&Settings {
+            personalization: PersonalizationSettings {
+                history,
+                ..PersonalizationSettings::default()
+            },
+            ..settings_with(ScreenTextSettings {
+                recent_terminals,
+                ..ScreenTextSettings::default()
+            })
+        });
+        read_and_leave(&mut app, terminal, long_screen("alpha", 1));
+        prompt_after_key(&mut app, &chat()).contains("alpha")
+    });
+
+    assert_eq!(shown, cases.map(|(.., is_shown)| is_shown));
 }
 
 #[test]

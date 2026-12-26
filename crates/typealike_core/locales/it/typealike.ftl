@@ -206,7 +206,10 @@ screen-text-switch = Usa il testo dello schermo
 screen-text-switch-description = I suggerimenti possono usare il testo vicino al campo dove scrivi, come gli ultimi messaggi di una chat. Insieme ai tuoi testi precedenti, TypeAlike salva anche alcune parole dei messaggi a cui rispondi.
 # A switch below “Use screen text”. It shows only while “Use screen text” is on. “Recent apps” are the apps that the user used in the last few minutes, before the app where they type now.
 screen-text-previous-app = Usa il testo dello schermo delle app recenti
-screen-text-previous-app-description = I suggerimenti possono usare il testo delle app che hai usato negli ultimi minuti. Funziona solo tra app che hanno “Tutte le app” per i testi precedenti. TypeAlike non salva questo testo dello schermo e non legge mai gestori di password, finestre private né finestre di accesso.
+screen-text-previous-app-description = I suggerimenti possono usare il testo delle app che hai usato negli ultimi minuti. Funziona tra app che hanno “Tutte le app” per i testi precedenti. TypeAlike non salva questo testo dello schermo e non legge mai gestori di password, finestre private né finestre di accesso.
+# A switch below “Use screen text from recent apps”. It shows only while that switch is on. A “terminal” is a window or a panel for typed commands, such as the Terminal app or the terminal of a code editor.
+screen-text-recent-terminals = Usa il testo del terminale in altre app
+screen-text-recent-terminals-description = I suggerimenti in altre app possono usare il testo che un terminale ha mostrato negli ultimi minuti, come i risultati di un test. Questo include il terminale di un editor di codice e le app di terminale con i testi precedenti disattivati. Un terminale può mostrare password e chiavi segrete, e i suggerimenti possono poi contenerle.
 screen-text-permission = Alcune app non danno il loro testo a TypeAlike. Per leggerlo da un’immagine della finestra, TypeAlike ha bisogno del permesso Registrazione schermo e audio di sistema.
 screen-text-open-system-settings = Apri Impostazioni di Sistema
 screen-text-footer = TypeAlike legge il testo copiato e il testo dello schermo solo su questo computer.

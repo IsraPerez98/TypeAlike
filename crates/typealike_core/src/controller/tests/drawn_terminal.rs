@@ -11,7 +11,7 @@ use crate::desktop::{
 use crate::engine::{MirrorAnchor, MirrorAnchorKind};
 use crate::inference::InferenceRequest;
 use crate::key::Key;
-use crate::settings::{ScreenTextAccess, ScreenTextSettings, Settings, SuggestionPlaces};
+use crate::settings::{RecentTerminalText, ScreenTextAccess, ScreenTextSettings, Settings, SuggestionPlaces};
 use crate::test_support::suggestion_app;
 
 const WINDOW: ScreenRect = rect(200, 80, 1224, 848);
@@ -437,6 +437,22 @@ fn drawn_terminal_gives_no_text_to_another_app() {
     harness.settle_input();
 
     assert_eq!(text_for_another_app(&mut harness), (false, false));
+}
+
+#[test]
+fn drawn_terminal_gives_its_text_to_another_app_while_the_switch_of_the_terminals_is_on() {
+    let mut harness = harness_with(Settings {
+        screen_text: ScreenTextSettings {
+            recent_terminals: RecentTerminalText::On,
+            ..ScreenTextSettings::default()
+        },
+        ..Settings::default()
+    });
+    let (read, _) = text_read_after_the_proof(&mut harness);
+    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
+    harness.settle_input();
+
+    assert_eq!(text_for_another_app(&mut harness), (false, true));
 }
 
 #[test]

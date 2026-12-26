@@ -212,7 +212,10 @@ screen-text-switch = Usar o texto da tela
 screen-text-switch-description = As sugestões podem usar o texto perto do campo onde você digita, como as últimas mensagens de um chat. Junto com seus textos anteriores, o TypeAlike também salva algumas palavras das mensagens que você responde.
 # A switch below “Use screen text”. It shows only while “Use screen text” is on. “Recent apps” are the apps that the user used in the last few minutes, before the app where they type now.
 screen-text-previous-app = Usar o texto da tela dos apps recentes
-screen-text-previous-app-description = As sugestões podem usar o texto dos apps que você usou nos últimos minutos. Só funciona entre apps com os textos anteriores em “Todos os apps”. O TypeAlike não salva esse texto da tela e nunca lê gerenciadores de senhas, janelas privativas nem janelas de login.
+screen-text-previous-app-description = As sugestões podem usar o texto dos apps que você usou nos últimos minutos. Funciona entre apps com os textos anteriores em “Todos os apps”. O TypeAlike não salva esse texto da tela e nunca lê gerenciadores de senhas, janelas privativas nem janelas de login.
+# A switch below “Use screen text from recent apps”. It shows only while that switch is on. A “terminal” is a window or a panel for typed commands, such as the Terminal app or the terminal of a code editor.
+screen-text-recent-terminals = Usar o texto do terminal em outros apps
+screen-text-recent-terminals-description = As sugestões em outros apps podem usar o texto que um terminal mostrou nos últimos minutos, como resultados de testes. Isso inclui o terminal de um editor de código e os apps de terminal com os textos anteriores desativados. Um terminal pode mostrar senhas e chaves secretas, e as sugestões podem então contê-las.
 screen-text-permission = Alguns apps não dão o texto deles ao TypeAlike. Para ler esse texto em uma imagem da janela, o TypeAlike precisa da permissão Gravação do Áudio do Sistema e da Tela.
 screen-text-open-system-settings = Abrir Ajustes do Sistema
 screen-text-footer = O TypeAlike lê o texto copiado e o texto da tela só neste computador.

@@ -157,6 +157,8 @@ pub enum RowIcon {
     Lock,
     /// Two windows, one behind the other, for the window of the app that the user used before.
     TwoWindows,
+    /// A command prompt, for terminals.
+    CommandPrompt,
 }
 
 /// Rows that belong together.

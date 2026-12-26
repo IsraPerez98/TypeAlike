@@ -9,8 +9,8 @@ use crate::desktop::{
 use crate::inference::{Backend, InferenceRequest};
 use crate::key::Key;
 use crate::settings::{
-    HistoryScope, PersonalizationSettings, PreviousAppText, PromptPreparation, ScreenTextSettings, Settings,
-    SuggestionApp, SuggestionPlaces, SuggestionSite,
+    HistoryScope, PersonalizationSettings, PreviousAppText, PromptPreparation, RecentTerminalText,
+    ScreenTextSettings, Settings, SuggestionApp, SuggestionPlaces, SuggestionSite,
 };
 use crate::test_support::{history_app, preparation_request, screen_text_app};
 
@@ -596,6 +596,27 @@ fn app_with_a_session_from_a_key_reads_the_window_of_the_app_before_at_its_settl
     harness.settle_input();
 
     assert_eq!(windows_read(&mut harness), [sheet_window()]);
+}
+
+#[test]
+fn window_with_the_focus_in_a_terminal_panel_is_read_only_while_the_switch_of_the_terminals_is_on() {
+    let window_counts = [RecentTerminalText::Off, RecentTerminalText::On].map(|recent_terminals| {
+        let mut harness = harness(Settings {
+            screen_text: ScreenTextSettings {
+                recent_terminals,
+                ..ScreenTextSettings::default()
+            },
+            ..Settings::default()
+        });
+        move_focus_to(&mut harness, SHEET_APP, "Numbers");
+        harness.shell.surroundings.is_caret_line_hidden = true;
+        harness.settle_input();
+        harness.take_calls();
+        settle_in_mail(&mut harness);
+        windows_read(&mut harness).len()
+    });
+
+    assert_eq!(window_counts, [0, 1]);
 }
 
 #[test]

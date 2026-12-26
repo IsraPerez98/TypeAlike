@@ -4,7 +4,9 @@
 
 use crate::desktop::OcrAvailability;
 use crate::localization::Translations;
-use crate::settings::{HistoryAccess, PreviousAppText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
+use crate::settings::{
+    HistoryAccess, PreviousAppText, RecentTerminalText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings,
+};
 use crate::settings_window::controls::replace_if_changed;
 use crate::settings_window::suggestion_places::app_list_link;
 use crate::settings_window::view::{
@@ -25,12 +27,15 @@ pub enum ScreenTextAction {
     },
     /// Turned on or off the screen text of the recent apps.
     SwitchPreviousApp(PreviousAppText),
+    /// Turned on or off the screen text of the terminals among the recent apps.
+    SwitchRecentTerminals(RecentTerminalText),
     /// Asked for the permission that the OCR needs.
     AskForOcrPermission,
 }
 
 pub(crate) const SCREEN_TEXT: &str = "screen-text";
 pub(crate) const PREVIOUS_APP: &str = "screen-text-previous-app";
+const RECENT_TERMINALS: &str = "screen-text-recent-terminals";
 /// The start of the id of the switch of an app, before the id of the app.
 pub(crate) const APP_SWITCH_PREFIX: &str = "screen-text-app:";
 /// The button that turns the main switch on.
@@ -83,6 +88,9 @@ impl ScreenTextPane {
             ScreenTextAction::SwitchPreviousApp(previous_app) => {
                 replace_if_changed(&mut self.settings.previous_app, previous_app)
             }
+            ScreenTextAction::SwitchRecentTerminals(recent_terminals) => {
+                replace_if_changed(&mut self.settings.recent_terminals, recent_terminals)
+            }
             ScreenTextAction::SwitchApp { app_id, is_on } => {
                 let Some(app) = self.settings.apps.iter_mut().find(|app| app.app_id == app_id) else {
                     return false;
@@ -117,6 +125,13 @@ impl ScreenTextPane {
                     PreviousAppText::Off
                 }))
             }
+            SettingsInput::Toggled { id, is_on } if id.as_str() == RECENT_TERMINALS => {
+                Some(ScreenTextAction::SwitchRecentTerminals(if *is_on {
+                    RecentTerminalText::On
+                } else {
+                    RecentTerminalText::Off
+                }))
+            }
             SettingsInput::Toggled { id, is_on } => {
                 let app_id = id.as_str().strip_prefix(APP_SWITCH_PREFIX)?;
                 Some(ScreenTextAction::SwitchApp {
@@ -129,9 +144,9 @@ impl ScreenTextPane {
     }
 
     /// Returns the page that the pane shows now, with the texts of `translations`: the main
-    /// switch, the switch of the recent apps while the main switch and `history` are on, a note
-    /// that tells how to give the permission when `ocr` needs it, and the link to the list of the
-    /// apps.
+    /// switch, the switch of the recent apps while the main switch and `history` are on, the switch
+    /// of the terminals while that switch is on, a note that tells how to give the permission when
+    /// `ocr` needs it, and the link to the list of the apps.
     #[must_use]
     pub fn page(&self, ocr: OcrAvailability, history: HistoryAccess, translations: &Translations) -> Page {
         let is_allowed = self.settings.access == ScreenTextAccess::Allowed;
@@ -150,22 +165,29 @@ impl ScreenTextPane {
             footer: Some(translations.text("screen-text-footer")),
             ..app_list_link(translations)
         };
+        let mut switches = screen_text_rows(&self.settings, history, translations);
+        if self.settings.uses_previous_app() && history == HistoryAccess::On {
+            switches.push(self.recent_terminals_row(translations));
+        }
         Page {
             title: translations.text("screen-text-title"),
             icon: PageIcon::TextViewfinder,
-            sections: [
-                Some(Section::new(screen_text_rows(
-                    &self.settings,
-                    history,
-                    translations,
-                ))),
-                permission_note,
-                Some(link),
-            ]
-            .into_iter()
-            .flatten()
-            .collect(),
+            sections: [Some(Section::new(switches)), permission_note, Some(link)]
+                .into_iter()
+                .flatten()
+                .collect(),
         }
+    }
+
+    fn recent_terminals_row(&self, translations: &Translations) -> Row {
+        Row::Switch(Switch {
+            id: ControlId::new(RECENT_TERMINALS),
+            icon: RowIcon::CommandPrompt,
+            label: translations.text("screen-text-recent-terminals"),
+            description: translations.text("screen-text-recent-terminals-description"),
+            is_on: self.settings.recent_terminals == RecentTerminalText::On,
+            note: None,
+        })
     }
 }
 
@@ -241,8 +263,16 @@ mod tests {
                             id: ControlId::new(PREVIOUS_APP),
                             icon: RowIcon::TwoWindows,
                             label: "Use screen text from recent apps".to_owned(),
-                            description: "Suggestions can use the text of the apps that you used in the last few minutes. This works only between apps with earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.".to_owned(),
+                            description: "Suggestions can use the text of the apps that you used in the last few minutes. This works between apps with earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.".to_owned(),
                             is_on: true,
+                            note: None,
+                        }),
+                        Row::Switch(Switch {
+                            id: ControlId::new(RECENT_TERMINALS),
+                            icon: RowIcon::CommandPrompt,
+                            label: "Use terminal text in other apps".to_owned(),
+                            description: "Suggestions in other apps can use the text that a terminal showed in the last few minutes, such as test results. This includes the terminal of a code editor, and terminal apps with earlier writing off. A terminal can show passwords and secret keys, and suggestions can then contain them.".to_owned(),
+                            is_on: false,
                             note: None,
                         }),
                     ]),
@@ -274,6 +304,68 @@ mod tests {
         let shown = pane.page(OcrAvailability::Ready, HistoryAccess::Off, &english());
 
         assert_eq!(shown.row(PREVIOUS_APP), None);
+    }
+
+    #[test]
+    fn terminal_switch_shows_only_while_the_switch_of_the_recent_apps_does_something() {
+        let cases = [
+            (
+                ScreenTextAccess::Allowed,
+                PreviousAppText::On,
+                HistoryAccess::On,
+                true,
+            ),
+            (
+                ScreenTextAccess::Allowed,
+                PreviousAppText::Off,
+                HistoryAccess::On,
+                false,
+            ),
+            (
+                ScreenTextAccess::Allowed,
+                PreviousAppText::On,
+                HistoryAccess::Off,
+                false,
+            ),
+            (
+                ScreenTextAccess::Denied,
+                PreviousAppText::On,
+                HistoryAccess::On,
+                false,
+            ),
+        ];
+
+        let shown = cases.map(|(access, previous_app, history, _)| {
+            let pane = ScreenTextPane::new(ScreenTextSettings {
+                access,
+                previous_app,
+                ..ScreenTextSettings::default()
+            });
+            pane.page(OcrAvailability::Ready, history, &english())
+                .row(RECENT_TERMINALS)
+                .is_some()
+        });
+
+        assert_eq!(shown, cases.map(|(.., is_shown)| is_shown));
+    }
+
+    #[test]
+    fn terminal_switch_is_off_until_the_user_turns_it_on() {
+        let mut pane = pane_with(ScreenTextAccess::Allowed, Vec::new());
+        let is_on = |pane: &ScreenTextPane| {
+            let shown = pane.page(OcrAvailability::Ready, HistoryAccess::On, &english());
+            matches!(
+                shown.row(RECENT_TERMINALS),
+                Some(Row::Switch(Switch { is_on: true, .. }))
+            )
+        };
+        let is_on_at_first = is_on(&pane);
+
+        let is_changed = pane
+            .action_for(&toggled(RECENT_TERMINALS, true))
+            .is_some_and(|action| pane.on_action(action));
+
+        assert_eq!((is_on_at_first, is_changed, is_on(&pane)), (false, true, true));
     }
 
     #[test]

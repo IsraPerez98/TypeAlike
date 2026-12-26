@@ -117,6 +117,7 @@ pub(super) fn row_glyph(icon: RowIcon) -> &'static str {
         RowIcon::CircleArrows => "\u{E895}",
         RowIcon::Lock => "\u{E72E}",
         RowIcon::TwoWindows => "\u{E7C4}",
+        RowIcon::CommandPrompt => "\u{E756}",
     }
 }
 

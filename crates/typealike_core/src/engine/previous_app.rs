@@ -14,7 +14,7 @@ use crate::place;
 use crate::private_window;
 use crate::prompt::PreviousScreen;
 use crate::screen::{self, FieldContent, LineScope};
-use crate::settings::{HistoryScope, is_terminal};
+use crate::settings::{HistoryAccess, HistoryScope, is_terminal};
 
 use super::{Engine, read_surroundings};
 
@@ -60,8 +60,10 @@ struct UsedApp {
     since: Timestamp,
     /// The first settle of the input in the next app, or `None` while the app has the focus.
     left_at: Option<Timestamp>,
-    /// Whether the focused window of the app was a private window at the last settle.
-    is_private_window: bool,
+    /// Whether the engine reads no window of the app after the user leaves it: at the last settle,
+    /// the focused window was a private window, or the focus was in a terminal panel that gives no
+    /// screen to other apps.
+    is_window_hidden: bool,
     /// The domain of the web page of the last settle in a web page of the app. A settle outside
     /// each web page, as in the address bar, keeps it.
     domain: Option<String>,
@@ -80,7 +82,7 @@ impl UsedApp {
             app_name: surroundings.app_name.clone(),
             since: now,
             left_at: None,
-            is_private_window: private_window::is_private_window(surroundings),
+            is_window_hidden: private_window::is_private_window(surroundings),
             domain: surroundings.domain.clone(),
             has_secret: false,
             is_read_asked: false,
@@ -118,7 +120,7 @@ impl AppScreens {
     /// the time when the focus came to it.
     fn note_focus(&mut self, mut app: UsedApp) {
         if let Some(focused) = self.focused_mut(&app.app_id) {
-            focused.is_private_window = app.is_private_window;
+            focused.is_window_hidden = app.is_window_hidden;
             focused.domain = app.domain.or(focused.domain.take());
             return;
         }
@@ -167,8 +169,9 @@ impl Engine {
     /// Keeps the newest screen read of the focused app of `desktop`, for a session in another app.
     /// It keeps none from an app that gives no screen to other apps
     /// ([`Engine::gives_previous_screen`]), from a field that gets no suggestions, from a private
-    /// window or from a terminal that the app draws in its window. That terminal also counts while
-    /// the platform does not tell that its window has no field, as when a search ran out of time.
+    /// window, or from a window without a field. A terminal inside another app gives its screen only
+    /// while [`Engine::uses_recent_terminals`]. The session tells a terminal that the app draws in
+    /// its window also while the platform does not, as when a search ran out of time.
     pub(super) fn keep_app_screen(&mut self, desktop: &dyn Desktop) {
         let (Some(text), Some(read_at)) = (self.screen_reads.text().cloned(), desktop.now()) else {
             return;
@@ -177,11 +180,14 @@ impl Engine {
         let Some(app) = UsedApp::of(&surroundings, read_at) else {
             return;
         };
+        let is_drawn_terminal = self.drawn_terminal_cursor().is_some();
+        let hides_terminal =
+            (is_drawn_terminal || is_terminal_panel(&surroundings)) && !self.uses_recent_terminals();
         let is_hidden_place = desktop.field() == Field::Excluded
-            || surroundings.is_window_without_field
-            || self.drawn_terminal_cursor().is_some()
+            || hides_terminal
+            || (surroundings.is_window_without_field && !is_drawn_terminal)
             || place::is_excluded_field(&surroundings)
-            || app.is_private_window;
+            || app.is_window_hidden;
         if is_hidden_place || !self.gives_previous_screen(&app.app_id, app.domain.as_deref()) {
             return;
         }
@@ -189,7 +195,10 @@ impl Engine {
         self.app_screens.note_focus(app);
         if let Some(focused) = self.app_screens.focused_mut(&app_id) {
             focused.screen = Some(AppScreen {
-                text: with_newest_output_nearest(text, &app_id),
+                text: with_newest_output_nearest(
+                    text,
+                    is_drawn_terminal || is_terminal_panel(&surroundings) || is_terminal(&app_id),
+                ),
                 scope: LineScope::of(&surroundings),
                 domain: surroundings.domain,
                 read_at,
@@ -200,10 +209,10 @@ impl Engine {
 
     /// Notes the focused app of `desktop`, for the read of its window after the user leaves it.
     pub(crate) fn note_focused_app(&mut self, desktop: &dyn Desktop) {
-        let app = desktop
-            .now()
-            .and_then(|now| UsedApp::of(&desktop.surroundings(), now));
-        if let Some(app) = app {
+        let surroundings = desktop.surroundings();
+        let app = desktop.now().and_then(|now| UsedApp::of(&surroundings, now));
+        if let Some(mut app) = app {
+            app.is_window_hidden |= is_terminal_panel(&surroundings) && !self.uses_recent_terminals();
             self.app_screens.note_focus(app);
         }
     }
@@ -267,7 +276,7 @@ impl Engine {
         app.left_at.is_some_and(|left_at| is_recent(left_at, now))
             && !app.is_read_asked
             && !app.has_secret
-            && !app.is_private_window
+            && !app.is_window_hidden
             && !app.has_read_since_focus()
             && self.gives_previous_screen(&app.app_id, app.domain.as_deref())
     }
@@ -300,7 +309,7 @@ impl Engine {
             .find(|app| is_allowed && app.app_id == wait.app_id);
         if let Some(app) = app {
             app.screen = Some(AppScreen {
-                text: with_newest_output_nearest(text, &wait.app_id),
+                text: with_newest_output_nearest(text, is_terminal(&wait.app_id)),
                 scope: LineScope::Window,
                 domain: wait.domain,
                 read_at,
@@ -387,12 +396,19 @@ impl Engine {
     }
 
     /// Whether the screen text of the app with `app_id` on the website of `domain` can go into a
-    /// session of another app: the screen text of the previous app is on there, the app shares its
-    /// earlier writing with all apps, and suggestions are not off on the website.
+    /// session of another app: the screen text of the previous app is on there, suggestions are not
+    /// off on the website, and the app shares its earlier writing with all apps or is a terminal
+    /// while [`Engine::uses_recent_terminals`].
     fn gives_previous_screen(&self, app_id: &str, domain: Option<&str>) -> bool {
         self.screen_text.allows_previous_app(app_id)
-            && self.shares_with_all_apps(app_id)
             && self.suggestion_places.allows(None, domain)
+            && (self.shares_with_all_apps(app_id) || is_terminal(app_id) && self.uses_recent_terminals())
+    }
+
+    /// Whether each terminal gives its screen text to the sessions of other apps. While the earlier
+    /// writing is off, no app gets the screen of another app, so no terminal gives its screen.
+    pub(super) fn uses_recent_terminals(&self) -> bool {
+        self.screen_text.uses_recent_terminals() && self.personalization.history == HistoryAccess::On
     }
 
     /// Whether the app with `app_id` gives its earlier writing to all apps and gets theirs. An app
@@ -402,10 +418,16 @@ impl Engine {
     }
 }
 
+/// Whether the focused field of `surroundings` is the input box of a terminal that an app shows as
+/// web content, such as the terminal panel of VS Code.
+fn is_terminal_panel(surroundings: &Surroundings) -> bool {
+    surroundings.is_caret_line_hidden
+}
+
 /// Returns `text` with a caret at the bottom of its field when it is a read of a terminal without a
 /// caret, because the newest output of a terminal is at the bottom.
-fn with_newest_output_nearest(mut text: ScreenText, app_id: &str) -> ScreenText {
-    if text.caret.is_none() && is_terminal(app_id) {
+fn with_newest_output_nearest(mut text: ScreenText, is_terminal: bool) -> ScreenText {
+    if is_terminal && text.caret.is_none() {
         text.caret = Some(ScreenRect {
             top: text.field.bottom,
             ..text.field

@@ -4,8 +4,8 @@ use super::*;
 use typealike_core::settings::{
     EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, GpuMemoryRule, HistoryAccess,
     HistoryApp, HistoryScope, IdleTimeout, KeptTexts, PersonalizationSettings, PreviousAppText,
-    PrivateWindowRule, ReplyWords, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, SpellingSettings,
-    SuggestionApp, SuggestionPlaces, SuggestionSite, WordChoice,
+    PrivateWindowRule, RecentTerminalText, ReplyWords, ScreenTextAccess, ScreenTextApp, ScreenTextSettings,
+    SpellingSettings, SuggestionApp, SuggestionPlaces, SuggestionSite, WordChoice,
 };
 
 fn model_file() -> ModelFile {
@@ -167,6 +167,7 @@ fn screen_text_reads_its_switch_and_its_apps() {
                 },
             ],
             previous_app: PreviousAppText::On,
+            recent_terminals: RecentTerminalText::Off,
         })
     );
 }

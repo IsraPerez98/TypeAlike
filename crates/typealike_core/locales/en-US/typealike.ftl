@@ -202,7 +202,10 @@ screen-text-switch = Use screen text
 screen-text-switch-description = Suggestions can use the text near the field where you type, such as the last messages of a chat. With your earlier writing, TypeAlike also saves some words of the messages that you answer.
 # A switch below “Use screen text”. It shows only while “Use screen text” is on. “Recent apps” are the apps that the user used in the last few minutes, before the app where they type now.
 screen-text-previous-app = Use screen text from recent apps
-screen-text-previous-app-description = Suggestions can use the text of the apps that you used in the last few minutes. This works only between apps with earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.
+screen-text-previous-app-description = Suggestions can use the text of the apps that you used in the last few minutes. This works between apps with earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.
+# A switch below “Use screen text from recent apps”. It shows only while that switch is on. A “terminal” is a window or a panel for typed commands, such as the Terminal app or the terminal of a code editor.
+screen-text-recent-terminals = Use terminal text in other apps
+screen-text-recent-terminals-description = Suggestions in other apps can use the text that a terminal showed in the last few minutes, such as test results. This includes the terminal of a code editor, and terminal apps with earlier writing off. A terminal can show passwords and secret keys, and suggestions can then contain them.
 screen-text-permission = Some apps do not give their text to TypeAlike. To read their text from an image of the window, TypeAlike needs the Screen & System Audio Recording permission.
 screen-text-open-system-settings = Open System Settings
 screen-text-footer = TypeAlike reads the copied text and the screen text only on this computer.
