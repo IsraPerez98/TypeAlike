@@ -390,8 +390,8 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-26. The part passes eac
   - While the suggestion log is on, core gives a fact at the start and at the end of each wait (`log_facts::ScreenWait`, `controller/screen_wait.rs`). It changes no wait. The end names its cause:
     - `Read`: the wait ran to its end, and its read or its preparation started. `NoRead`: it ran to its end, but nothing was left to read, for example because the field was gone.
     - `Scroll`: the stop of a scroll read the screen in place of the read that waited.
-    - `Key`: the user pressed a key before the read. The first request then had no prepared prompt, so these ends count the keys that came too early.
-    - `ContextLost` (a click, or a change of the space), `FocusChange` (another app without a click, as with the app switcher) and `OtherInput` (the release of a key, or a modifier key alone). These ends count the reads that the wait saved. After most of them, a new wait starts.
+    - `Key`: the user typed or deleted a character before the read. The first request then had no prepared prompt, so these ends count the keys that came too early.
+    - `ContextLost` (a click, or a change of the space), `FocusChange` (another app without a click, as with the app switcher) and `OtherInput` (the release of a key, a modifier key alone, or a key that types no text, such as a shortcut or an arrow key). These ends count the reads that the wait saved. After most of them, a new wait starts.
   - A click forgets the screen text of the field, because another chat can show after it. Thus the prompt of a first key during the wait has no screen text until the answer of its read. The model still keeps the decoded text of the last prepared prompt up to its screen text.
 - Each read has a deadline: 5 s after the start of the newest read (`SCREEN_READ_DEADLINE`, `Timer::ScreenReadDeadline`). A read that gets no answer by then ends as an answer without text (`App::end_unanswered_screen_reads`):
   - On macOS, one read that did not answer stopped each later screen read, OCR, prepared prompt and look at the cursor for 7 h, while the user typed.

@@ -42,13 +42,14 @@ pub enum ScreenWaitEnd {
     NoRead,
     /// The stop of a scroll read the screen in place of the read that waited.
     Scroll,
-    /// The user pressed a key, so the first request had no prepared prompt.
+    /// The user typed or deleted a character, so the first request had no prepared prompt.
     Key,
     /// A click, a change of the space, or another event that moved the caret somewhere unknown.
     ContextLost,
     /// Another window or app has the focus after an input that is no key and no click.
     FocusChange,
-    /// Another input, such as the release of a key or a modifier key alone.
+    /// Another input: the release of a key, a modifier key alone, or a key that types no text, such
+    /// as a shortcut or an arrow key.
     OtherInput,
 }
 
@@ -72,7 +73,8 @@ pub enum TerminalSearchEnd {
     Proven,
     /// No look gave a proof, and the session made no more looks.
     LooksUsedUp,
-    /// The session ended before a proof, and it could make more looks.
+    /// The session ended before a proof and before its last look. Without a look, core got none in
+    /// time, or the settings or the permissions allow none.
     SessionEnded,
 }
 

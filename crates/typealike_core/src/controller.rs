@@ -420,7 +420,7 @@ impl Controller {
     /// holds it gets no suggestion until the input settles.
     pub fn on_key_down(&mut self, key: Option<Key>, press: Press, shell: &mut dyn Shell) -> Disposition {
         let ghost_at_key = GhostAtKey::of(shell);
-        if key.is_some() {
+        if key.is_some_and(Key::edits_text) {
             self.followed_wait.end(ScreenWaitEnd::Key, shell);
         }
         self.refresh_focus(shell);

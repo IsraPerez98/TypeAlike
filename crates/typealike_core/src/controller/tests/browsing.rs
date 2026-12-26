@@ -510,9 +510,18 @@ type WaitCase = (fn(&mut Desk), ScreenWaitEnd);
 
 #[test]
 fn suggestion_log_tells_what_ended_the_wait_of_a_read() {
-    let actions: [WaitCase; 6] = [
+    let actions: [WaitCase; 8] = [
         (|desk| desk.pass(BROWSING_SETTLE_DELAY), ScreenWaitEnd::Read),
         (|desk| desk.press(Key::Char('S')), ScreenWaitEnd::Key),
+        (|desk| desk.press(Key::Backspace), ScreenWaitEnd::Key),
+        (
+            |desk| {
+                desk.press(Key::Other);
+                desk.move_to(NOTES_APP, "Notes");
+                desk.pass(INPUT_SETTLE_DELAY);
+            },
+            ScreenWaitEnd::FocusChange,
+        ),
         (Desk::click, ScreenWaitEnd::ContextLost),
         (
             |desk| {
@@ -565,6 +574,20 @@ fn release_of_a_key_ends_the_wait_and_the_next_settle_starts_a_new_one() {
             ScreenWait::Started
         ]
     );
+}
+
+#[test]
+fn key_that_types_no_text_is_another_input_at_the_end_of_a_wait() {
+    let keys = [Key::Other, Key::Enter, Key::Escape, Key::Tab, Key::Char('\u{1}')];
+
+    let ends = keys.map(|key| {
+        let mut desk = waiting_desk();
+        desk.press(key);
+        desk.pass(INPUT_SETTLE_DELAY);
+        waits_of(&desk).get(1).copied()
+    });
+
+    assert_eq!(ends, [Some(ScreenWait::Ended(ScreenWaitEnd::OtherInput)); 5]);
 }
 
 #[test]

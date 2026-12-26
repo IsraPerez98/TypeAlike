@@ -56,6 +56,11 @@ impl Key {
             },
         }
     }
+
+    /// Whether the key types or deletes a character.
+    pub(crate) fn edits_text(self) -> bool {
+        matches!(self, Self::Char(character) if !character.is_control()) || self == Self::Backspace
+    }
 }
 
 /// A pressed key by the rule that it has, whatever the key code of the platform.
