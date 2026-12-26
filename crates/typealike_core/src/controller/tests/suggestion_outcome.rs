@@ -2,9 +2,9 @@
 
 use super::harness::{Harness, completed, fixed};
 use crate::controller::{SuggestionEnd, Timer};
-use crate::inference::{InferenceError, InferenceEvent};
+use crate::inference::InferenceEvent;
 use crate::key::Key;
-use crate::log_facts::{FirstWord, LogFact, SuggestionKind, SuggestionOutcome};
+use crate::log_facts::{FirstWord, LogFact, PrefaceNumber, SuggestionKind, SuggestionOutcome};
 use crate::settings::Settings;
 use crate::suggestion_log::SuggestionLog;
 
@@ -25,8 +25,9 @@ fn take_outcomes(harness: &mut Harness) -> Vec<(SuggestionOutcome, Option<Sugges
         .shell
         .log_facts
         .drain(..)
-        .map(|(fact, event)| match fact {
-            LogFact::SuggestionOutcome(outcome) => (outcome, event),
+        .filter_map(|(fact, event)| match fact {
+            LogFact::SuggestionOutcome(outcome) => Some((outcome, event)),
+            LogFact::NewPreface(_) => None,
         })
         .collect()
 }
@@ -47,6 +48,7 @@ fn escape_ends_a_suggestion_with_the_counts_of_its_typed_characters() {
     harness.press(Key::Escape);
 
     let expected = SuggestionOutcome {
+        preface: Some(PrefaceNumber(1)),
         kind: SuggestionKind::Text,
         first_word: FirstWord::Right,
         suggested_chars: 11,
@@ -299,44 +301,4 @@ fn suggestion_that_a_pause_ended_gives_its_outcome_without_an_event_at_the_next_
         .map(|(_, end)| end)
         .collect::<Vec<_>>();
     assert_eq!(ends, [None]);
-}
-
-/// Types, accepts, deletes and answers in a harness with `suggestion_log`.
-fn harness_after_a_writing_script(suggestion_log: SuggestionLog) -> Harness {
-    let mut harness = Harness::with_suggestion_log(Settings::default(), suggestion_log);
-    harness.focus_text_field_of("com.apple.mail", "Mail");
-    harness.press(Key::Char('B'));
-    harness.answer(InferenceEvent::Partial("est reg".to_owned()));
-    harness.settle_caret();
-    harness.answer(completed("est regards"));
-    harness.type_text("es");
-    harness.press(Key::Tab);
-    harness.press(Key::Backspace);
-    harness.type_text("x and");
-    harness.answer(fixed("and", "end", " of it"));
-    harness.settle_caret();
-    harness.press(Key::Tab);
-    harness.settle_input();
-    harness.answer(InferenceEvent::Completed(Err(InferenceError::Superseded)));
-    harness.press(Key::Escape);
-    harness.press(Key::Enter);
-    harness.type_text("My name is");
-    harness.answer(completed(" Sara Novak"));
-    harness.run_out_idle_timeout();
-    harness
-}
-
-#[test]
-fn suggestion_log_changes_no_request_and_no_call() {
-    let [mut logging, mut silent] =
-        [SuggestionLog::On, SuggestionLog::Off].map(harness_after_a_writing_script);
-
-    assert_eq!(
-        (logging.requests(), logging.take_calls()),
-        (silent.requests(), silent.take_calls())
-    );
-    assert_eq!(
-        (logging.shell.log_facts.is_empty(), silent.shell.log_facts.len()),
-        (false, 0)
-    );
 }

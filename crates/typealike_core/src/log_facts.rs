@@ -1,12 +1,152 @@
-//! The facts that only the suggestion log needs: what became of each suggestion. Core collects them
-//! only while the log is on, and gives them to the shell, which writes their records. No fact
-//! changes a suggestion or a prompt.
+//! The facts that only the suggestion log needs: what the prompts were made of, and what became of
+//! each suggestion. Core collects them only while the log is on, and gives them to the shell, which
+//! writes their records. No fact changes a suggestion or a prompt.
+
+use std::time::Duration;
+
+use crate::desktop::ScreenReadId;
+use crate::inference::TokenCount;
 
 /// A fact for the suggestion log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LogFact {
+    /// The engine built a new preface for a session.
+    NewPreface(NewPreface),
     /// A suggestion ended.
     SuggestionOutcome(SuggestionOutcome),
+}
+
+/// The number of a preface in the run, which other facts name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PrefaceNumber(pub u64);
+
+/// What a new preface of a session is made of, without its text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPreface {
+    /// The number of the preface.
+    pub number: PrefaceNumber,
+    /// Why the engine built the preface.
+    pub cause: PrefaceCause,
+    /// Whether the session uses the preface now.
+    pub state: PrefaceState,
+    /// The estimated tokens of each part that has text, without the label of the part, in the order
+    /// of the prompt.
+    pub sizes: Vec<(PromptPart, TokenCount)>,
+    /// The other apps whose screens the session got at its start, in the order of the prompt.
+    pub other_apps: Vec<OtherAppFact>,
+    /// The earlier texts that the engine picked, in the order of the prompt. The budget can leave
+    /// out one of them.
+    pub examples: Vec<ExampleFact>,
+    /// The read that gave the screen text, or `None` without screen text. In a chat or an email
+    /// app, the screen text can also have lines that earlier reads showed.
+    pub screen_read: Option<ScreenReadId>,
+    /// The time since the answer of that read, in whole seconds.
+    pub screen_age: Option<Duration>,
+}
+
+impl NewPreface {
+    /// The estimated tokens of `part`, or 0 without the part.
+    #[must_use]
+    pub fn tokens_of(&self, part: PromptPart) -> u32 {
+        self.sizes
+            .iter()
+            .find(|(sized, _)| *sized == part)
+            .map_or(0, |(_, size)| size.0)
+    }
+}
+
+/// Why the engine built a new preface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrefaceCause {
+    /// A session started, at a key or at the preparation of the prompt before the first key.
+    SessionStart,
+    /// A read of the screen answered during the session.
+    ScreenText,
+    /// The input settled while a preface with few new words waited for it.
+    WaitingPreface,
+    /// The input settled after the text before the caret grew enough for a new pick of the
+    /// examples.
+    ExampleStep,
+}
+
+/// Whether a session uses a new preface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrefaceState {
+    /// The next requests of the session use the preface.
+    InUse,
+    /// The preface has few new words, so the session keeps the older one until the input settles,
+    /// and then builds a new preface.
+    WaitsForSettle,
+}
+
+/// A part of the preface of a prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PromptPart {
+    /// The fixed sentences at the start.
+    Frame,
+    /// The notes of the writer.
+    Notes,
+    /// The name of the writer.
+    WriterName,
+    /// The place line: the format, the app, the window title and the labels of the field.
+    Place,
+    /// The screen of another app that the user used in the last minutes. The first one of a prompt
+    /// is 1, the newest.
+    OtherApp(usize),
+    /// The earlier texts of the writer.
+    EarlierWriting,
+    /// The text on the clipboard.
+    Clipboard,
+    /// The screen text below the field.
+    BelowField,
+    /// The screen text above the field.
+    AboveField,
+    /// The last line above the field, one more time.
+    LastLineAbove,
+    /// The text after the caret.
+    AfterCaret,
+}
+
+/// The screen of another app in a preface, without its text and the name of the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OtherAppFact {
+    /// The place of the app in the order of use, where 1 is the app that the user used last.
+    pub rank: usize,
+    /// The estimated tokens of the lines of the screen.
+    pub tokens: TokenCount,
+    /// The time from the read of the screen to the start of the session, in whole seconds.
+    pub read_age: Duration,
+    /// Whether the budget of all the other apps left out lines of the screen.
+    pub is_cut: bool,
+}
+
+/// Where an earlier text of a preface comes from, without the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExampleFact {
+    /// The days since the writer wrote the text, if known.
+    pub days_ago: Option<u64>,
+    /// Whether the writer wrote the text in the app of the field.
+    pub is_same_app: bool,
+    /// The rule that picked the text, which also tells whether the text is of the same place.
+    pub rule: ExampleRule,
+    /// The place of the text in the order of the pick, where 1 is the best.
+    pub rank: usize,
+}
+
+/// The rule that picked an earlier text for a preface. The place of a text is its website, else its
+/// app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExampleRule {
+    /// A text of the place shares topic words with the field.
+    TopicInPlace,
+    /// A new text of the place has the typing context of the window, such as the same contact.
+    ContextInPlace,
+    /// A new text of the place, when the place has few texts or no text matches.
+    NewestInPlace,
+    /// A text of another place shares topic words with the field.
+    TopicElsewhere,
+    /// A new text of another place has the format of the field, when the place has no text.
+    FormatElsewhere,
 }
 
 /// What became of the suggestion of one completion, from its first ghost text to its end. The parts
@@ -14,6 +154,8 @@ pub enum LogFact {
 /// Backspace shows again come without a completion, so they give none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SuggestionOutcome {
+    /// The preface in the prompt of the completion.
+    pub preface: Option<PrefaceNumber>,
     /// Whether the suggestion added text or fixed a typo.
     pub kind: SuggestionKind,
     /// Whether the first word of the suggestion was the word of the user.

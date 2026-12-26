@@ -37,7 +37,7 @@ fn examples_after_typing(
     let texts = session_texts(entries, surroundings, &shared());
     examples(&texts, surroundings, typed, screen, matching_examples)
         .into_iter()
-        .map(|(text, _)| text)
+        .map(|example| example.text)
         .collect()
 }
 

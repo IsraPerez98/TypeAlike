@@ -8,7 +8,7 @@ use typealike_core::SUGGESTION_LOG_TARGET;
 use typealike_core::controller::{Ghost, GhostAtKey, GhostView, SuggestionEnd};
 use typealike_core::desktop::{ScreenRead, ScreenSource};
 use typealike_core::engine::{HidingRule, NoGhostReason};
-use typealike_core::log_facts::{LogFact, SuggestionOutcome};
+use typealike_core::log_facts::{LogFact, NewPreface, PromptPart, SuggestionOutcome};
 
 /// Writes the lines of the screen read `answer` from `source`, which waited `waited` in the queue
 /// of the reader and then took `duration`, and the count of the blocks that its look at the cursor
@@ -108,8 +108,36 @@ pub(crate) fn no_ghost(reason: NoGhostReason, ended_by: Option<SuggestionEnd>) {
 /// Writes a `fact` that core found during `event`.
 pub(crate) fn fact(fact: &LogFact, event: Option<SuggestionEnd>) {
     match fact {
+        LogFact::NewPreface(preface) => new_preface(preface, event),
         LogFact::SuggestionOutcome(outcome) => suggestion_outcome(*outcome, event),
     }
+}
+
+/// Writes what a new preface of a session is made of, and the event that the controller handled when
+/// the engine built it (`during`). It holds no text of the prompt.
+fn new_preface(preface: &NewPreface, during: Option<SuggestionEnd>) {
+    tracing::info!(
+        target: SUGGESTION_LOG_TARGET,
+        preface = preface.number.0,
+        cause = ?preface.cause,
+        state = ?preface.state,
+        during = during.map(tracing::field::debug),
+        frame_tokens = preface.tokens_of(PromptPart::Frame),
+        notes_tokens = preface.tokens_of(PromptPart::Notes),
+        writer_name_tokens = preface.tokens_of(PromptPart::WriterName),
+        place_tokens = preface.tokens_of(PromptPart::Place),
+        earlier_writing_tokens = preface.tokens_of(PromptPart::EarlierWriting),
+        clipboard_tokens = preface.tokens_of(PromptPart::Clipboard),
+        below_field_tokens = preface.tokens_of(PromptPart::BelowField),
+        above_field_tokens = preface.tokens_of(PromptPart::AboveField),
+        last_line_above_tokens = preface.tokens_of(PromptPart::LastLineAbove),
+        after_caret_tokens = preface.tokens_of(PromptPart::AfterCaret),
+        other_apps = ?preface.other_apps,
+        examples = ?preface.examples,
+        screen_read = preface.screen_read.map(tracing::field::debug),
+        screen_age_s = preface.screen_age.map(|age| age.as_secs()),
+        "built a preface"
+    );
 }
 
 /// Writes what became of a suggestion, and the event that ended it (`ended_by`), when core knows it.
@@ -125,6 +153,7 @@ fn suggestion_outcome(outcome: SuggestionOutcome, ended_by: Option<SuggestionEnd
         was_visible = outcome.was_visible,
         is_answered = outcome.is_answered,
         ended_by = ended_by.map(tracing::field::debug),
+        preface = outcome.preface.map(|preface| preface.0),
         "suggestion ended"
     );
 }

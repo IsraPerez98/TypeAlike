@@ -31,6 +31,7 @@ mod scroll;
 mod settings_window;
 mod setup;
 mod startup;
+mod suggestion_log;
 mod suggestion_outcome;
 mod tab_hold;
 mod tray;

@@ -10,6 +10,7 @@ use crate::desktop::{
 };
 use crate::excerpt::estimated_tokens;
 use crate::inference::TokenCount;
+use crate::log_facts::OtherAppFact;
 use crate::place;
 use crate::private_window;
 use crate::prompt::PreviousScreen;
@@ -104,6 +105,14 @@ struct AppWindowWait {
     id: ScreenReadId,
     app_id: String,
     domain: Option<String>,
+}
+
+/// The screens of other apps that a session shows, the newest first, and where each comes from for
+/// the suggestion log.
+#[derive(Default)]
+pub(super) struct OtherApps {
+    pub(super) screens: Vec<PreviousScreen>,
+    pub(super) facts: Vec<OtherAppFact>,
 }
 
 /// The apps that the user used in the last minutes, the app with the focus first, each with its
@@ -319,52 +328,67 @@ impl Engine {
         true
     }
 
-    /// Returns the screens of the last apps that the user used before the app of
-    /// `surroundings`, at most [`Settings::max_previous_apps`] and the newest first, for a session that starts at `now`: the reads of other
-    /// apps at most [`MAX_PREVIOUS_SCREEN_AGE`] old, while these apps give their screens to other
-    /// apps and the app of `surroundings` gets screens of other apps. [`shares_of_budget`]
-    /// splits their budget. A session keeps the screens that it got at its start.
-    pub(super) fn previous_screens(
-        &self,
-        surroundings: &Surroundings,
-        now: Option<Timestamp>,
-    ) -> Vec<PreviousScreen> {
+    /// Returns the screens of the last apps that the user used before the app of `surroundings`, at
+    /// most `Settings::max_previous_apps` and the newest first, for a
+    /// session that starts at `now`: the reads of other apps at most [`MAX_PREVIOUS_SCREEN_AGE`]
+    /// old, while these apps give their screens to other apps and the app of `surroundings` gets
+    /// screens of other apps. [`shares_of_budget`] splits their budget. A session keeps the screens
+    /// that it got at its start.
+    pub(super) fn other_apps(&self, surroundings: &Surroundings, now: Option<Timestamp>) -> OtherApps {
         if let Some(session) = &self.session {
-            return session.preface.previous_screens.clone();
+            let logged_preface = session.logged_preface.as_ref();
+            return OtherApps {
+                screens: session.preface.previous_screens.clone(),
+                facts: logged_preface.map_or_else(Vec::new, |preface| preface.other_apps.clone()),
+            };
         }
         let (Some(app_id), Some(now)) = (surroundings.app_id.as_deref(), now) else {
-            return Vec::new();
+            return OtherApps::default();
         };
         if !self.shares_with_all_apps(app_id) {
-            return Vec::new();
+            return OtherApps::default();
         }
         let screens = self
             .app_screens
             .used
             .iter()
             .filter(|app| app.app_id != app_id)
-            .filter_map(|app| self.shown_screen(app, now))
+            .zip(1..)
+            .filter_map(|(app, rank)| {
+                self.shown_screen(app, now)
+                    .map(|(read, shown)| (rank, read, shown))
+            })
             .take(self.max_previous_apps)
             .collect::<Vec<_>>();
         let sizes = screens
             .iter()
-            .map(|(_, shown)| estimated_tokens(&shown.lines).0)
+            .map(|(_, _, shown)| estimated_tokens(&shown.lines).0)
             .collect::<Vec<_>>();
-        shares_of_budget(self.previous_screens_tokens.0, &sizes)
+        let (screens, facts) = shares_of_budget(self.previous_screens_tokens.0, &sizes)
             .into_iter()
             .zip(sizes)
             .zip(screens)
-            .map(|((share, size), (read, shown))| {
-                if share == size {
-                    return shown;
-                }
-                PreviousScreen {
-                    lines: read.lines_near_field(TokenCount(share)),
-                    ..shown
-                }
+            .map(|((share, size), (rank, read, shown))| {
+                let is_cut = share != size;
+                let shown = if is_cut {
+                    PreviousScreen {
+                        lines: read.lines_near_field(TokenCount(share)),
+                        ..shown
+                    }
+                } else {
+                    shown
+                };
+                let fact = OtherAppFact {
+                    rank,
+                    tokens: estimated_tokens(&shown.lines),
+                    read_age: Duration::from_secs(now.0.saturating_sub(read.read_at.0)),
+                    is_cut,
+                };
+                (shown, fact)
             })
-            .filter(|shown| !shown.lines.is_empty())
-            .collect()
+            .filter(|(shown, _)| !shown.lines.is_empty())
+            .unzip();
+        OtherApps { screens, facts }
     }
 
     /// Returns the kept read of `app` and all the lines of it that a prompt at `now` can show, when

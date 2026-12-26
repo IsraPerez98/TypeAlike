@@ -1,5 +1,7 @@
 //! Holds the text of a typing session and keeps it in the token budget of the prompt.
 
+use std::rc::Rc;
+
 use crate::desktop::{AfterCaret, LinesBelow, Surroundings, Timestamp, line_after_caret};
 use crate::excerpt::{estimated_tokens, from_word, last_chars, last_tokens};
 use crate::inference::TokenCount;
@@ -11,6 +13,7 @@ use crate::settings::{ScreenTextApp, SuggestionLength, TextLimits, is_terminal};
 use super::cursor_anchor::CursorLooks;
 use super::new_line::EnterWait;
 use super::preface::{EXAMPLE_STEP_TOKENS, SCREEN_ONLY_EXAMPLE_STEP_TOKENS};
+use super::preface_facts::LoggedPreface;
 use super::shown_suggestions::ShownSuggestions;
 
 /// The facts of the field where a session types, which stay the same for the whole session. A
@@ -156,6 +159,8 @@ pub(super) enum NewestPreface {
 /// preparation.
 pub(super) struct Session {
     pub(super) preface: Preface,
+    /// What the suggestion log needs of `preface`, while the log is on.
+    pub(super) logged_preface: Option<Rc<LoggedPreface>>,
     pub(super) text_before: String,
     /// The characters at the start of `text_before` that the field held when the session started.
     pub(super) field_chars: usize,
@@ -227,6 +232,7 @@ impl Session {
             .unwrap_or_default();
         let mut session = Self {
             preface,
+            logged_preface: None,
             field_chars: text_before.chars().count(),
             read_chars: finished_chars(&text_before),
             text_before,

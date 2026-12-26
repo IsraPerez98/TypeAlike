@@ -9,6 +9,7 @@ use super::words::{is_distinctive_word, is_within_edits, small_count, words};
 use crate::desktop::{FieldText, ScreenText, Surroundings, Timestamp};
 use crate::excerpt::{estimated_tokens, first_tokens, from_word, last_tokens, start_at_word};
 use crate::inference::TokenCount;
+use crate::log_facts::ExampleRule;
 use crate::place::{self, Format, Place};
 use crate::screen::LineScope;
 
@@ -44,6 +45,24 @@ const EXAMPLE_START_TOKENS: TokenCount = TokenCount(33);
 /// keeps after its start.
 const EXAMPLE_END_TOKENS: TokenCount = TokenCount(EXAMPLE_TOKENS.0 - EXAMPLE_START_TOKENS.0);
 
+/// An earlier text that a prompt shows, and how [`examples`] picked it.
+pub(crate) struct PickedExample {
+    /// The start and the end of the text, or all of a short text.
+    pub(crate) text: String,
+    pub(crate) written_at: Option<Timestamp>,
+    pub(crate) is_same_app: bool,
+    pub(crate) rule: ExampleRule,
+    /// The place in the order of the pick, where 1 is the best.
+    pub(crate) rank: usize,
+}
+
+/// An entry that [`pick`] took, with its index in the history.
+struct Picked<'entries> {
+    index: usize,
+    entry: &'entries HistoryEntry,
+    rule: ExampleRule,
+}
+
 /// Returns the texts of `texts`, oldest first, that a prompt in `surroundings` shows as examples:
 /// the `matching_examples` best matching texts of the same place. When none matches, the newest
 /// texts of the typing context of the window fill up to [`RECENT_IN_CONTEXT`]. In a place with at
@@ -61,14 +80,15 @@ const EXAMPLE_END_TOKENS: TokenCount = TokenCount(EXAMPLE_TOKENS.0 - EXAMPLE_STA
 /// a contact is about that contact, not to that contact. A text that the field holds now is no
 /// example, and two examples never hold the same text or near copies of one text. Among texts that
 /// match the same, the text with more copies in its place comes first, so that the spelling that
-/// the writer uses most stays. Each example comes with the time of its text.
+/// the writer uses most stays. Each example comes with the time of its text and the rule that picked
+/// it.
 pub(crate) fn examples(
     texts: &SessionTexts<'_>,
     surroundings: &Surroundings,
     typed: &str,
     screen: Option<&ScreenText>,
     matching_examples: usize,
-) -> Vec<(String, Option<Timestamp>)> {
+) -> Vec<PickedExample> {
     let field = surroundings.field_text.as_ref();
     let in_place = newest_not_in_field(&texts.local, field);
     let elsewhere = newest_not_in_field(&texts.wide, field);
@@ -81,24 +101,31 @@ pub(crate) fn examples(
     let typed = surroundings.shows_text_only_on_screen.then_some(typed);
     let topics = Topics::of(&pool, surroundings, typed, screen);
     let mut picked = Vec::new();
-    pick(&mut picked, &topics.best_first(&in_place, 1), matching_examples);
+    pick(
+        &mut picked,
+        &topics.best_first(&in_place, 1),
+        matching_examples,
+        ExampleRule::TopicInPlace,
+    );
     if picked.is_empty() {
         pick(
             &mut picked,
             &topics.same_context_texts(&in_place),
             RECENT_IN_CONTEXT.min(matching_examples),
+            ExampleRule::ContextInPlace,
         );
     }
     let is_screen_only_field_without_match = typed.is_some() && picked.is_empty();
     if in_place.len() <= MAX_SMALL_PLACE_TEXTS || is_screen_only_field_without_match {
         let missing = RECENT_IN_PLACE.saturating_sub(picked.len());
-        pick(&mut picked, &in_place, missing);
+        pick(&mut picked, &in_place, missing, ExampleRule::NewestInPlace);
     }
     let missing = matching_examples.saturating_sub(picked.len());
     pick(
         &mut picked,
         &topics.best_first(&elsewhere, MIN_WIDE_WORDS),
         missing,
+        ExampleRule::TopicElsewhere,
     );
     if in_place.is_empty() {
         let missing = matching_examples.saturating_sub(picked.len());
@@ -106,12 +133,20 @@ pub(crate) fn examples(
             &mut picked,
             &same_format_texts(&elsewhere, surroundings),
             RECENT_IN_FORMAT.min(missing),
+            ExampleRule::FormatElsewhere,
         );
     }
-    picked.sort_by_key(|&(index, _)| index);
-    picked
+    let mut ranked = picked.into_iter().zip(1..).collect::<Vec<_>>();
+    ranked.sort_by_key(|(picked, _)| picked.index);
+    ranked
         .into_iter()
-        .map(|(_, entry)| (example_of(&entry.text), entry.written_at))
+        .map(|(Picked { entry, rule, .. }, rank)| PickedExample {
+            text: example_of(&entry.text),
+            written_at: entry.written_at,
+            is_same_app: surroundings.app_id.as_ref() == Some(&entry.app_id),
+            rule,
+            rank,
+        })
         .collect()
 }
 
@@ -354,24 +389,25 @@ fn example_of(text: &str) -> String {
 }
 
 /// Adds to `picked` the first `count` of `candidates` that do not overlap a picked entry and are no
-/// near copy of one.
+/// near copy of one, as entries that `rule` picked.
 fn pick<'entries>(
-    picked: &mut Vec<(usize, &'entries HistoryEntry)>,
+    picked: &mut Vec<Picked<'entries>>,
     candidates: &[(usize, &'entries HistoryEntry)],
     count: usize,
+    rule: ExampleRule,
 ) {
     let mut added = 0;
-    for &candidate in candidates {
+    for &(index, entry) in candidates {
         if added == count {
             return;
         }
         let is_known = picked
             .iter()
-            .any(|(_, entry)| entry.overlaps(candidate.1) || is_near_copy(&entry.text, &candidate.1.text));
+            .any(|known| known.entry.overlaps(entry) || is_near_copy(&known.entry.text, &entry.text));
         if is_known {
             continue;
         }
-        picked.push(candidate);
+        picked.push(Picked { index, entry, rule });
         added += 1;
     }
 }

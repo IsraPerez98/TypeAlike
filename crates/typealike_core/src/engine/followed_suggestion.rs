@@ -2,7 +2,7 @@
 
 use std::mem;
 
-use crate::log_facts::{FirstWord, LogFact, SuggestionKind, SuggestionOutcome};
+use crate::log_facts::{FirstWord, LogFact, PrefaceNumber, SuggestionKind, SuggestionOutcome};
 use crate::suggestion_log::SuggestionLog;
 
 use super::Engine;
@@ -13,6 +13,8 @@ use super::{OfferSource, WordFix};
 /// The suggestion of one completion, and what the user did with it so far.
 pub(super) struct FollowedSuggestion {
     source: OfferSource,
+    /// The preface in the prompt of the request.
+    preface: Option<PrefaceNumber>,
     kind: SuggestionKind,
     /// The whole suggestion, also the part that is before the caret now.
     text: String,
@@ -26,22 +28,6 @@ pub(super) struct FollowedSuggestion {
 }
 
 impl FollowedSuggestion {
-    /// Follows the suggestion `text` of the request `source`, whose first `early_chars` the user
-    /// typed before it came.
-    fn new(source: OfferSource, kind: SuggestionKind, text: String, early_chars: usize) -> Self {
-        Self {
-            source,
-            kind,
-            text,
-            early_chars,
-            typed_chars: 0,
-            accepted_chars: 0,
-            other: None,
-            was_visible: false,
-            is_answered: false,
-        }
-    }
-
     fn taken_chars(&self) -> usize {
         self.early_chars + self.typed_chars + self.accepted_chars
     }
@@ -63,6 +49,7 @@ impl FollowedSuggestion {
 
     fn outcome(&self) -> SuggestionOutcome {
         SuggestionOutcome {
+            preface: self.preface,
             kind: self.kind,
             first_word: self.first_word(),
             suggested_chars: self.text.chars().count(),
@@ -128,15 +115,25 @@ impl Engine {
         let taken_chars = typed.chars().count();
         match &mut self.followed_suggestion {
             Some(suggestion) if suggestion.source == self.offer_source => suggestion.grow(text, taken_chars),
-            followed => {
-                *followed = Some(FollowedSuggestion::new(
-                    self.offer_source,
-                    SuggestionKind::Text,
-                    text,
-                    taken_chars,
-                ));
-            }
+            _ => self.follow_new(SuggestionKind::Text, text, taken_chars),
         }
+    }
+
+    /// Follows the suggestion `text` of the newest request, whose first `early_chars` the user typed
+    /// before it came.
+    fn follow_new(&mut self, kind: SuggestionKind, text: String, early_chars: usize) {
+        self.followed_suggestion = Some(FollowedSuggestion {
+            source: self.offer_source,
+            preface: self.requested_preface.as_ref().map(|preface| preface.number),
+            kind,
+            text,
+            early_chars,
+            typed_chars: 0,
+            accepted_chars: 0,
+            other: None,
+            was_visible: false,
+            is_answered: false,
+        });
     }
 
     /// Notes that the completion of the newest request answered, and follows its fix, if any. The
@@ -151,12 +148,7 @@ impl Engine {
             && !is_followed
         {
             let text = format!("{}{}", fix.word, fix.rest);
-            self.followed_suggestion = Some(FollowedSuggestion::new(
-                self.offer_source,
-                SuggestionKind::Fix,
-                text,
-                0,
-            ));
+            self.follow_new(SuggestionKind::Fix, text, 0);
         }
         if let Some(suggestion) = &mut self.followed_suggestion {
             suggestion.is_answered = true;

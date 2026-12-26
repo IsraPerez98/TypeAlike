@@ -257,6 +257,10 @@ impl Engine {
             session.has_untouched_request = true;
         }
         self.offer_source = self.offer_source.next();
+        self.requested_preface = self
+            .session
+            .as_ref()
+            .and_then(|session| session.logged_preface.clone());
         self.offer = Offer::Growing {
             typed: String::new(),
             shown: String::new(),

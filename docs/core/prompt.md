@@ -33,6 +33,17 @@ Each section has a budget of estimated tokens. The whole preface has at most 200
 - The earlier writing: 320.
 - The clipboard: 170.
 
+While the suggestion log is on, core gives a fact for each new preface of a session (`log_facts::NewPreface`). It changes no prompt.
+
+- A preface that did not change gives no fact.
+- `number` counts the prefaces of a run, also the ones that wait. The outcome of a suggestion names the preface of its request (`docs/core/suggestions.md`, "Suggestions that do not show").
+- `cause` is `SessionStart` (a key, or the preparation before the first key), `ScreenText` (a read of the screen answered during the session), `WaitingPreface` (the input settled while a preface waited) or `ExampleStep` (a new pick of the examples).
+- `state` is `InUse`, or `WaitsForSettle` for a preface with few new words ("Screen reads"). At the settle, the engine builds a new preface with its own number.
+- `sizes` has the estimated tokens of each part without its label, after the cut to the budget. The size of the earlier writing counts only the texts that got budget.
+- `other_apps` has each other app whose screen the session got at its start ("Screen of the previous app"): its `rank` in the order of use (1 is the app that the user used last), the estimated `tokens` of its lines, the age of its read at the start of the session, and whether the budget of the other apps left out lines (`is_cut`). An app that gives no screen keeps its rank, so a rank can miss.
+- `examples` has each earlier text that the engine picked: its age in days, whether it comes from the same app, the rule that picked it (`ExampleRule`) and its rank in the order of the pick. The rules `TopicInPlace`, `ContextInPlace` and `NewestInPlace` pick texts of the same place.
+- `screen_read` is the read that gave the screen text, and `screen_age` the time since its answer. When an OCR gave no lines, it is the read of the tree before it.
+
 The examples of the earlier writing are in `docs/core/earlier-writing.md`. The frame lines (the lines that a suggestion must not copy) are in `docs/core/suggestions.md`, "Suggestions that do not show".
 
 These changes of the prompt did not ship:

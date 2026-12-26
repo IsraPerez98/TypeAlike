@@ -93,7 +93,7 @@ pub(super) struct FakeShell {
     pub(super) ocr: OcrAvailability,
     pub(super) ocr_start: OcrStart,
     pub(super) permissions: Vec<(Permission, PermissionState)>,
-    calls: Vec<Call>,
+    pub(super) calls: Vec<Call>,
     pub(super) ghost_view: Option<GhostView>,
     pub(super) is_ghost_shown: bool,
     /// The badge that shows, until the controller hides it.

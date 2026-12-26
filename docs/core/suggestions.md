@@ -221,6 +221,7 @@ The length of the suggestions, the typo rule and fix, the languages and their di
     - `TypedOtherwise`: the user typed another character in the word. A letter in the other case is another character.
     - `NotFinished`: the suggestion ended first, such as at a Backspace, a click or a new prompt. A fix that Tab did not take also counts here, because a typed character tells nothing about a fix.
     - The share of right first words is thus `Right` of `Right` and `TypedOtherwise`.
+  - `preface` is the number of the preface in the prompt of the completion (`docs/core/prompt.md`, "Sections of the prompt").
   - `was_visible` tells whether the suggestion was on the screen, and `is_answered` whether the completion answered before the end.
   - The event that ended the suggestion is as for `SuggestionEnded`, with two more: `Completion` (the completion asked again or took the text of its parts back) and `ScreenText` (a read of the screen changed the prompt).
   - A phrase of the writer and a suggestion that a Backspace shows again come without a completion, so they give no outcome.

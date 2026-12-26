@@ -20,7 +20,7 @@ use std::sync::Arc;
 
 pub use context::typing_context;
 pub use entry::HistoryEntry;
-pub(crate) use examples::examples;
+pub(crate) use examples::{PickedExample, examples};
 pub(crate) use reply::reply_words;
 pub use reply::reply_words_of;
 pub(crate) use store::{FinishedText, HistoryPool, TextOrigin, add, own_text, session_texts};

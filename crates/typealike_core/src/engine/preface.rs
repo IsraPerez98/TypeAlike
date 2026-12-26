@@ -8,10 +8,12 @@ use crate::desktop::{
     TreeRead,
 };
 use crate::history;
-use crate::prompt::{self, Example, Preface, ScreenPart, Writer};
+use crate::log_facts::{PrefaceCause, PrefaceState};
+use crate::prompt::{self, Example, ScreenPart, Writer};
 use crate::screen::{ConversationLines, LineScope};
 use crate::settings::{ClipboardAccess, ReplyWords, ScreenTextSettings};
 
+use super::preface_facts::{AnsweredRead, BuiltPreface, PrefaceContents, example_fact};
 use super::session::NewestPreface;
 use super::{Engine, InputPace, Session, read_surroundings};
 
@@ -31,12 +33,12 @@ enum Screen {
     #[default]
     Unknown,
     /// The platform reads the screen from `source`. A session that starts now gets the text when
-    /// the answer comes. An OCR read keeps the text of the read of the tree that it replaces, for
+    /// the answer comes. An OCR read keeps the answer of the read of the tree that it replaces, for
     /// an answer without lines.
     Reading {
         id: ScreenReadId,
         source: ScreenSource,
-        tree_text: Option<ScreenText>,
+        tree_answer: Option<(ScreenReadId, ScreenText)>,
     },
     /// The newest read, for the next session.
     Read(ScreenText),
@@ -58,6 +60,8 @@ pub(crate) enum ScreenAnswer {
 #[derive(Default)]
 pub(super) struct ScreenReads {
     screen: Screen,
+    /// The read that gave the text of `screen`, if it has text.
+    answered: Option<AnsweredRead>,
     /// The id of the newest read that the engine started.
     newest: ScreenReadId,
     /// The lines above the field that the newest preface with screen text showed. The next preface
@@ -108,7 +112,7 @@ impl ScreenReads {
         self.screen = Screen::Reading {
             id: self.newest,
             source,
-            tree_text: None,
+            tree_answer: None,
         };
         self.newest
     }
@@ -130,7 +134,7 @@ impl ScreenReads {
             self.screen = Screen::Reading {
                 id: self.newest,
                 source: ScreenSource::Ocr(ocr),
-                tree_text,
+                tree_answer: tree_text.map(|text| (read, text)),
             };
             self.newest
         })
@@ -139,22 +143,27 @@ impl ScreenReads {
     /// Keeps the text of `read` when it answers the newest read at `now`, and returns whether it
     /// does. An OCR answer without lines keeps the text of the read of the tree before it.
     fn answer(&mut self, read: ScreenRead, now: Option<Timestamp>) -> bool {
-        let Screen::Reading { id, tree_text, .. } = &mut self.screen else {
+        let Screen::Reading { id, tree_answer, .. } = &mut self.screen else {
             return false;
         };
         if *id != read.id {
             return false;
         }
         let has_lines = read.text.as_ref().is_some_and(|text| !text.lines.is_empty());
-        let text = if has_lines {
-            read.text
+        let own_answer = read.text.map(|text| (read.id, text));
+        let answer = if has_lines {
+            own_answer
         } else {
-            tree_text.take().or(read.text)
+            tree_answer.take().or(own_answer)
         };
-        if let Some(text) = &text {
+        if let Some((_, text)) = &answer {
             self.conversation.add_read(text, now);
         }
-        self.screen = text.map_or(Screen::Unknown, Screen::Read);
+        self.answered = answer.as_ref().map(|(id, _)| AnsweredRead {
+            id: *id,
+            answered_at: now,
+        });
+        self.screen = answer.map_or(Screen::Unknown, |(_, text)| Screen::Read(text));
         true
     }
 
@@ -179,6 +188,11 @@ impl ScreenReads {
             Screen::Read(text) => Some(text),
             Screen::Unknown | Screen::Reading { .. } => None,
         }
+    }
+
+    /// The read that gave the text of the newest answer, if it has text.
+    fn answered_read(&self) -> Option<AnsweredRead> {
+        self.answered.filter(|_| self.text().is_some())
     }
 
     /// The text of the newest answer for a prompt in `scope` at `now`. In the column of a chat or
@@ -328,23 +342,38 @@ impl Engine {
             return false;
         };
         session.has_screen_read = true;
-        let Some((preface, reply_to)) = update else {
+        let Some((built, reply_to)) = update else {
             return false;
         };
         session.reply_to = reply_to;
-        let is_changed = preface != session.preface;
+        let preface = &built.preface;
+        let is_changed = *preface != session.preface;
         let waits = is_changed
             && self.input_pace == InputPace::Typing
             && !preface.has_news_since(&session.preface, &session.text_before);
         if waits {
             session.newest_preface = NewestPreface::WaitsForSettle;
+            self.note_new_preface(
+                built.contents,
+                PrefaceCause::ScreenText,
+                PrefaceState::WaitsForSettle,
+            );
             return false;
         }
         session.newest_preface = NewestPreface::InUse;
         if is_changed {
-            session.use_preface(preface);
+            self.use_preface_in_session(built, PrefaceCause::ScreenText);
         }
         is_changed
+    }
+
+    /// Makes `built`, the preface that the engine built for `cause`, the preface of the session.
+    fn use_preface_in_session(&mut self, built: BuiltPreface, cause: PrefaceCause) {
+        let logged_preface = self.note_new_preface(built.contents, cause, PrefaceState::InUse);
+        if let Some(session) = &mut self.session {
+            session.use_preface(built.preface);
+            session.logged_preface = logged_preface;
+        }
     }
 
     /// Returns the words of the message that the user answers in the field of `surroundings`, from
@@ -369,7 +398,7 @@ impl Engine {
         if session.example_step_now() == session.example_step || session.field.is_excluded {
             return false;
         }
-        self.renew_preface(desktop)
+        self.renew_preface(desktop, PrefaceCause::ExampleStep)
     }
 
     /// Gives the session the preface that waits for the settle of the input, with new examples. The
@@ -380,22 +409,24 @@ impl Engine {
             .session
             .as_ref()
             .is_some_and(|session| session.newest_preface == NewestPreface::WaitsForSettle);
-        is_waiting && self.unanswered_requests == 0 && self.renew_preface(desktop)
+        is_waiting
+            && self.unanswered_requests == 0
+            && self.renew_preface(desktop, PrefaceCause::WaitingPreface)
     }
 
-    /// Builds the preface of the session again with what surrounds the caret in `desktop`, and
-    /// returns whether it changed.
-    fn renew_preface(&mut self, desktop: &dyn Desktop) -> bool {
+    /// Builds the preface of the session again for `cause`, with what surrounds the caret in
+    /// `desktop`, and returns whether it changed.
+    fn renew_preface(&mut self, desktop: &dyn Desktop, cause: PrefaceCause) -> bool {
         let surroundings = self.as_session_sees(read_surroundings(desktop));
-        let preface = self.build_preface(&surroundings, desktop);
+        let built = self.build_preface(&surroundings, desktop);
         let Some(session) = &mut self.session else {
             return false;
         };
         session.example_step = session.example_step_now();
         session.newest_preface = NewestPreface::InUse;
-        let is_changed = preface != session.preface;
+        let is_changed = built.preface != session.preface;
         if is_changed {
-            session.use_preface(preface);
+            self.use_preface_in_session(built, cause);
         }
         is_changed
     }
@@ -415,7 +446,11 @@ impl Engine {
 
     /// Returns what the model reads before the text of the field in `surroundings`. The engine
     /// keeps the lines above the field that a preface with screen text shows, for the next preface.
-    pub(super) fn build_preface(&mut self, surroundings: &Surroundings, desktop: &dyn Desktop) -> Preface {
+    pub(super) fn build_preface(
+        &mut self,
+        surroundings: &Surroundings,
+        desktop: &dyn Desktop,
+    ) -> BuiltPreface {
         let recent_copy = match self.clipboard_access {
             ClipboardAccess::Allowed => desktop
                 .copied_text()
@@ -429,15 +464,18 @@ impl Engine {
             .session
             .as_ref()
             .map_or("", Session::text_without_screen_text);
-        let examples = history::examples(&texts, surroundings, session_text, screen, self.matching_examples)
-            .into_iter()
-            .map(|(text, written_at)| Example {
-                text,
-                days_ago: now
-                    .zip(written_at)
-                    .map(|(now, written_at)| now.day().saturating_sub(written_at.day())),
-            })
-            .collect();
+        let (example_facts, examples) =
+            history::examples(&texts, surroundings, session_text, screen, self.matching_examples)
+                .into_iter()
+                .map(|example| {
+                    let days_ago = now
+                        .zip(example.written_at)
+                        .map(|(now, written_at)| now.day().saturating_sub(written_at.day()));
+                    let fact = example_fact(&example, days_ago);
+                    let text = example.text;
+                    (fact, Example { text, days_ago })
+                })
+                .unzip();
         let writer = Writer {
             notes: &self.writer_notes.0,
             notes_origin: self.notes_origin,
@@ -446,21 +484,37 @@ impl Engine {
         };
         let prompt_screen = self.screen_reads.prompt_text(LineScope::of(surroundings), now);
         let typed = self.session.as_ref().map_or("", Session::text_before_screen_read);
+        let screen_part = prompt_screen.as_deref().map(|text| ScreenPart {
+            text,
+            max_tokens: self.screen_tokens,
+            shown_above: &self.screen_reads.shown_above,
+            typed,
+        });
+        let clipboard = recent_copy.map(|copied| copied.text);
+        let other_apps = self.other_apps(surroundings, now);
+        let contents = self.suggestion_log.is_on().then(|| PrefaceContents {
+            parts: prompt::part_texts(
+                &writer,
+                surroundings,
+                clipboard.as_deref(),
+                screen_part,
+                &other_apps.screens,
+            ),
+            other_apps: other_apps.facts,
+            examples: example_facts,
+            screen: self.screen_reads.answered_read(),
+            built_at: now,
+        });
         let (preface, screen_lines_above) = prompt::preface_with_screen_lines(
             &writer,
             surroundings,
-            recent_copy.map(|copied| copied.text).as_deref(),
-            prompt_screen.as_deref().map(|text| ScreenPart {
-                text,
-                max_tokens: self.screen_tokens,
-                shown_above: &self.screen_reads.shown_above,
-                typed,
-            }),
-            self.previous_screens(surroundings, now),
+            clipboard.as_deref(),
+            screen_part,
+            other_apps.screens,
         );
         if self.screen_reads.text().is_some() {
             self.screen_reads.shown_above = screen_lines_above;
         }
-        preface
+        BuiltPreface { preface, contents }
     }
 }

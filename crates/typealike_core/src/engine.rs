@@ -9,6 +9,7 @@ mod followed_suggestion;
 mod new_line;
 mod offer;
 mod preface;
+mod preface_facts;
 mod previous_app;
 mod reaction;
 mod request;
@@ -19,6 +20,7 @@ mod suggestion;
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::rc::Rc;
 
 use crate::desktop::{AfterCaret, Desktop, LinesBelow, Surroundings, Timestamp};
 use crate::diagnostics::KeptItems;
@@ -26,7 +28,7 @@ use crate::excerpt::{icons_as_spaces, plain_spaces, without_zero_width_spaces};
 use crate::history::{HistoryEntry, HistoryTables};
 use crate::inference::{SentenceEnd, TokenCount, TypoCheck};
 use crate::key::{Key, Press};
-use crate::log_facts::LogFact;
+use crate::log_facts::{LogFact, PrefaceCause, PrefaceNumber, PrefaceState};
 use crate::prompt::NotesOrigin;
 use crate::settings::{
     ClipboardAccess, PersonalizationSettings, ScreenTextApp, ScreenTextSettings, Settings, SuggestionLength,
@@ -40,6 +42,7 @@ use ended_session::KeyEndedSession;
 use followed_suggestion::FollowedSuggestion;
 use offer::Offer;
 use preface::ScreenReads;
+use preface_facts::LoggedPreface;
 use previous_app::AppScreens;
 use session::{InputLineText, Session};
 use spelling::Dictionary;
@@ -149,6 +152,11 @@ pub(crate) struct Engine {
     suggestion_log: SuggestionLog,
     /// The facts for the suggestion log that the shell did not get yet.
     log_facts: Vec<LogFact>,
+    /// The number of the newest preface in the suggestion log.
+    newest_preface_number: PrefaceNumber,
+    /// The preface in the prompt of the newest request for a suggestion, while the suggestion log is
+    /// on.
+    requested_preface: Option<Rc<LoggedPreface>>,
     /// The suggestion of a completion that did not end yet, while the suggestion log is on.
     followed_suggestion: Option<FollowedSuggestion>,
 }
@@ -199,6 +207,8 @@ impl Default for Engine {
             input_line_outcome: None,
             suggestion_log: SuggestionLog::Off,
             log_facts: Vec::new(),
+            newest_preface_number: PrefaceNumber::default(),
+            requested_preface: None,
             followed_suggestion: None,
         };
         engine.use_settings(&settings);
@@ -425,12 +435,10 @@ impl Engine {
         let has_earlier_read = self.screen_reads.is_reading();
         let session = self.session.take().unwrap_or_else(|| {
             let surroundings = read_surroundings(desktop);
-            let mut session = Session::new(
-                self.build_preface(&surroundings, desktop),
-                &surroundings,
-                desktop.now(),
-                self.text_limits,
-            );
+            let built = self.build_preface(&surroundings, desktop);
+            let mut session = Session::new(built.preface, &surroundings, desktop.now(), self.text_limits);
+            session.logged_preface =
+                self.note_new_preface(built.contents, PrefaceCause::SessionStart, PrefaceState::InUse);
             session.reply_to = self.reply_words(&surroundings);
             if has_earlier_read {
                 session.input_line = InputLineText::Closed;

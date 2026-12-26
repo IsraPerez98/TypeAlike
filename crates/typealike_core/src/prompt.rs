@@ -10,6 +10,7 @@ use std::{fmt, iter};
 use crate::desktop::{ScreenText, Surroundings};
 use crate::excerpt::{estimated_tokens, first_tokens, from_word, last_tokens, one_line};
 use crate::inference::{Prompt, TokenCount};
+use crate::log_facts::PromptPart;
 use crate::place::{self, Format};
 use crate::screen::{self, FieldContent, LineScope, NearbyLines};
 use crate::settings::{NotesExample, WriterNotes};
@@ -312,6 +313,46 @@ pub(crate) fn preface_with_screen_lines(
     let mut preface = preface_of(parts);
     preface.previous_screens = previous_screens;
     (preface, screen_lines_above)
+}
+
+/// Returns the text of each part of the preface that [`preface_with_screen_lines`] builds from the
+/// same arguments, in the order of the prompt, without the labels and without the empty parts.
+pub(crate) fn part_texts(
+    writer: &Writer<'_>,
+    surroundings: &Surroundings,
+    clipboard: Option<&str>,
+    screen: Option<ScreenPart<'_>>,
+    previous_screens: &[PreviousScreen],
+) -> Vec<(PromptPart, String)> {
+    let parts = budgeted_parts(writer, surroundings, clipboard, screen, previous_screens);
+    let writer_name = parts
+        .name
+        .as_deref()
+        .and_then(|line| line.strip_prefix(NAME_LINE_START)?.strip_suffix('.'));
+    let examples = parts.examples.iter().map(|&(text, _)| text).collect::<Vec<_>>();
+    let other_apps = (1..)
+        .map(PromptPart::OtherApp)
+        .zip(parts.previous_screens.into_iter().map(Some));
+    let own_parts = [
+        (PromptPart::Frame, Some(FRAME.to_owned())),
+        (PromptPart::Notes, parts.notes),
+        (PromptPart::WriterName, writer_name.map(str::to_owned)),
+        (PromptPart::Place, parts.place),
+    ];
+    let later_parts = [
+        (PromptPart::EarlierWriting, Some(examples.join("\n"))),
+        (PromptPart::Clipboard, parts.clipboard.map(str::to_owned)),
+        (PromptPart::BelowField, Some(parts.below)),
+        (PromptPart::AboveField, Some(parts.above.join("\n"))),
+        (PromptPart::LastLineAbove, parts.last_line_above),
+        (PromptPart::AfterCaret, parts.after_caret.map(str::to_owned)),
+    ];
+    own_parts
+        .into_iter()
+        .chain(other_apps)
+        .chain(later_parts)
+        .filter_map(|(part, text)| Some((part, text.filter(|text| !text.is_empty())?)))
+        .collect()
 }
 
 /// The parts of a preface after their cut to the budget, before their layout.

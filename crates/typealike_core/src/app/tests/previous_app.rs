@@ -9,11 +9,13 @@ use crate::engine::Reaction;
 use crate::history::HistoryEntry;
 use crate::inference::{Backend, InferenceRequest, Prompt};
 use crate::key::{Key, Press};
+use crate::log_facts::{LogFact, NewPreface, PromptPart};
 use crate::settings::{
     HistoryAccess, HistoryScope, PersonalizationSettings, PreviousAppText, PrivateWindowRule,
     PromptPreparation, RecentTerminalText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings,
     SuggestionPlaces, SuggestionSite,
 };
+use crate::suggestion_log::SuggestionLog;
 use crate::test_support::history_app;
 
 const DOCUMENT_APP: &str = "com.apple.iWork.Pages";
@@ -716,6 +718,80 @@ fn older_apps_share_the_rest_of_the_lines_on_a_graphics_card_and_get_none_on_the
     });
 
     assert_eq!(line_counts, [[23, 11, 11], [23, 0, 0]]);
+}
+
+/// The facts of the prefaces that `app` built since the last call.
+fn take_prefaces(app: &mut App) -> Vec<NewPreface> {
+    app.take_log_facts()
+        .into_iter()
+        .filter_map(|fact| match fact {
+            LogFact::NewPreface(preface) => Some(preface),
+            LogFact::SuggestionOutcome(_) => None,
+        })
+        .collect()
+}
+
+/// An app on a graphics card with a suggestion log that is on.
+fn logging_app() -> App {
+    let mut app = App::new();
+    app.use_suggestion_log(SuggestionLog::On);
+    app.use_settings(&settings_on(Backend::Metal));
+    app
+}
+
+/// Reads a screen of each app of [`OTHER_APPS`], with a line count of `line_counts` and 10 seconds
+/// between the reads.
+fn read_other_apps(app: &mut App, line_counts: [usize; 4]) {
+    for ((&(app_id, app_name), line_count), seconds) in
+        OTHER_APPS.iter().zip(line_counts).zip([0, 10, 20, 30])
+    {
+        let window = Window::of(app_id, app_name).after(seconds);
+        read_and_leave(app, &window, long_screen("alpha", line_count));
+    }
+}
+
+#[test]
+fn suggestion_log_gives_the_rank_the_size_and_the_age_of_each_other_app_in_the_prompt() {
+    let mut app = logging_app();
+    read_other_apps(&mut app, [40, 40, 0, 40]);
+    app.take_log_facts();
+
+    prompt_after_key(&mut app, &chat());
+
+    let other_apps = take_prefaces(&mut app)
+        .into_iter()
+        .flat_map(|preface| preface.other_apps)
+        .map(|other| (other.rank, other.tokens.0, other.read_age.as_secs(), other.is_cut))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        other_apps,
+        [(1, 307, 30, false), (3, 149, 50, true), (4, 149, 60, true)]
+    );
+}
+
+#[test]
+fn suggestion_log_gives_the_other_apps_again_when_the_screen_changes_the_prompt() {
+    let mut app = logging_app();
+    read_and_leave(&mut app, &document(), document_screen());
+    prompt_after_key(&mut app, &chat());
+    let at_start = take_prefaces(&mut app);
+
+    read_and_leave(&mut app, &chat(), long_screen("alpha", 3));
+
+    let after_read = take_prefaces(&mut app);
+    let other_apps = |prefaces: &[NewPreface]| {
+        prefaces
+            .iter()
+            .map(|preface| {
+                (
+                    preface.other_apps.clone(),
+                    preface.tokens_of(PromptPart::OtherApp(1)) > 0,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(at_start[0].other_apps.len(), 1);
+    assert_eq!(other_apps(&after_read), other_apps(&at_start));
 }
 
 #[test]

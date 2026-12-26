@@ -10,7 +10,7 @@ use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView, Suggest
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
 use typealike_core::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use typealike_core::inference::InferenceEvent;
-use typealike_core::log_facts::{LogFact, SuggestionOutcome};
+use typealike_core::log_facts::{LogFact, NewPreface, PromptPart, SuggestionOutcome};
 use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
 use crate::accessibility::{ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, copy_string, frame};
@@ -79,6 +79,33 @@ pub(crate) fn screen_read(answer: &ScreenRead, source: ScreenSource, waited: Dur
         cursor_block_frames = cursor.map(|look| tracing::field::debug(&look.blocks)),
         cursor_field = cursor.map(|look| tracing::field::debug(look.field)),
         "read the screen"
+    );
+}
+
+/// Writes what a new preface of a session is made of, and the event that the controller handled when
+/// the engine built it (`during`). It holds no text of the prompt.
+fn new_preface(preface: &NewPreface, during: Option<SuggestionEnd>) {
+    tracing::info!(
+        target: SUGGESTION_LOG_TARGET,
+        preface = preface.number.0,
+        cause = ?preface.cause,
+        state = ?preface.state,
+        during = during.map(tracing::field::debug),
+        frame_tokens = preface.tokens_of(PromptPart::Frame),
+        notes_tokens = preface.tokens_of(PromptPart::Notes),
+        writer_name_tokens = preface.tokens_of(PromptPart::WriterName),
+        place_tokens = preface.tokens_of(PromptPart::Place),
+        earlier_writing_tokens = preface.tokens_of(PromptPart::EarlierWriting),
+        clipboard_tokens = preface.tokens_of(PromptPart::Clipboard),
+        below_field_tokens = preface.tokens_of(PromptPart::BelowField),
+        above_field_tokens = preface.tokens_of(PromptPart::AboveField),
+        last_line_above_tokens = preface.tokens_of(PromptPart::LastLineAbove),
+        after_caret_tokens = preface.tokens_of(PromptPart::AfterCaret),
+        other_apps = ?preface.other_apps,
+        examples = ?preface.examples,
+        screen_read = preface.screen_read.map(tracing::field::debug),
+        screen_age_s = preface.screen_age.map(|age| age.as_secs()),
+        "built a preface"
     );
 }
 
@@ -317,6 +344,7 @@ impl ShellRecords {
     /// Writes a `fact` that core found during `event`.
     pub(crate) fn fact(&self, fact: &LogFact, event: Option<SuggestionEnd>) {
         match fact {
+            LogFact::NewPreface(preface) => new_preface(preface, event),
             LogFact::SuggestionOutcome(outcome) => self.suggestion_outcome(*outcome, event),
         }
     }
@@ -336,6 +364,7 @@ impl ShellRecords {
             was_visible = outcome.was_visible,
             is_answered = outcome.is_answered,
             ended_by = ended_by.map(tracing::field::debug),
+            preface = outcome.preface.map(|preface| preface.0),
             "suggestion ended"
         );
     }
@@ -361,7 +390,10 @@ mod tests {
     use typealike_core::desktop::{CursorLook, ScreenRect};
     use typealike_core::inference::{Completion, InferenceError, LogProbability, TokenCount};
     use typealike_core::key::Key;
-    use typealike_core::log_facts::{FirstWord, SuggestionKind};
+    use typealike_core::log_facts::{
+        ExampleFact, ExampleRule, FirstWord, OtherAppFact, PrefaceCause, PrefaceNumber, PrefaceState,
+        SuggestionKind,
+    };
 
     use super::written_records::written_by;
 
@@ -462,6 +494,7 @@ mod tests {
     #[test]
     fn end_of_a_suggestion_writes_its_counts_and_its_event_under_the_span_of_its_completion() {
         let outcome = SuggestionOutcome {
+            preface: Some(PrefaceNumber(7)),
             kind: SuggestionKind::Text,
             first_word: FirstWord::Right,
             suggested_chars: 11,
@@ -486,7 +519,51 @@ mod tests {
             written,
             [
                 "completion: suggestion ended kind=Text first_word=Right suggested_chars=11 early_chars=0 \
-                 typed_chars=6 accepted_chars=3 was_visible=true is_answered=true ended_by=Key(Escape)"
+                 typed_chars=6 accepted_chars=3 was_visible=true is_answered=true ended_by=Key(Escape) preface=7"
+            ]
+        );
+    }
+
+    #[test]
+    fn new_preface_writes_the_size_of_each_part_and_no_text() {
+        let preface = NewPreface {
+            number: PrefaceNumber(7),
+            cause: PrefaceCause::ScreenText,
+            state: PrefaceState::WaitsForSettle,
+            sizes: vec![
+                (PromptPart::Frame, TokenCount(60)),
+                (PromptPart::AboveField, TokenCount(210)),
+            ],
+            other_apps: vec![OtherAppFact {
+                rank: 1,
+                tokens: TokenCount(90),
+                read_age: Duration::from_secs(30),
+                is_cut: false,
+            }],
+            examples: vec![ExampleFact {
+                days_ago: Some(2),
+                is_same_app: true,
+                rule: ExampleRule::NewestInPlace,
+                rank: 1,
+            }],
+            screen_read: Some(ScreenReadId::default()),
+            screen_age: Some(Duration::from_secs(4)),
+        };
+
+        let written = written_by(|| {
+            ShellRecords::default().fact(&LogFact::NewPreface(preface), Some(SuggestionEnd::ScreenText));
+        });
+
+        assert_eq!(
+            written,
+            [
+                "built a preface preface=7 cause=ScreenText state=WaitsForSettle during=ScreenText \
+                 frame_tokens=60 notes_tokens=0 writer_name_tokens=0 place_tokens=0 \
+                 earlier_writing_tokens=0 clipboard_tokens=0 below_field_tokens=0 above_field_tokens=210 \
+                 last_line_above_tokens=0 after_caret_tokens=0 other_apps=[OtherAppFact { rank: 1, \
+                 tokens: TokenCount(90), read_age: 30s, is_cut: false }] examples=[ExampleFact { days_ago: Some(2), \
+                 is_same_app: true, rule: NewestInPlace, rank: 1 }] screen_read=ScreenReadId(0) \
+                 screen_age_s=4"
             ]
         );
     }
