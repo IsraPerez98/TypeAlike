@@ -5,6 +5,7 @@
 mod badge_place;
 mod caret_wait;
 mod ghost_view;
+mod screen_wait;
 mod services;
 mod shell;
 mod tab_hold;
@@ -20,6 +21,7 @@ use std::{fmt, mem, slice};
 use badge_place::line_end_badge;
 use caret_wait::{CaretWait, GhostTiming, LookOutcome, RestSight};
 use ghost_view::FieldRoom;
+use screen_wait::FollowedWait;
 use services::delivering_sink;
 use tab_hold::TabHold;
 
@@ -40,6 +42,7 @@ use crate::hub::{HubEvent, HubEventSink, HubRequest, ModelHub};
 use crate::inference::{Backend, InferenceEvent, InferenceEventSink, InferenceRequest, ModelRunner};
 use crate::key::{Disposition, Key, Press};
 use crate::localization::Translations;
+use crate::log_facts::ScreenWaitEnd;
 use crate::release::{DownloadSink, ReleaseFeed, ReleaseReadFailed, ReleaseSink};
 use crate::settings::{HistoryAccess, HistoryApp, Settings, SettingsStore, Setup, SuggestionApp};
 use crate::settings_window::about::{AboutAction, AboutPane, AboutRequest};
@@ -169,6 +172,8 @@ pub struct Controller {
     /// Whether a ghost text of a part of the oldest running completion drew. The answer of that
     /// completion then gives the shell no reason for a missing ghost text.
     has_drawn_running_part: bool,
+    /// The wait before the reads of a user who clicks around, for the suggestion log.
+    followed_wait: FollowedWait,
     tab_hold: TabHold,
     /// The delay of the running [`Timer::StopUnload`], while a game or an app in full screen waits
     /// before the suggestion model unloads.
@@ -283,6 +288,7 @@ impl Controller {
             undrawn_answer: None,
             suggestion_end: None,
             has_drawn_running_part: false,
+            followed_wait: FollowedWait::new(startup.suggestion_log),
             tab_hold: TabHold::default(),
             unload_delay: None,
             has_unsaved_app: false,
@@ -399,6 +405,7 @@ impl Controller {
     pub fn on_input(&mut self, shell: &mut dyn Shell) {
         self.record_facts(None, shell);
         self.app.on_input();
+        self.followed_wait.interrupt();
         shell.start_timer(Timer::InputSettle, INPUT_SETTLE_DELAY);
         if let Some(timeout) = self.energy_saving.settings().idle_timeout.duration() {
             shell.start_timer(Timer::Idle, timeout);
@@ -413,6 +420,9 @@ impl Controller {
     /// holds it gets no suggestion until the input settles.
     pub fn on_key_down(&mut self, key: Option<Key>, press: Press, shell: &mut dyn Shell) -> Disposition {
         let ghost_at_key = GhostAtKey::of(shell);
+        if key.is_some() {
+            self.followed_wait.end(ScreenWaitEnd::Key, shell);
+        }
         self.refresh_focus(shell);
         let Some(key) = key else {
             return Disposition::Pass;
@@ -460,6 +470,7 @@ impl Controller {
     /// Handles a caret that moved somewhere unknown: another window has the focus, the user
     /// clicked, or the screen changed.
     pub fn on_context_lost(&mut self, shell: &mut dyn Shell) {
+        self.followed_wait.end(ScreenWaitEnd::ContextLost, shell);
         self.lose_context(SuggestionEnd::ContextLost, shell);
     }
 
@@ -981,6 +992,8 @@ impl Controller {
 
     fn refresh_focus(&mut self, shell: &mut dyn Shell) {
         if shell.refresh_focus() == FocusChange::Changed {
+            self.followed_wait
+                .end_interrupted(ScreenWaitEnd::FocusChange, shell);
             self.lose_context(SuggestionEnd::FocusChange, shell);
         }
     }
@@ -1011,12 +1024,20 @@ impl Controller {
 
     fn on_input_settled(&mut self, shell: &mut dyn Shell) {
         self.refresh_focus(shell);
+        self.followed_wait
+            .end_interrupted(ScreenWaitEnd::OtherInput, shell);
         if mem::take(&mut self.has_unsaved_app) {
             self.keep_pane_settings();
             self.render_settings(shell);
         }
         self.save_history();
         let work = self.app.on_input_settled(&*shell);
+        let wait_end = if work.is_some() {
+            ScreenWaitEnd::Read
+        } else {
+            ScreenWaitEnd::NoRead
+        };
+        self.followed_wait.end(wait_end, shell);
         if self.app.should_wake_field_text(&*shell) {
             shell.wake_field_text();
         }
@@ -1029,13 +1050,17 @@ impl Controller {
         let work = self.app.on_scroll_settled(&*shell);
         if was_waiting && !self.app.waits_to_read() {
             shell.stop_timer(Timer::InputSettle);
+            self.followed_wait.end(ScreenWaitEnd::Scroll, shell);
         }
         self.do_settled_work(work, shell);
     }
 
     fn do_settled_work(&mut self, work: Option<SettledWork>, shell: &mut dyn Shell) {
         match work {
-            Some(SettledWork::Wait) => shell.start_timer(Timer::InputSettle, BROWSING_SETTLE_DELAY),
+            Some(SettledWork::Wait) => {
+                shell.start_timer(Timer::InputSettle, BROWSING_SETTLE_DELAY);
+                self.followed_wait.start(shell);
+            }
             Some(SettledWork::ReadScreen { read, source }) => {
                 shell.start_timer(Timer::ScreenReadDeadline, SCREEN_READ_DEADLINE);
                 shell.read_screen(read, source);

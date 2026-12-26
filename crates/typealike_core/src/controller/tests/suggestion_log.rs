@@ -89,6 +89,16 @@ impl Script {
             .on_delivery(Delivery::Screen(read), &mut self.harness.shell);
     }
 
+    /// Clicks in the field three times, so that the read of the last click waits, and then types.
+    fn click_around(&mut self) {
+        for _ in 0..3 {
+            self.harness.controller.on_input(&mut self.harness.shell);
+            self.harness.controller.on_context_lost(&mut self.harness.shell);
+            self.harness.settle_input();
+        }
+        self.harness.press(Key::Char('A'));
+    }
+
     fn write_an_email(&mut self) {
         self.harness.settle_input();
         self.answer_screen_read(&["Dinner at 7?"]);
@@ -113,12 +123,13 @@ impl Script {
     }
 }
 
-/// The number of the facts of the prefaces, of the copies and of the outcomes that the shell of
-/// `harness` got.
-fn fact_counts(harness: &Harness) -> [usize; 3] {
-    let is_counted: [fn(&LogFact) -> bool; 3] = [
+/// The number of the facts of the prefaces, of the copies, of the waits and of the outcomes that the
+/// shell of `harness` got.
+fn fact_counts(harness: &Harness) -> [usize; 4] {
+    let is_counted: [fn(&LogFact) -> bool; 4] = [
         |fact| matches!(fact, LogFact::NewPreface(_)),
         |fact| matches!(fact, LogFact::SuggestionCopy(_)),
+        |fact| matches!(fact, LogFact::ScreenWait(_)),
         |fact| matches!(fact, LogFact::SuggestionOutcome(_)),
     ];
     is_counted.map(|is_counted| {
@@ -136,6 +147,7 @@ fn suggestion_log_changes_no_request_and_no_call() {
     let [mut logging, mut silent] = [SuggestionLog::On, SuggestionLog::Off].map(|suggestion_log| {
         let mut script = Script::new(suggestion_log);
         script.write_an_email();
+        script.click_around();
         script.harness
     });
 
@@ -145,6 +157,6 @@ fn suggestion_log_changes_no_request_and_no_call() {
     );
     assert_eq!(
         (fact_counts(&logging), silent.shell.log_facts.len()),
-        ([4, 1, 3], 0)
+        ([5, 1, 2, 3], 0)
     );
 }

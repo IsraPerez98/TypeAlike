@@ -10,7 +10,9 @@ use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView, Suggest
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
 use typealike_core::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use typealike_core::inference::InferenceEvent;
-use typealike_core::log_facts::{LogFact, NewPreface, PromptPart, SuggestionCopy, SuggestionOutcome};
+use typealike_core::log_facts::{
+    LogFact, NewPreface, PromptPart, ScreenWait, SuggestionCopy, SuggestionOutcome,
+};
 use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
 use crate::accessibility::{ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, copy_string, frame};
@@ -80,6 +82,20 @@ pub(crate) fn screen_read(answer: &ScreenRead, source: ScreenSource, waited: Dur
         cursor_field = cursor.map(|look| tracing::field::debug(look.field)),
         "read the screen"
     );
+}
+
+/// Writes the start or the end of the wait before a read of the screen of a user who clicks around.
+fn screen_wait(wait: ScreenWait) {
+    match wait {
+        ScreenWait::Started => {
+            tracing::info!(target: SUGGESTION_LOG_TARGET, "the read of the screen waits");
+        }
+        ScreenWait::Ended(ended_by) => tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            ?ended_by,
+            "the wait of the read ended"
+        ),
+    }
 }
 
 /// Writes what a new preface of a session is made of, and the event that the controller handled when
@@ -347,6 +363,7 @@ impl ShellRecords {
         match fact {
             LogFact::NewPreface(preface) => new_preface(preface, event),
             LogFact::SuggestionCopy(copy) => self.suggestion_copy(copy),
+            LogFact::ScreenWait(wait) => screen_wait(*wait),
             LogFact::SuggestionOutcome(outcome) => self.suggestion_outcome(*outcome, event),
         }
     }
@@ -409,7 +426,7 @@ mod tests {
     use typealike_core::key::Key;
     use typealike_core::log_facts::{
         CopiedRun, ExampleFact, ExampleRule, FirstWord, LeftOutApp, NoScreenReason, OtherAppFact,
-        OtherAppFacts, PrefaceCause, PrefaceNumber, PrefaceState, SuggestionKind,
+        OtherAppFacts, PrefaceCause, PrefaceNumber, PrefaceState, ScreenWaitEnd, SuggestionKind,
     };
 
     use super::written_records::written_by;
@@ -618,6 +635,23 @@ mod tests {
             [
                 "completion: copied from the prompt preface=7 suggested_words=9 run_words=4 run_chars=21 \
                  run_parts=[Clipboard] whole_copies=[WriterName]"
+            ]
+        );
+    }
+
+    #[test]
+    fn wait_of_a_read_writes_its_start_and_its_end() {
+        let written = written_by(|| {
+            let records = ShellRecords::default();
+            records.fact(&LogFact::ScreenWait(ScreenWait::Started), None);
+            records.fact(&LogFact::ScreenWait(ScreenWait::Ended(ScreenWaitEnd::Key)), None);
+        });
+
+        assert_eq!(
+            written,
+            [
+                "the read of the screen waits",
+                "the wait of the read ended ended_by=Key"
             ]
         );
     }

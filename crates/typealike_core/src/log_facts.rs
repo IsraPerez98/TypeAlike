@@ -14,8 +14,39 @@ pub enum LogFact {
     NewPreface(NewPreface),
     /// The suggestion of a completion has words of its prompt.
     SuggestionCopy(SuggestionCopy),
+    /// A read of the screen waits because the user clicks around, or that wait ended.
+    ScreenWait(ScreenWait),
     /// A suggestion ended.
     SuggestionOutcome(SuggestionOutcome),
+}
+
+/// The wait before a read of the screen or a preparation of the prompt, for a user who clicks around
+/// in one app without a key. It gives one fact at its start and one at its end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenWait {
+    /// The wait started.
+    Started,
+    /// The wait ended.
+    Ended(ScreenWaitEnd),
+}
+
+/// What ended the wait before a read of the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScreenWaitEnd {
+    /// The wait ran to its end, and its read or its preparation started.
+    Read,
+    /// The wait ran to its end, and nothing was left to read or to prepare.
+    NoRead,
+    /// The stop of a scroll read the screen in place of the read that waited.
+    Scroll,
+    /// The user pressed a key, so the first request had no prepared prompt.
+    Key,
+    /// A click, a change of the space, or another event that moved the caret somewhere unknown.
+    ContextLost,
+    /// Another window or app has the focus after an input that is no key and no click.
+    FocusChange,
+    /// Another input, such as the release of a key or a modifier key alone.
+    OtherInput,
 }
 
 /// The number of a preface in the run, which other facts name.

@@ -9,7 +9,9 @@ use crate::controller::{Delivery, FocusChange, Ghost, SCROLL_SETTLE_DELAY, Timer
 use crate::desktop::{Confidence, FieldText, ScreenLine, ScreenRead, ScreenRect, ScreenText, Timestamp};
 use crate::inference::{InferenceRequest, TokenCount};
 use crate::key::Key;
+use crate::log_facts::{LogFact, ScreenWait, ScreenWaitEnd};
 use crate::settings::Settings;
+use crate::suggestion_log::SuggestionLog;
 
 const MAIL_APP: &str = "com.apple.mail";
 const NOTES_APP: &str = "com.apple.Notes";
@@ -33,7 +35,12 @@ struct Desk {
 impl Desk {
     /// A desk with the focus in an empty text field of Mail.
     fn in_mail() -> Self {
-        let mut harness = Harness::new(Settings::default());
+        Self::in_mail_with(SuggestionLog::Off)
+    }
+
+    /// A desk with the focus in an empty text field of Mail, in a run with `suggestion_log`.
+    fn in_mail_with(suggestion_log: SuggestionLog) -> Self {
+        let mut harness = Harness::with_suggestion_log(Settings::default(), suggestion_log);
         harness.focus_text_field_of(MAIL_APP, "Mail");
         harness.shell.now = Some(START);
         Self {
@@ -476,4 +483,95 @@ fn settles_during_a_session_read_the_screen_without_a_wait() {
 
     let settles = [1, 2, 3, 4].map(|count| INPUT_SETTLE_DELAY * count);
     assert_eq!(desk.reads[1..], settles);
+}
+
+/// A desk in Mail with a suggestion log, where the read of the third click waits.
+fn waiting_desk() -> Desk {
+    let mut desk = Desk::in_mail_with(SuggestionLog::On);
+    desk.click_apart(3, INPUT_SETTLE_DELAY);
+    desk
+}
+
+/// The starts and the ends of the waits of the reads that the shell got.
+fn waits_of(desk: &Desk) -> Vec<ScreenWait> {
+    desk.harness
+        .shell
+        .log_facts
+        .iter()
+        .filter_map(|(fact, _)| match fact {
+            LogFact::ScreenWait(wait) => Some(*wait),
+            _ => None,
+        })
+        .collect()
+}
+
+/// What the user does during the wait, and the end of the wait that it gives.
+type WaitCase = (fn(&mut Desk), ScreenWaitEnd);
+
+#[test]
+fn suggestion_log_tells_what_ended_the_wait_of_a_read() {
+    let actions: [WaitCase; 6] = [
+        (|desk| desk.pass(BROWSING_SETTLE_DELAY), ScreenWaitEnd::Read),
+        (|desk| desk.press(Key::Char('S')), ScreenWaitEnd::Key),
+        (Desk::click, ScreenWaitEnd::ContextLost),
+        (
+            |desk| {
+                desk.scroll();
+                desk.pass(SCROLL_SETTLE_DELAY);
+            },
+            ScreenWaitEnd::Scroll,
+        ),
+        (
+            |desk| {
+                desk.move_to(NOTES_APP, "Notes");
+                desk.pass(INPUT_SETTLE_DELAY);
+            },
+            ScreenWaitEnd::FocusChange,
+        ),
+        (
+            |desk| {
+                desk.harness.shell.surroundings.field_text = None;
+                desk.pass(BROWSING_SETTLE_DELAY);
+            },
+            ScreenWaitEnd::NoRead,
+        ),
+    ];
+
+    let waits = actions.map(|(act, _)| {
+        let mut desk = waiting_desk();
+        act(&mut desk);
+        waits_of(&desk)
+    });
+
+    assert_eq!(
+        waits,
+        actions.map(|(_, end)| vec![ScreenWait::Started, ScreenWait::Ended(end)])
+    );
+}
+
+#[test]
+fn release_of_a_key_ends_the_wait_and_the_next_settle_starts_a_new_one() {
+    let mut desk = waiting_desk();
+
+    desk.harness.controller.on_input(&mut desk.harness.shell);
+    desk.follow_calls();
+    desk.pass(INPUT_SETTLE_DELAY);
+
+    assert_eq!(
+        waits_of(&desk),
+        [
+            ScreenWait::Started,
+            ScreenWait::Ended(ScreenWaitEnd::OtherInput),
+            ScreenWait::Started
+        ]
+    );
+}
+
+#[test]
+fn run_without_a_suggestion_log_gives_no_fact_of_a_wait() {
+    let mut desk = Desk::after_clicks(3, INPUT_SETTLE_DELAY);
+
+    desk.press(Key::Char('S'));
+
+    assert_eq!(waits_of(&desk), []);
 }

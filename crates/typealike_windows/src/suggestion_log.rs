@@ -8,7 +8,9 @@ use typealike_core::SUGGESTION_LOG_TARGET;
 use typealike_core::controller::{Ghost, GhostAtKey, GhostView, SuggestionEnd};
 use typealike_core::desktop::{ScreenRead, ScreenSource};
 use typealike_core::engine::{HidingRule, NoGhostReason};
-use typealike_core::log_facts::{LogFact, NewPreface, PromptPart, SuggestionCopy, SuggestionOutcome};
+use typealike_core::log_facts::{
+    LogFact, NewPreface, PromptPart, ScreenWait, SuggestionCopy, SuggestionOutcome,
+};
 
 /// Writes the lines of the screen read `answer` from `source`, which waited `waited` in the queue
 /// of the reader and then took `duration`, and the count of the blocks that its look at the cursor
@@ -110,7 +112,22 @@ pub(crate) fn fact(fact: &LogFact, event: Option<SuggestionEnd>) {
     match fact {
         LogFact::NewPreface(preface) => new_preface(preface, event),
         LogFact::SuggestionCopy(copy) => suggestion_copy(copy),
+        LogFact::ScreenWait(wait) => screen_wait(*wait),
         LogFact::SuggestionOutcome(outcome) => suggestion_outcome(*outcome, event),
+    }
+}
+
+/// Writes the start or the end of the wait before a read of the screen of a user who clicks around.
+fn screen_wait(wait: ScreenWait) {
+    match wait {
+        ScreenWait::Started => {
+            tracing::info!(target: SUGGESTION_LOG_TARGET, "the read of the screen waits");
+        }
+        ScreenWait::Ended(ended_by) => tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            ?ended_by,
+            "the wait of the read ended"
+        ),
     }
 }
 
