@@ -9,11 +9,11 @@ use crate::engine::Reaction;
 use crate::history::HistoryEntry;
 use crate::inference::{Backend, InferenceRequest, Prompt};
 use crate::key::{Key, Press};
-use crate::log_facts::{LogFact, NewPreface, NoScreenReason, PromptPart};
+use crate::log_facts::{LogFact, NewPreface, NoScreenReason, PrefaceCause, PromptPart};
 use crate::settings::{
     HistoryAccess, HistoryScope, PersonalizationSettings, PreviousAppText, PrivateWindowRule,
     PromptPreparation, RecentTerminalText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings,
-    SuggestionPlaces, SuggestionSite,
+    SuggestionPlaces, SuggestionSite, WriterName,
 };
 use crate::suggestion_log::SuggestionLog;
 use crate::test_support::history_app;
@@ -38,6 +38,7 @@ struct Window {
     field: Field,
     is_search_field: bool,
     is_terminal_panel: bool,
+    typed: &'static str,
     now: Option<Timestamp>,
 }
 
@@ -51,6 +52,7 @@ impl Window {
             field: Field::Open,
             is_search_field: false,
             is_terminal_panel: false,
+            typed: "",
             now: Some(START),
         }
     }
@@ -72,7 +74,10 @@ impl Desktop for Window {
             app_id: Some(self.app_id.to_owned()),
             window_title: Some(self.title.to_owned()),
             domain: self.domain.map(str::to_owned),
-            field_text: Some(FieldText::default()),
+            field_text: Some(FieldText {
+                before_caret: self.typed.to_owned(),
+                ..FieldText::default()
+            }),
             is_search_field: self.is_search_field,
             is_caret_line_hidden: self.is_terminal_panel,
             ..Surroundings::default()
@@ -94,6 +99,14 @@ fn document() -> Window {
 
 fn chat() -> Window {
     Window::of(CHAT_APP, "Slack").after(MINUTE)
+}
+
+/// A chat in which the user already wrote about the lines of [`long_screen`].
+fn chat_about_units() -> Window {
+    Window {
+        typed: "We sold the units that ",
+        ..chat()
+    }
 }
 
 fn document_screen() -> ScreenText {
@@ -166,6 +179,12 @@ fn long_screen(word: &str, line_count: usize) -> ScreenText {
 /// Reads the screen of the settled field of `window`, gives the answer `text`, then moves the
 /// focus away.
 fn read_and_leave(app: &mut App, window: &Window, text: ScreenText) {
+    read_and_stay(app, window, text);
+    app.on_context_lost();
+}
+
+/// Reads the screen of the settled field of `window`, and gives the answer `text`.
+fn read_and_stay(app: &mut App, window: &Window, text: ScreenText) {
     let work = app.on_input_settled(window);
     let Some(SettledWork::ReadScreen { read, .. }) = work else {
         panic!("a settled text field reads the screen: {work:?}");
@@ -179,7 +198,6 @@ fn read_and_leave(app: &mut App, window: &Window, text: ScreenText) {
         },
         window,
     );
-    app.on_context_lost();
 }
 
 /// Returns the prompt of the request of the first key in `window`.
@@ -640,7 +658,7 @@ fn prompt_after_reads(settings: &Settings, screens: &[ScreenText]) -> String {
     for (&(app_id, app_name), screen) in OTHER_APPS.iter().zip(screens) {
         read_and_leave(&mut app, &Window::of(app_id, app_name), screen.clone());
     }
-    prompt_after_key(&mut app, &chat())
+    prompt_after_key(&mut app, &chat_about_units())
 }
 
 /// Returns the count of the lines of `prompt` that hold `word`.
@@ -688,7 +706,7 @@ fn return_to_an_app_makes_its_screen_the_newest() {
     read_and_leave(&mut app, &second, long_screen("beta", 1));
     read_and_leave(&mut app, &first, long_screen("gamma", 1));
 
-    let prompt = prompt_after_key(&mut app, &chat());
+    let prompt = prompt_after_key(&mut app, &chat_about_units());
 
     let positions = ["gamma", "beta", "alpha"].map(|word| prompt.find(word));
     assert!(positions[0] < positions[1] && positions[2].is_none(), "{prompt}");
@@ -718,6 +736,109 @@ fn older_apps_share_the_rest_of_the_lines_on_a_graphics_card_and_get_none_on_the
     });
 
     assert_eq!(line_counts, [[23, 11, 11], [23, 0, 0]]);
+}
+
+/// An app on a graphics card, after a screen about a garden, one about a harbor and one about a mill,
+/// each in another app. The user is Sara Novak.
+fn app_after_three_topics() -> App {
+    let mut app = App::new();
+    app.use_suggestion_log(SuggestionLog::On);
+    app.use_settings(&Settings {
+        writer_name: WriterName("Sara Novak".to_owned()),
+        ..settings_on(Backend::Metal)
+    });
+    let screens = ["garden plan of Sara Novak", "harbor", "mill"].map(|topic| ScreenText {
+        lines: vec![ScreenLine {
+            text: format!("The {topic} has 42 visitors"),
+            ..document_screen().lines[0].clone()
+        }],
+        ..document_screen()
+    });
+    for (&(app_id, app_name), screen) in OTHER_APPS.iter().zip(screens) {
+        read_and_leave(&mut app, &Window::of(app_id, app_name), screen);
+    }
+    app
+}
+
+/// Whether `prompt` has the screens about the garden, the harbor and the mill.
+fn topics_in(prompt: &str) -> [bool; 3] {
+    ["The garden", "The harbor", "The mill"].map(|start| prompt.contains(start))
+}
+
+#[test]
+fn older_app_shows_only_when_the_text_of_the_user_shares_a_long_word_with_it() {
+    let cases = [
+        ("", [false, false, true]),
+        ("I have the plan of my mum ", [false, false, true]),
+        ("Our garden is ", [true, false, true]),
+        ("OUR HARBOR, ", [false, true, true]),
+        ("Garden or harbor? ", [true, true, true]),
+        ("I am Sara Novak ", [false, false, true]),
+    ];
+    for (typed, expected) in cases {
+        let window = Window { typed, ..chat() };
+
+        let prompt = prompt_after_key(&mut app_after_three_topics(), &window);
+
+        assert_eq!(topics_in(&prompt), expected, "{typed}");
+    }
+}
+
+#[test]
+fn older_app_shows_when_the_screen_of_the_field_names_its_topic() {
+    let mut app = app_after_three_topics();
+    let message = ScreenText {
+        lines: vec![ScreenLine {
+            text: "How many people came to the garden?".to_owned(),
+            ..document_screen().lines[0].clone()
+        }],
+        ..document_screen()
+    };
+    read_and_stay(&mut app, &chat(), message);
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert_eq!(topics_in(&prompt), [true, false, true], "{prompt}");
+}
+
+#[test]
+fn older_app_shows_after_a_pause_when_the_user_typed_its_topic_and_then_stays() {
+    let mut app = app_after_three_topics();
+    app.use_settings(&Settings {
+        prompt_preparation: PromptPreparation::OnFocus,
+        ..settings_on(Backend::Metal)
+    });
+    let before = prompt_after_key(&mut app, &chat());
+    for character in "o the harbor ".chars() {
+        app.on_key(Key::Char(character), Press::First, &chat());
+    }
+    app.take_log_facts();
+
+    app.on_input_settled(&Window {
+        typed: "So the harbor ",
+        ..chat()
+    });
+
+    let causes = take_prefaces(&mut app)
+        .iter()
+        .map(|preface| preface.cause)
+        .collect::<Vec<_>>();
+    let after = prompt_of(&app.on_key(Key::Char('h'), Press::First, &chat()));
+    assert_eq!(
+        (topics_in(&before), causes, topics_in(&after)),
+        (
+            [false, false, true],
+            vec![PrefaceCause::RelatedApp],
+            [false, true, true]
+        )
+    );
+}
+
+#[test]
+fn suggestion_log_tells_that_an_older_app_has_another_topic() {
+    let left_out = left_out_after_key(&mut app_after_three_topics(), &chat());
+
+    assert_eq!(left_out, [2, 3].map(|rank| (rank, NoScreenReason::Unrelated)));
 }
 
 /// The facts of the prefaces that `app` built since the last call.
@@ -756,7 +877,7 @@ fn suggestion_log_gives_the_rank_the_size_and_the_age_of_each_other_app_in_the_p
     read_other_apps(&mut app, [40, 40, 0, 40]);
     app.take_log_facts();
 
-    prompt_after_key(&mut app, &chat());
+    prompt_after_key(&mut app, &chat_about_units());
 
     let other_apps = take_prefaces(&mut app)
         .into_iter()

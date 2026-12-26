@@ -3,6 +3,7 @@
 //! left, it reads the window of that app once.
 
 use std::collections::BTreeSet;
+use std::rc::Rc;
 use std::time::Duration;
 
 use crate::desktop::{
@@ -10,6 +11,7 @@ use crate::desktop::{
     Timestamp,
 };
 use crate::excerpt::estimated_tokens;
+use crate::history::topic_words;
 use crate::inference::TokenCount;
 use crate::log_facts::{LeftOutApp, NoScreenReason, OtherAppFact, OtherAppFacts};
 use crate::place;
@@ -18,6 +20,7 @@ use crate::prompt::PreviousScreen;
 use crate::screen::{self, FieldContent, LineScope};
 use crate::settings::{HistoryAccess, HistoryScope, is_terminal};
 
+use super::session::Session;
 use super::{Engine, read_surroundings};
 
 /// The age after which the screen of another app has no relation to the text that the user types.
@@ -28,6 +31,7 @@ const PREVIOUS_SCREEN_TOKENS: TokenCount = TokenCount(300);
 const MIN_PART_TOKENS: u32 = 50;
 
 /// The newest screen read in an app.
+#[derive(Clone)]
 struct AppScreen {
     text: ScreenText,
     /// The lines of `text` that a prompt can show.
@@ -73,7 +77,7 @@ struct UsedApp {
     has_secret: bool,
     /// Whether the engine asked for a read of the window of the app since the user left it.
     is_read_asked: bool,
-    screen: Option<AppScreen>,
+    screen: Option<Rc<AppScreen>>,
 }
 
 impl UsedApp {
@@ -108,12 +112,51 @@ struct AppWindowWait {
     domain: Option<String>,
 }
 
-/// The screens of other apps that a session shows, the newest first, and where each comes from for
+/// The screens of other apps that a preface shows, the newest first, and where each comes from for
 /// the suggestion log.
-#[derive(Default)]
 pub(super) struct OtherApps {
     pub(super) screens: Vec<PreviousScreen>,
     pub(super) facts: OtherAppFacts,
+    /// What the session keeps for its next preface.
+    pub(super) found: FoundApps,
+}
+
+/// The reads of other apps that the start of a session found.
+#[derive(Clone, Default)]
+pub(super) struct FoundApps {
+    /// The reads that a preface can show, the newest app first.
+    screens: Vec<FoundScreen>,
+    left_out: Vec<LeftOutApp>,
+}
+
+/// The read of an app that a preface can show.
+#[derive(Clone)]
+struct FoundScreen {
+    /// The place of the app in the order of use, where 1 is the app that the user used last.
+    rank: usize,
+    read: Rc<AppScreen>,
+    /// The time from the read to the start of the session.
+    read_age: Duration,
+    /// The name of the app and all the lines of the read that a preface can show.
+    shown: PreviousScreen,
+    /// Whether the prefaces show the read. It stays true for the rest of the session, so that the
+    /// start of the prompt does not change back and forth.
+    is_related: bool,
+}
+
+impl FoundApps {
+    /// Notes which reads share one of `words` with the text of the user or the screen of the field.
+    fn relate_to(&mut self, words: &BTreeSet<String>) {
+        for found in &mut self.screens {
+            found.is_related |= found.shares_one_of(words);
+        }
+    }
+}
+
+impl FoundScreen {
+    fn shares_one_of(&self, words: &BTreeSet<String>) -> bool {
+        !topic_words(&self.shown.lines).is_disjoint(words)
+    }
 }
 
 /// The apps that the user used in the last minutes, the app with the focus first, each with its
@@ -212,7 +255,7 @@ impl Engine {
         let app_id = app.app_id.clone();
         self.app_screens.note_focus(app);
         if let Some(focused) = self.app_screens.focused_mut(&app_id) {
-            focused.screen = Some(AppScreen {
+            focused.screen = Some(Rc::new(AppScreen {
                 text: with_newest_output_nearest(
                     text,
                     is_drawn_terminal || is_terminal_panel(&surroundings) || is_terminal(&app_id),
@@ -221,7 +264,7 @@ impl Engine {
                 domain: surroundings.domain,
                 read_at,
                 is_outdated: false,
-            });
+            }));
         }
     }
 
@@ -240,7 +283,7 @@ impl Engine {
     pub(crate) fn note_waiting_read(&mut self) {
         let focused = self.app_screens.used.first_mut();
         if let Some(screen) = focused.and_then(|focused| focused.screen.as_mut()) {
-            screen.is_outdated = true;
+            Rc::make_mut(screen).is_outdated = true;
         }
     }
 
@@ -326,103 +369,148 @@ impl Engine {
             .iter_mut()
             .find(|app| is_allowed && app.app_id == wait.app_id);
         if let Some(app) = app {
-            app.screen = Some(AppScreen {
+            app.screen = Some(Rc::new(AppScreen {
                 text: with_newest_output_nearest(text, is_terminal(&wait.app_id)),
                 scope: LineScope::Window,
                 domain: wait.domain,
                 read_at,
                 is_outdated: false,
-            });
+            }));
         }
         true
     }
 
-    /// Returns the screens of the last apps that the user used before the app of `surroundings`, at
-    /// most `Settings::max_previous_apps` and the newest first, for a
-    /// session that starts at `now`: the reads of other apps at most [`MAX_PREVIOUS_SCREEN_AGE`]
-    /// old, while these apps give their screens to other apps and the app of `surroundings` gets
-    /// screens of other apps. [`shares_of_budget`] splits their budget. A session keeps the screens
-    /// that it got at its start.
-    pub(super) fn other_apps(&self, surroundings: &Surroundings, now: Option<Timestamp>) -> OtherApps {
-        if let Some(session) = &self.session {
-            let logged_preface = session.logged_preface.as_ref();
-            return OtherApps {
-                screens: session.preface.previous_screens.clone(),
-                facts: logged_preface
-                    .map_or_else(OtherAppFacts::default, |preface| preface.other_apps.clone()),
-            };
-        }
-        let (Some(app_id), Some(now)) = (surroundings.app_id.as_deref(), now) else {
-            return OtherApps::default();
-        };
-        let (screens, left_out) = self.screens_before(app_id, now);
-        let sizes = screens
+    /// Returns the screens of the other apps that a preface shows in the app of `surroundings` at
+    /// `now`, the newest first. The app that the user used last always shows its screen. An older app
+    /// shows it only when it shares a topic word with `context`, the text of the user and the screen
+    /// of the field, because the text of unrelated apps gives worse suggestions
+    /// (`docs/core/prompt.md`). [`shares_of_budget`] splits their budget.
+    pub(super) fn other_apps(
+        &self,
+        surroundings: &Surroundings,
+        context: &str,
+        now: Option<Timestamp>,
+    ) -> OtherApps {
+        let mut found = self.session.as_ref().map_or_else(
+            || self.found_apps(surroundings, now),
+            |session| session.found_apps.clone(),
+        );
+        found.relate_to(&self.words_of_others(context));
+        let (related, unrelated): (Vec<_>, Vec<_>) =
+            found.screens.iter().partition(|screen| screen.is_related);
+        let sizes = related
             .iter()
-            .map(|(_, _, shown)| estimated_tokens(&shown.lines).0)
+            .map(|screen| estimated_tokens(&screen.shown.lines).0)
             .collect::<Vec<_>>();
         let shares = shares_of_budget(self.previous_screens_tokens.0, &sizes);
-        let mut other_apps = OtherApps::default();
-        other_apps.facts.left_out = left_out;
-        for ((share, size), (rank, read, shown)) in shares.into_iter().zip(sizes).zip(screens) {
+        let mut screens = Vec::new();
+        let mut facts = OtherAppFacts {
+            in_prompt: Vec::new(),
+            left_out: found.left_out.clone(),
+        };
+        facts.left_out.extend(unrelated.iter().map(|screen| LeftOutApp {
+            rank: screen.rank,
+            reason: NoScreenReason::Unrelated,
+        }));
+        for ((share, size), screen) in shares.into_iter().zip(sizes).zip(related) {
             let is_cut = share != size;
             let lines = if is_cut {
-                read.lines_near_field(TokenCount(share))
+                screen.read.lines_near_field(TokenCount(share))
             } else {
-                shown.lines
+                screen.shown.lines.clone()
             };
             if lines.is_empty() {
-                other_apps.facts.left_out.push(LeftOutApp {
-                    rank,
+                facts.left_out.push(LeftOutApp {
+                    rank: screen.rank,
                     reason: NoScreenReason::NoRoom,
                 });
                 continue;
             }
-            other_apps.facts.in_prompt.push(OtherAppFact {
-                rank,
+            facts.in_prompt.push(OtherAppFact {
+                rank: screen.rank,
                 tokens: estimated_tokens(&lines),
-                read_age: Duration::from_secs(now.0.saturating_sub(read.read_at.0)),
+                read_age: screen.read_age,
                 is_cut,
             });
-            other_apps.screens.push(PreviousScreen { lines, ..shown });
+            screens.push(PreviousScreen {
+                app_name: screen.shown.app_name.clone(),
+                lines,
+            });
         }
-        other_apps.facts.left_out.sort_by_key(|app| app.rank);
-        other_apps
+        facts.left_out.sort_by_key(|app| app.rank);
+        OtherApps {
+            screens,
+            facts,
+            found,
+        }
     }
 
-    /// Returns the screens that a session in the app with `app_id` can show at `now`, each with its
-    /// rank in the order of use, and why the other used apps give none.
-    fn screens_before(
-        &self,
-        app_id: &str,
-        now: Timestamp,
-    ) -> (Vec<(usize, &AppScreen, PreviousScreen)>, Vec<LeftOutApp>) {
+    /// Whether the text of the user in `session` has a topic word of an app whose screen the preface
+    /// does not show.
+    pub(super) fn names_another_app(&self, session: &Session) -> bool {
+        let mut hidden = session
+            .found_apps
+            .screens
+            .iter()
+            .filter(|screen| !screen.is_related)
+            .peekable();
+        if hidden.peek().is_none() {
+            return false;
+        }
+        let words = self.words_of_others(&session.text_before);
+        hidden.any(|screen| screen.shares_one_of(&words))
+    }
+
+    /// Returns the topic words of `text` without the name of the user, which stands in many windows.
+    fn words_of_others(&self, text: &str) -> BTreeSet<String> {
+        let mut words = topic_words(text);
+        for name in topic_words(&self.writer_name.0) {
+            words.remove(&name);
+        }
+        words
+    }
+
+    /// Returns the reads of the last apps that the user used before the app of `surroundings`, at most
+    /// `Settings::max_previous_apps` and the newest first, for a session that starts at `now`: the
+    /// reads of other apps at most [`MAX_PREVIOUS_SCREEN_AGE`] old, while these apps give their
+    /// screens to other apps and the app of `surroundings` gets screens of other apps. It also has the
+    /// reason why each other used app gives none.
+    fn found_apps(&self, surroundings: &Surroundings, now: Option<Timestamp>) -> FoundApps {
+        let (Some(app_id), Some(now)) = (surroundings.app_id.as_deref(), now) else {
+            return FoundApps::default();
+        };
         let gets_screens = self.shares_with_all_apps(app_id);
         let other_apps = self.app_screens.used.iter().filter(|app| app.app_id != app_id);
-        let mut screens = Vec::new();
-        let mut left_out = Vec::new();
+        let mut found = FoundApps::default();
         for (app, rank) in other_apps.zip(1..) {
             let screen = if !gets_screens {
                 Err(NoScreenReason::SessionScope)
-            } else if screens.len() == self.max_previous_apps {
+            } else if found.screens.len() == self.max_previous_apps {
                 Err(NoScreenReason::MoreAppsThanLimit)
             } else {
                 self.shown_screen(app, now)
             };
             match screen {
-                Ok((read, shown)) => screens.push((rank, read, shown)),
-                Err(reason) => left_out.push(LeftOutApp { rank, reason }),
+                Ok((read, shown)) => found.screens.push(FoundScreen {
+                    rank,
+                    read_age: Duration::from_secs(now.0.saturating_sub(read.read_at.0)),
+                    read,
+                    shown,
+                    is_related: found.screens.is_empty(),
+                }),
+                Err(reason) => found.left_out.push(LeftOutApp { rank, reason }),
             }
         }
-        (screens, left_out)
+        found
     }
 
     /// Returns the kept read of `app` and all the lines of it that a prompt at `now` can show, or
     /// why it has none.
-    fn shown_screen<'app>(
+    fn shown_screen(
         &self,
-        app: &'app UsedApp,
+        app: &UsedApp,
         now: Timestamp,
-    ) -> Result<(&'app AppScreen, PreviousScreen), NoScreenReason> {
+    ) -> Result<(Rc<AppScreen>, PreviousScreen), NoScreenReason> {
         let read = app.screen.as_ref().ok_or_else(|| self.reason_without_read(app))?;
         if let Some(reason) = self.setting_against_screen(&app.app_id, read.domain.as_deref()) {
             return Err(reason);
@@ -438,7 +526,7 @@ impl Engine {
             app_name: app.app_name.clone(),
             lines,
         };
-        Ok((read, shown))
+        Ok((Rc::clone(read), shown))
     }
 
     /// Whether the app of `desktop` gets the screens of other apps.
@@ -597,13 +685,13 @@ mod tests {
             domain: None,
             has_secret: false,
             is_read_asked: false,
-            screen: Some(AppScreen {
+            screen: Some(Rc::new(AppScreen {
                 text,
                 scope: LineScope::Window,
                 domain: None,
                 read_at: Timestamp(0),
                 is_outdated: false,
-            }),
+            })),
         }
     }
 
@@ -623,7 +711,7 @@ mod tests {
             ..Surroundings::default()
         };
 
-        let other_apps = engine.other_apps(&surroundings, Some(Timestamp(0)));
+        let other_apps = engine.other_apps(&surroundings, "See you on Friday", Some(Timestamp(0)));
 
         let ranks = other_apps
             .facts

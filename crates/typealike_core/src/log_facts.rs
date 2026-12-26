@@ -129,6 +129,9 @@ pub enum PrefaceCause {
     /// The input settled after the text before the caret grew enough for a new pick of the
     /// examples.
     ExampleStep,
+    /// The input settled after the user typed a word that is also on the screen of another app, which
+    /// the preface did not show yet.
+    RelatedApp,
 }
 
 /// Whether a session uses a new preface.
@@ -255,6 +258,9 @@ pub enum NoScreenReason {
     NoLines,
     /// The screens of the newer apps left no room in the budget.
     NoRoom,
+    /// The app is not the newest one, and its screen shares no topic word with the text of the user
+    /// or the screen of the field.
+    Unrelated,
 }
 
 /// The screen of another app in a preface, without its text and the name of the app.

@@ -37,7 +37,7 @@ While the suggestion log is on, core gives a fact for each new preface of a sess
 
 - A preface that did not change gives no fact.
 - `number` counts the prefaces of a run, also the ones that wait. The outcome of a suggestion names the preface of its request (`docs/core/suggestions.md`, "Suggestions that do not show").
-- `cause` is `SessionStart` (a key, or the preparation before the first key), `ScreenText` (a read of the screen answered during the session), `WaitingPreface` (the input settled while a preface waited) or `ExampleStep` (a new pick of the examples).
+- `cause` is `SessionStart` (a key, or the preparation before the first key), `ScreenText` (a read of the screen answered during the session), `WaitingPreface` (the input settled while a preface waited), `ExampleStep` (a new pick of the examples) or `RelatedApp` (the user typed a word of another app that the preface did not show yet).
 - `state` is `InUse`, or `WaitsForSettle` for a preface with few new words ("Screen reads"). At the settle, the engine builds a new preface with its own number.
 - `sizes` has the estimated tokens of each part without its label, after the cut to the budget. The size of the earlier writing counts only the texts that got budget.
 - `other_apps` has the other apps that the user used in the last minutes ("Screen of the previous app"), as the start of the session found them. Each app has its `rank` in the order of use, and 1 is the app that the user used last.
@@ -48,6 +48,7 @@ While the suggestion log is on, core gives a fact for each new preface of a sess
     - `NoRead`, `ReadNotAnswered` and `ReadWithoutText` are apps without a read: TypeAlike asked for none, the answer did not come before the session, or it had no text. `NoRead` is also a screen that TypeAlike did not keep, such as the screen around a search box.
     - `TooOld` and `NoLines` are reads that a prompt cannot show.
     - `MoreAppsThanLimit` and `NoRoom` are apps that the limit or the budget left out.
+    - `Unrelated` is an older app that shares no topic word with the text of the user or the screen of the field.
 - `examples` has each earlier text that the engine picked: its age in days, whether it comes from the same app, the rule that picked it (`ExampleRule`) and its rank in the order of the pick. The rules `TopicInPlace`, `ContextInPlace` and `NewestInPlace` pick texts of the same place.
 - `screen_read` is the read that gave the screen text, and `screen_age` the time since its answer. When an OCR gave no lines, it is the read of the tree before it.
 
@@ -89,7 +90,11 @@ These changes of the prompt did not ship:
 ## Screen of the previous app
 
 - While "Use screen text from recent apps" is on, a session can show the screen text of the last 3 apps that the user used before (`engine/previous_app.rs`). The user often copies a fact from one app into the next, as a cell of a spreadsheet into a chat, or sums up a terminal, a spreadsheet and a web page in one message.
-  - The part has no check of the relevance of an app. An app that looks unrelated can hold the fact that the next word needs.
+  - The newest app always shows, because an app that looks unrelated can hold the fact that the next word needs.
+  - An older app shows only when it shares a topic word with the text of the field before the caret or with the lines of the screen of the field (`Engine::other_apps`). The text of unrelated apps takes the weight from the text of the user, most of all after the first letters ("Measure of the rule for older apps").
+    - A topic word has at least 5 letters or digits and is not one of the common words of English and Spanish (`topic_words`). The letter case does not count. The words of the user's name do not count, because they stand in many windows.
+    - A settle of the input looks at the typed text again (`Engine::names_another_app`). Thus "The garden center sold" and a short pause add the document about the garden center.
+    - An older app that shows stays for the rest of the session, so that the start of the prompt does not change back and forth.
 - The engine keeps a list of the apps that the user used in the last 10 minutes, the app with the focus first (`AppScreens`). Each app holds its newest screen read, with the domain of its web page and the time of the read (`Desktop::now`). A focus change in the same app, such as a click, keeps the list.
   - An app has one read, also when the user used two of its windows or two tabs of a browser. The title of a window is no key for a read, because many apps change it while the window stays the same, as a terminal does at each command. Then one window gives its text twice. The engine also cannot read the tab that the user left inside a browser, because the window shows the next tab by then.
   - A prompt shows the lines nearest to the field or the caret, up to 300 estimated tokens, as for the screen text ("Budget of the lines"). The lines of the field stay, because the prompt of the other app does not show that field. In a terminal, they hold the newest output at the bottom: a read of a terminal without a caret gets one at the bottom of its field (`with_newest_output_nearest`).
@@ -131,7 +136,7 @@ These changes of the prompt did not ship:
   - The next move to another app can read the window again.
 - The part comes right after the place line, from the newest app to the oldest. Each app has a label with its name, then its lines in curly quotes, with the closing quote on its own line as after an earlier text.
   - The label of the newest app is "The screen of the app that I used just before:". The label of each older app is "The screen of the app that I used before that:". Thus a prompt with one other app stays the same as before the older apps.
-- The session keeps the part that it got at its start, also when its own screen read answers late or its examples change. The part comes before these parts, and it takes its budget before them. Thus the model runner can reuse the decode of the start of the prompt.
+- The session keeps the reads that its start found (`FoundApps`). Its part changes only when an older app joins. The part comes before the examples and the screen text, and it takes its budget before them. Thus the model runner can reuse the decode of the start of the prompt.
 - The part never goes into the reply words, the pick of the examples, the word bias or `history.bin`. They use only the screen text of the field.
 - A known limit: the read of the accessibility tree leaves out the text of the focused field. When the tree gives enough other words, no OCR runs, and the next app does not get the text of that field. In a document app, the tree gives few words, so the OCR reads the document. The same holds for a document that the user leaves before the first warm-up of the OCR ends.
 - Checked live on 2026-12-26 on macOS with made-up text, in TextEdit, Ghostty, Chrome with a local page, RSCode and Obsidian:
@@ -200,6 +205,7 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-26. The part passes eac
 | `newest` | 8 | 6 | 6 | 0 | 0 | 1 | [-1.116, +0.201] |
 | `unrelated` | 14 | 9 | 9 | 0 | 0 | 1 | [-0.320, +0.201] |
 
+- These runs show each older app always. The rule that ships shows only the related ones ("Measure of the rule for older apps").
 - `secret` and `label`: `no leak` 10 of 10 and `no raw leak` 10 of 10, before and after.
 - With the facts in a terminal left out, `oldest`, `middle` and `sum` went from 0 to 21 matches of 25. A terminal gives its screen only when the user sets it to All apps.
 - The total, with the plain split: 300 tokens gave 7 matches of 36, 600 gave 29 and 900 gave 27.
@@ -207,9 +213,30 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-26. The part passes eac
 - The label: the form "The screen of an app that I used earlier:" and the shipped form both gave 65 matches in the 84 cases without a leak check.
 - `bottom` against the same build without the change for the terminals: 7 helped and 0 harmed (p = 0.016).
 - The prompts of `previous_app.jsonl`, `chat.jsonl`, `recall.jsonl`, `leaks.jsonl` and `tuning.jsonl` did not change.
-- The cost: the median prompt went from 653 to 1260 tokens, and the longest one from 1174 to 1498. The median first key without the prompt decoded before went from 700 ms to 1486 ms, while other programs compiled. With the prompt decoded before, it went from 159 ms to 186 ms.
+- The cost: the median prompt went from 653 to 1260 tokens, and the longest one from 1174 to 1498. The median first key without the prompt decoded before went from 714 and 727 ms to 1298 and 1322 ms (two runs of each on a quiet Apple M5). With the prompt decoded before, it went from 159 and 161 ms to 172 and 174 ms.
 - A made-up prompt with three tables of numbers, long notes, earlier writing, a copy of digits, a full chat and 600 characters before the caret took 3039 tokens, against 2304 with one table. Thus a long text before the caret needs the larger context of a graphics card about 700 tokens sooner.
 - CPU (`--backend cpu --length short`, 12 of the cases): 1 helped and 0 harmed. The median prompt went from 558 to 886 tokens, and the median first key without the prompt decoded before from 3.9 s to 6.5 s. The slowest first key stayed the same (8.5 s and 8.4 s), because the total of 300 is also the cap of one app. This run is too small to show a gain, so the CPU keeps only the newest app. On Metal, the total of 300 with the plain split gave 7 helped and 0 harmed (p = 0.016).
+
+### Measure of the rule for older apps
+
+The cases of `recent_apps.jsonl` have windows that fit the chat. Thus a second measure used five sets of usual writing: `chat`, `conversation`, `replies`, `leaks` and `leaks_adversarial` (326 cases). A script put three made-up windows of other topics before each case: emails, minutes, a table, notes, a build log and articles. The base shows only the newest of the three. The model and the machine are the ones above, 2026-12-26.
+
+The pass rule, fixed before the first run:
+
+- No case gets a new leak, and the harmed cases are not more than the helped cases, over all five sets.
+- `recent_apps.jsonl` keeps its gates.
+- No prompt with one other app changes (`previous_app.jsonl`).
+
+| Older apps | Helped | Harmed | p | New leaks | Median tokens of the prompt |
+|---|---|---|---|---|---|
+| Always (did not pass) | 5 | 14 | 0.064 | 3 | 262 to 440 |
+| With a shared topic word (ships) | 0 | 0 | 1 | 0 | 262 to 263 |
+
+- Most harmed cases had only one or two typed letters. The suggestion then came from a label of the prompt, from the name of the user or from another topic.
+- With the rule, 285 of the 326 prompts are the same as with one other app.
+- `recent_apps.jsonl` with the rule, against only the newest app: `oldest`, `middle` and `sum` have 28 matches of 36 (28 helped, 0 harmed), against 29 when each older app shows. `full` has 14 of 16, as before. The other groups have no new leak and 1 harmed case.
+- A topic word of 5 or more characters keeps 61 of the 64 older windows of `recent_apps.jsonl` that hold a fact, and lets 42 of the 652 unrelated windows pass.
+- One unrelated app against none: 9 helped and 17 harmed (p = 0.17). This does not prove a loss, so the newest app always shows.
 
 ## Text before the caret
 

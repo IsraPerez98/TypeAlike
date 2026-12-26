@@ -14,6 +14,7 @@ use super::cursor_anchor::CursorLooks;
 use super::new_line::EnterWait;
 use super::preface::{EXAMPLE_STEP_TOKENS, SCREEN_ONLY_EXAMPLE_STEP_TOKENS};
 use super::preface_facts::LoggedPreface;
+use super::previous_app::FoundApps;
 use super::shown_suggestions::ShownSuggestions;
 
 /// The facts of the field where a session types, which stay the same for the whole session. A
@@ -161,6 +162,8 @@ pub(super) struct Session {
     pub(super) preface: Preface,
     /// What the suggestion log needs of `preface`, while the log is on.
     pub(super) logged_preface: Option<Rc<LoggedPreface>>,
+    /// The reads of other apps that the prefaces of the session can show.
+    pub(super) found_apps: FoundApps,
     pub(super) text_before: String,
     /// The characters at the start of `text_before` that the field held when the session started.
     pub(super) field_chars: usize,
@@ -233,6 +236,7 @@ impl Session {
         let mut session = Self {
             preface,
             logged_preface: None,
+            found_apps: FoundApps::default(),
             field_chars: text_before.chars().count(),
             read_chars: finished_chars(&text_before),
             text_before,

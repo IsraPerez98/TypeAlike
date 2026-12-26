@@ -1,6 +1,7 @@
 //! The words of a text, the runs of characters, the distinctive words, the common words and the
 //! edits between two texts.
 
+use std::collections::BTreeSet;
 use std::mem;
 use std::ops::Range;
 
@@ -20,6 +21,9 @@ const COMMON_WORDS: [&str; 119] = [
 ];
 /// The fewest letters of a distinctive word.
 const MIN_WORD_CHARS: usize = 3;
+/// The fewest characters of a word that tells that two texts are about one thing. Most shorter words
+/// stand in texts about anything.
+const MIN_TOPIC_WORD_CHARS: usize = 5;
 
 /// Returns the words of `text` in their spelling: its runs of letters and apostrophes.
 pub(super) fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -51,6 +55,16 @@ pub(super) fn is_distinctive_word(lowercase: &str) -> bool {
     lowercase.chars().count() >= MIN_WORD_CHARS && !COMMON_WORDS.contains(&lowercase)
 }
 
+/// Returns the words and the long numbers of `text` that tell what it is about, in lowercase: the
+/// distinctive words of at least [`MIN_TOPIC_WORD_CHARS`] letters and digits.
+pub(crate) fn topic_words(text: &str) -> BTreeSet<String> {
+    runs_of(text, char::is_alphanumeric)
+        .into_iter()
+        .map(|span| text[span].to_lowercase())
+        .filter(|word| word.chars().count() >= MIN_TOPIC_WORD_CHARS && is_distinctive_word(word))
+        .collect()
+}
+
 /// Returns `count` as a float, at most [`u16::MAX`].
 pub(super) fn small_count(count: impl TryInto<u16>) -> f32 {
     f32::from(count.try_into().unwrap_or(u16::MAX))
@@ -80,4 +94,19 @@ pub(crate) fn is_within_edits(left: &[char], right: &[char], limit: usize) -> bo
         mem::swap(&mut previous, &mut current);
     }
     previous[right.len()] <= limit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn topic_words_are_the_long_words_and_numbers_that_are_not_common() {
+        let words = topic_words("Would the Harbor-Club pay 14210 or 2026, señora Núñez? HARBOR!");
+
+        assert!(
+            words.iter().eq(["14210", "harbor", "núñez", "señora"]),
+            "{words:?}"
+        );
+    }
 }

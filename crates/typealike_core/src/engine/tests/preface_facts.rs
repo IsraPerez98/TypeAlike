@@ -338,7 +338,7 @@ fn new_pick_of_the_examples_gives_a_preface_with_its_cause() {
     type_text_in(&mut engine, &field(""), typed);
     engine.take_log_facts();
 
-    engine.pick_examples_again(&field(typed));
+    engine.pick_texts_again(&field(typed));
 
     assert_eq!(
         take_causes(&mut engine),

@@ -436,6 +436,7 @@ impl Engine {
             let surroundings = read_surroundings(desktop);
             let built = self.build_preface(&surroundings, desktop);
             let mut session = Session::new(built.preface, &surroundings, desktop.now(), self.text_limits);
+            session.found_apps = built.found_apps;
             session.logged_preface =
                 self.note_new_preface(built.contents, PrefaceCause::SessionStart, PrefaceState::InUse);
             session.reply_to = self.reply_words(&surroundings);

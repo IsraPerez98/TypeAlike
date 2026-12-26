@@ -13,11 +13,13 @@ use crate::prompt::Preface;
 
 use super::Engine;
 use super::copied_run::CopySources;
+use super::previous_app::FoundApps;
 
 /// A preface that the engine built, with its contents for the suggestion log while the log is on.
 pub(super) struct BuiltPreface {
     pub(super) preface: Preface,
     pub(super) contents: Option<PrefaceContents>,
+    pub(super) found_apps: FoundApps,
 }
 
 /// What a preface is made of.
@@ -46,7 +48,6 @@ impl PrefaceContents {
 /// What the suggestion log needs of a preface after the fact of it.
 pub(super) struct LoggedPreface {
     pub(super) number: PrefaceNumber,
-    pub(super) other_apps: OtherAppFacts,
     pub(super) sources: CopySources,
 }
 
@@ -99,13 +100,9 @@ impl Engine {
             sizes,
             screen_read: contents.screen.map(|read| read.id),
             screen_age: contents.screen_age(),
-            other_apps: contents.other_apps.clone(),
+            other_apps: contents.other_apps,
             examples: contents.examples,
         }));
-        Some(Rc::new(LoggedPreface {
-            number,
-            other_apps: contents.other_apps,
-            sources,
-        }))
+        Some(Rc::new(LoggedPreface { number, sources }))
     }
 }

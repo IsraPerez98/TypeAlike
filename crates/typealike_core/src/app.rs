@@ -677,7 +677,7 @@ impl App {
             return None;
         }
         let has_new_preface = self.engine.take_waiting_preface(desktop)
-            || (self.is_preparation_due(desktop) && self.engine.pick_examples_again(desktop));
+            || (self.is_preparation_due(desktop) && self.engine.pick_texts_again(desktop));
         if let Some(reaction) = self.engine.suggest_when_due() {
             return Some(SettledWork::Suggest(reaction));
         }

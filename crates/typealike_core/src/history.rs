@@ -26,7 +26,7 @@ pub use reply::reply_words_of;
 pub(crate) use store::{FinishedText, HistoryPool, TextOrigin, add, own_text, session_texts};
 pub(crate) use tables::HistoryTables;
 pub use word_bias::word_bias_of_counts;
-pub(crate) use words::{is_apostrophe, is_within_edits};
+pub(crate) use words::{is_apostrophe, is_within_edits, topic_words};
 
 /// Takes the entries of a [`WritingHistory::load`] from any thread.
 pub type HistorySink = Arc<dyn Fn(Vec<HistoryEntry>) + Send + Sync>;

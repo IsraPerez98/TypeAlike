@@ -372,6 +372,7 @@ impl Engine {
         let logged_preface = self.note_new_preface(built.contents, cause, PrefaceState::InUse);
         if let Some(session) = &mut self.session {
             session.use_preface(built.preface);
+            session.found_apps = built.found_apps;
             session.logged_preface = logged_preface;
         }
     }
@@ -388,17 +389,22 @@ impl Engine {
             .unwrap_or_default()
     }
 
-    /// Picks the examples of the session again with what surrounds the caret in `desktop`, when its
-    /// text before the caret reached another step since the last pick (`Session::example_step_now`).
-    /// Returns whether the preface of the session changed.
-    pub(crate) fn pick_examples_again(&mut self, desktop: &dyn Desktop) -> bool {
-        let Some(session) = &self.session else {
+    /// Picks the examples and the other apps of the session again with what surrounds the caret in
+    /// `desktop`, when its text before the caret reached another step since the last pick
+    /// (`Session::example_step_now`) or names another app ([`Engine::names_another_app`]). Returns
+    /// whether the preface of the session changed.
+    pub(crate) fn pick_texts_again(&mut self, desktop: &dyn Desktop) -> bool {
+        let Some(session) = self.session.as_ref().filter(|session| !session.field.is_excluded) else {
             return false;
         };
-        if session.example_step_now() == session.example_step || session.field.is_excluded {
+        let cause = if session.example_step_now() != session.example_step {
+            PrefaceCause::ExampleStep
+        } else if self.names_another_app(session) {
+            PrefaceCause::RelatedApp
+        } else {
             return false;
-        }
-        self.renew_preface(desktop, PrefaceCause::ExampleStep)
+        };
+        self.renew_preface(desktop, cause)
     }
 
     /// Gives the session the preface that waits for the settle of the input, with new examples. The
@@ -491,7 +497,8 @@ impl Engine {
             typed,
         });
         let clipboard = recent_copy.map(|copied| copied.text);
-        let other_apps = self.other_apps(surroundings, now);
+        let context = topic_context(surroundings, session_text, prompt_screen.as_deref());
+        let other_apps = self.other_apps(surroundings, &context, now);
         let contents = self.suggestion_log.is_on().then(|| PrefaceContents {
             parts: prompt::part_texts(
                 &writer,
@@ -516,6 +523,26 @@ impl Engine {
         if self.screen_reads.text().is_some() {
             self.screen_reads.shown_above = screen_lines_above;
         }
-        BuiltPreface { preface, contents }
+        BuiltPreface {
+            preface,
+            contents,
+            found_apps: other_apps.found,
+        }
     }
+}
+
+/// Returns the text that tells what the user writes about: the text of the field of `surroundings`
+/// before the caret, the text of the session before the caret, and the lines of `screen`.
+fn topic_context(surroundings: &Surroundings, session_text: &str, screen: Option<&ScreenText>) -> String {
+    let field_text = surroundings
+        .field_text
+        .as_ref()
+        .map(|text| text.before_caret.as_str());
+    let lines = screen.iter().flat_map(|screen| &screen.lines);
+    field_text
+        .into_iter()
+        .chain([session_text])
+        .chain(lines.map(|line| line.text.as_str()))
+        .collect::<Vec<_>>()
+        .join("\n")
 }

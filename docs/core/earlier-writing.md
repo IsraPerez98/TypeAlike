@@ -42,7 +42,7 @@ The earlier writing of the user (`history` in `typealike_core`, the file in `typ
 
 - The examples are the texts of the same place that match the topic of the field: one on the CPU, two on a GPU.
 - A session picks its examples at its first key, often in an empty field, and again at the answer of its first screen read. When that answer brings few new words while the user types, the new examples wait for the next settle of the input (`docs/core/prompt.md`, "Screen reads").
-- When the input settles, the session picks its examples again with the text of the field. It does this when the text before the caret reaches 16 estimated tokens, about 8 words (`EXAMPLE_STEP_TOKENS`), and each time that text doubles (`Engine::pick_examples_again`).
+- When the input settles, the session picks its examples again with the text of the field. It does this when the text before the caret reaches 16 estimated tokens, about 8 words (`EXAMPLE_STEP_TOKENS`), and each time that text doubles (`Engine::pick_texts_again`). A new pick also comes when the typed text names another recent app (`docs/core/prompt.md`, "Screen of the previous app").
   - Thus the examples follow the topic of a long text that the user types in one session.
   - A new pick decodes the prompt again from the examples on. The doubling keeps these decodes rare: a text of 1000 tokens gets 6 picks.
   - When the new pick changes the prompt and TypeAlike prepares prompts before a key ("Prepare suggestions early" on, or a place with earlier writing), the settle prepares the new prompt. Thus the next key does not wait for that decode. This also applies after the session got its final screen text.
