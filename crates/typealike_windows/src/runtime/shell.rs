@@ -267,6 +267,15 @@ impl Shell for Win32Shell {
         crate::suggestion_log::passed_tab(ghost);
     }
 
+    #[cfg(feature = "suggestion-log")]
+    fn record_fact(
+        &mut self,
+        fact: &typealike_core::log_facts::LogFact,
+        event: Option<typealike_core::controller::SuggestionEnd>,
+    ) {
+        crate::suggestion_log::fact(fact, event);
+    }
+
     fn record_unanswered_screen_read(&mut self, source: ScreenSource) {
         tracing::warn!(?source, "a screen read got no answer in time");
     }

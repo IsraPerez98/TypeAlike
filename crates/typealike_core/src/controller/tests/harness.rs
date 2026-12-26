@@ -24,6 +24,7 @@ use crate::inference::{
 };
 use crate::key::{Disposition, Key, Press};
 use crate::localization::UiLanguage;
+use crate::log_facts::LogFact;
 use crate::release::{
     Build, BuildKind, DownloadSink, DownloadedRelease, ReleaseDownloadFailed, ReleaseFeed,
     ReleaseInstallFailed, ReleaseReadFailed, ReleaseSink, ReleaseTag, SelfUpdate,
@@ -39,6 +40,7 @@ use crate::spelling::{
     DictionaryEventSink, DictionaryHub, DictionaryRequest, DownloadableDictionary, OsDictionaries,
     SpellChecker,
 };
+use crate::suggestion_log::SuggestionLog;
 use crate::test_support::{self, FakeSpellChecker, completion, mail_history_app};
 
 /// The width of each character of a ghost text after the caret in the fake shell.
@@ -106,6 +108,9 @@ pub(super) struct FakeShell {
     pub(super) field_text_wakes: usize,
     /// How the shell reads the window of an app that does not have the focus.
     pub(super) app_window_read: AppWindowRead,
+    /// The facts for the suggestion log, each with its event. They are no calls, so that a test can
+    /// compare the calls with the log on and off.
+    pub(super) log_facts: Vec<(LogFact, Option<SuggestionEnd>)>,
 }
 
 impl Desktop for FakeShell {
@@ -204,6 +209,10 @@ impl Shell for FakeShell {
 
     fn record_passed_tab(&mut self, ghost: GhostAtKey) {
         self.calls.push(Call::PassedTab(ghost));
+    }
+
+    fn record_fact(&mut self, fact: &LogFact, event: Option<SuggestionEnd>) {
+        self.log_facts.push((fact.clone(), event));
     }
 
     fn record_unanswered_screen_read(&mut self, source: ScreenSource) {
@@ -492,6 +501,7 @@ fn default_startup() -> Startup {
         full_screen: FullScreenActivity::None,
         ui_language: UiLanguage::English,
         tray: TrayPlace::NotificationArea,
+        suggestion_log: SuggestionLog::Off,
     }
 }
 
@@ -537,6 +547,15 @@ impl Harness {
     pub(super) fn with_full_screen(settings: Settings, full_screen: FullScreenActivity) -> Self {
         let startup = Startup {
             full_screen,
+            ..default_startup()
+        };
+        Self::start(settings, startup, FakeServices::default())
+    }
+
+    /// Starts with a suggestion log, whose facts go to the `log_facts` of the shell.
+    pub(super) fn with_suggestion_log(settings: Settings, suggestion_log: SuggestionLog) -> Self {
+        let startup = Startup {
+            suggestion_log,
             ..default_startup()
         };
         Self::start(settings, startup, FakeServices::default())
@@ -641,6 +660,7 @@ impl Harness {
                 now: None,
                 field_text_wakes: 0,
                 app_window_read: AppWindowRead::Now(None),
+                log_facts: Vec::new(),
             },
             recorder,
             deliveries,

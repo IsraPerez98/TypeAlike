@@ -256,6 +256,7 @@ impl Engine {
         if let Some(session) = &mut self.session {
             session.has_untouched_request = true;
         }
+        self.offer_source = self.offer_source.next();
         self.offer = Offer::Growing {
             typed: String::new(),
             shown: String::new(),

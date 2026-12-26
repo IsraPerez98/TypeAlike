@@ -171,7 +171,11 @@ impl Engine {
         } else {
             NoGhostReason::NothingToShow
         };
+        let is_answered = result.is_ok();
         let reaction = self.answer_completion(result);
+        if is_answered {
+            self.follow_answer();
+        }
         if let (Offer::Fix(fix), Some(session)) = (&self.offer, &mut self.session)
             && !typed_after_word(&fix.typo).is_empty()
         {
@@ -595,6 +599,7 @@ impl Engine {
         }
         session.shown_suggestions.record(&session.text_before, &grown);
         *shown = grown;
+        self.follow_ghost_text();
         true
     }
 
@@ -632,6 +637,7 @@ impl Engine {
     }
 
     pub(super) fn show(&mut self, suggestion: String) -> Reaction {
+        self.offer_source = self.offer_source.next();
         self.offer = Offer::Shown(suggestion.clone());
         Reaction::Show(suggestion)
     }

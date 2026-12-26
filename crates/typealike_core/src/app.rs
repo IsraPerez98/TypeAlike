@@ -32,6 +32,7 @@ use crate::history::HistoryEntry;
 use crate::inference::{Completion, InferenceError, InferenceRequest};
 use crate::key::{Key, Press};
 use crate::localization::Translations;
+use crate::log_facts::LogFact;
 use crate::ocr_warm_up::OcrWarmUp;
 use crate::place;
 use crate::screen::{self, LineScope};
@@ -40,6 +41,7 @@ use crate::settings::{
     ScreenTextSettings, Settings, SuggestionDisplay, SuggestionPlaces,
 };
 use crate::spelling::SpellChecker;
+use crate::suggestion_log::SuggestionLog;
 
 /// The time without keys and clicks after which the caret is where the user types next. A short
 /// stop on the way to another field must not start the model.
@@ -1090,6 +1092,22 @@ impl App {
     /// that shows its text only on the screen, once.
     pub fn take_input_line_outcome(&mut self) -> Option<InputLineOutcome> {
         self.engine.take_input_line_outcome()
+    }
+
+    /// Collects the facts for the suggestion log from now on when `suggestion_log` is on.
+    pub fn use_suggestion_log(&mut self, suggestion_log: SuggestionLog) {
+        self.engine.use_suggestion_log(suggestion_log);
+    }
+
+    /// Returns the facts for the suggestion log since the last call. It has none while the log is
+    /// off.
+    pub fn take_log_facts(&mut self) -> Vec<LogFact> {
+        self.engine.take_log_facts()
+    }
+
+    /// Notes that the ghost text of the suggestion is on the screen, for the suggestion log.
+    pub fn note_visible_suggestion(&mut self) {
+        self.engine.note_visible_suggestion();
     }
 
     /// Handles `text`, the text that the completion of the last [`Reaction::Request`] added so far.

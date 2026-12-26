@@ -90,6 +90,7 @@ pub(crate) fn run(settings: Settings, services: Services) -> Result<(), RunError
         full_screen: full_screen::read(main_thread),
         ui_language: ui_language(),
         tray: TrayPlace::MenuBar,
+        suggestion_log: typealike_core::SuggestionLog::of_run(),
     };
     tracing::info!(energy_saver = ?startup.energy_saver, "read Low Power Mode");
     tracing::info!(game = ?startup.game, full_screen = ?startup.full_screen, "read the app in front at the start");
@@ -756,6 +757,15 @@ impl Shell for AppKitShell {
     #[cfg(feature = "suggestion-log")]
     fn record_passed_tab(&mut self, ghost: typealike_core::controller::GhostAtKey) {
         self.records.passed_tab(ghost);
+    }
+
+    #[cfg(feature = "suggestion-log")]
+    fn record_fact(
+        &mut self,
+        fact: &typealike_core::log_facts::LogFact,
+        event: Option<typealike_core::controller::SuggestionEnd>,
+    ) {
+        self.records.fact(fact, event);
     }
 
     fn record_unanswered_screen_read(&mut self, source: ScreenSource) {

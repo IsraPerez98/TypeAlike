@@ -217,6 +217,7 @@ impl Controller {
             build,
         } = services;
         let mut app = App::new();
+        app.use_suggestion_log(startup.suggestion_log);
         app.use_settings(&settings);
         app.use_energy_saver(startup.energy_saver);
         app.use_game(startup.game);
@@ -396,6 +397,7 @@ impl Controller {
     /// waits for the input to settle again, and the idle timeout of the Energy saving pane starts
     /// again.
     pub fn on_input(&mut self, shell: &mut dyn Shell) {
+        self.record_facts(None, shell);
         self.app.on_input();
         shell.start_timer(Timer::InputSettle, INPUT_SETTLE_DELAY);
         if let Some(timeout) = self.energy_saving.settings().idle_timeout.duration() {
@@ -436,7 +438,16 @@ impl Controller {
             .start_session_screen_read(&*shell)
             .or_else(|| self.app.start_terminal_search(&*shell));
         self.do_settled_work(read, shell);
+        self.record_facts(Some(SuggestionEnd::Key(key)), shell);
         disposition
+    }
+
+    /// Gives the shell the facts for the suggestion log that core collected during `event`, or
+    /// `None` for an event that the shell need not know.
+    fn record_facts(&mut self, event: Option<SuggestionEnd>, shell: &mut dyn Shell) {
+        for fact in self.app.take_log_facts() {
+            shell.record_fact(&fact, event);
+        }
     }
 
     /// Handles a move of the focus that no key and no click caused, for example when the window
@@ -461,6 +472,7 @@ impl Controller {
         self.apply(reaction, shell);
         shell.hide_badge();
         self.note_suggestion_end(had_offer, end);
+        self.record_facts(Some(end), shell);
     }
 
     /// Notes `end` as the event that ended the suggestion of the newest request, when the
@@ -512,6 +524,7 @@ impl Controller {
             Timer::ScreenReadDeadline => self.on_screen_read_deadline(shell),
         }
         self.note_suggestion_end(had_offer, SuggestionEnd::Timer(timer));
+        self.record_facts(Some(SuggestionEnd::Timer(timer)), shell);
     }
 
     /// Ends the read of the screen, the look at the cursor and the read of the window of another
@@ -933,6 +946,7 @@ impl Controller {
 
     /// Handles the answer of a service.
     pub fn on_delivery(&mut self, delivery: Delivery, shell: &mut dyn Shell) {
+        let event = SuggestionEnd::of_delivery(&delivery);
         match delivery {
             Delivery::Hub(event) => self.on_hub_event(event, shell),
             Delivery::Dictionary(event) => self.on_dictionary_event(event, shell),
@@ -962,6 +976,7 @@ impl Controller {
                 }
             }
         }
+        self.record_facts(event, shell);
     }
 
     fn refresh_focus(&mut self, shell: &mut dyn Shell) {
@@ -1604,6 +1619,7 @@ impl Controller {
         let is_suggestion_shown = ghost.is_some() && shell.is_ghost_shown();
         self.has_drawn_running_part |= is_suggestion_shown && self.app.shows_running_part();
         if is_suggestion_shown {
+            self.app.note_visible_suggestion();
             self.add_suggested_place();
         } else {
             self.add_off_by_default_app();

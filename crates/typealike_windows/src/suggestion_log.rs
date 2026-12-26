@@ -8,6 +8,7 @@ use typealike_core::SUGGESTION_LOG_TARGET;
 use typealike_core::controller::{Ghost, GhostAtKey, GhostView, SuggestionEnd};
 use typealike_core::desktop::{ScreenRead, ScreenSource};
 use typealike_core::engine::{HidingRule, NoGhostReason};
+use typealike_core::log_facts::{LogFact, SuggestionOutcome};
 
 /// Writes the lines of the screen read `answer` from `source`, which waited `waited` in the queue
 /// of the reader and then took `duration`, and the count of the blocks that its look at the cursor
@@ -101,6 +102,30 @@ pub(crate) fn no_ghost(reason: NoGhostReason, ended_by: Option<SuggestionEnd>) {
         ?reason,
         ended_by = ended_by.map(tracing::field::debug),
         "drew no ghost text"
+    );
+}
+
+/// Writes a `fact` that core found during `event`.
+pub(crate) fn fact(fact: &LogFact, event: Option<SuggestionEnd>) {
+    match fact {
+        LogFact::SuggestionOutcome(outcome) => suggestion_outcome(*outcome, event),
+    }
+}
+
+/// Writes what became of a suggestion, and the event that ended it (`ended_by`), when core knows it.
+fn suggestion_outcome(outcome: SuggestionOutcome, ended_by: Option<SuggestionEnd>) {
+    tracing::info!(
+        target: SUGGESTION_LOG_TARGET,
+        kind = ?outcome.kind,
+        first_word = ?outcome.first_word,
+        suggested_chars = outcome.suggested_chars,
+        early_chars = outcome.early_chars,
+        typed_chars = outcome.typed_chars,
+        accepted_chars = outcome.accepted_chars,
+        was_visible = outcome.was_visible,
+        is_answered = outcome.is_answered,
+        ended_by = ended_by.map(tracing::field::debug),
+        "suggestion ended"
     );
 }
 

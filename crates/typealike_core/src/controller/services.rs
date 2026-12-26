@@ -16,6 +16,7 @@ use crate::settings_window::about::Library;
 use crate::settings_window::languages::LanguageChoice;
 use crate::setup::TrayPlace;
 use crate::spelling::{DictionaryEvent, DictionaryHub, OsDictionaries};
+use crate::suggestion_log::SuggestionLog;
 
 /// Who picks the backend that runs each model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +48,9 @@ pub struct Startup {
     pub ui_language: UiLanguage,
     /// Where the platform shows the icon of TypeAlike, which the setup tells the user.
     pub tray: TrayPlace,
+    /// Whether the controller collects the facts of the suggestion log
+    /// ([`Shell::record_fact`](super::Shell::record_fact)).
+    pub suggestion_log: SuggestionLog,
 }
 
 /// The answer of a service, or a turn that the controller asked for. The platform gives it back to

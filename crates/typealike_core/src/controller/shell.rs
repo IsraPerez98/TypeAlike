@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use super::{Ghost, GhostView};
+use super::{Delivery, Ghost, GhostView};
 use crate::app::{BadgeView, TrayView};
 use crate::desktop::{
     AfterCaret, AppWindow, Desktop, Permission, ScreenPixels, ScreenReadId, ScreenRect, ScreenSource,
@@ -10,6 +10,7 @@ use crate::desktop::{
 };
 use crate::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use crate::key::Key;
+use crate::log_facts::LogFact;
 use crate::settings::ClipboardAccess;
 use crate::settings_window::view::SettingsView;
 use crate::setup::SetupView;
@@ -48,8 +49,8 @@ pub enum Timer {
     ScreenReadDeadline,
 }
 
-/// The event that ended a suggestion before the answer of its completion came, for the reason
-/// [`NoGhostReason::SuggestionEnded`].
+/// The event that ended a suggestion, for the reason [`NoGhostReason::SuggestionEnded`] and for the
+/// facts of the suggestion log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionEnd {
     /// A key, such as Enter, Escape or a key that ends the session.
@@ -62,6 +63,30 @@ pub enum SuggestionEnd {
     ContextLost,
     /// A timer that ran out, such as the idle timeout.
     Timer(Timer),
+    /// An event of the completion of the suggestion itself, which asked again or took its text
+    /// back.
+    Completion,
+    /// The answer of a read of the screen, which changed the prompt.
+    ScreenText,
+}
+
+impl SuggestionEnd {
+    /// The event of `delivery`, when it can end a suggestion.
+    pub(super) fn of_delivery(delivery: &Delivery) -> Option<Self> {
+        match delivery {
+            Delivery::Suggestion(_) => Some(Self::Completion),
+            Delivery::Screen(_) | Delivery::CursorLook { .. } => Some(Self::ScreenText),
+            Delivery::Hub(_)
+            | Delivery::Dictionary(_)
+            | Delivery::SuggestionModel(_)
+            | Delivery::Recommendation(_)
+            | Delivery::OcrWarmUpEnded
+            | Delivery::Release(_)
+            | Delivery::ReleaseDownload(_)
+            | Delivery::History(_)
+            | Delivery::GuessTurn => None,
+        }
+    }
 }
 
 /// Whether another window or app has the focus since the shell looked last.
@@ -194,6 +219,12 @@ pub trait Shell: Desktop {
     /// that a Tab that took no suggestion has a known state. The default does nothing, for a shell
     /// without a suggestion log.
     fn record_passed_tab(&mut self, _ghost: GhostAtKey) {}
+
+    /// Notes a `fact` that only the suggestion log needs. `event` is what the controller handled
+    /// when the fact came, or `None` for another event, such as a change of a setting. The
+    /// controller collects the facts only with [`Startup::suggestion_log`](super::Startup). The
+    /// default does nothing, for a shell without a suggestion log.
+    fn record_fact(&mut self, _fact: &LogFact, _event: Option<SuggestionEnd>) {}
 
     /// Notes that a read of the screen from `source` got no answer in time, so that the controller
     /// ended it. The default does nothing, for a shell without a log.

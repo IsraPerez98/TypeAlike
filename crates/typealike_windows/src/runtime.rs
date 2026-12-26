@@ -215,6 +215,7 @@ fn read_startup(front_app_watch: Option<&FrontAppWatch>) -> Startup {
         full_screen: front_app.full_screen,
         ui_language: ui_language(),
         tray: TrayPlace::NotificationArea,
+        suggestion_log: typealike_core::SuggestionLog::of_run(),
     }
 }
 

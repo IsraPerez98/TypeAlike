@@ -5,6 +5,7 @@ mod cursor_anchor;
 mod drawn_terminal;
 mod earlier_writing;
 mod ended_session;
+mod followed_suggestion;
 mod new_line;
 mod offer;
 mod preface;
@@ -25,15 +26,18 @@ use crate::excerpt::{icons_as_spaces, plain_spaces, without_zero_width_spaces};
 use crate::history::{HistoryEntry, HistoryTables};
 use crate::inference::{SentenceEnd, TokenCount, TypoCheck};
 use crate::key::{Key, Press};
+use crate::log_facts::LogFact;
 use crate::prompt::NotesOrigin;
 use crate::settings::{
     ClipboardAccess, PersonalizationSettings, ScreenTextApp, ScreenTextSettings, Settings, SuggestionLength,
     SuggestionPlaces, TextLimits, TypoFix, WriterName, WriterNotes,
 };
+use crate::suggestion_log::SuggestionLog;
 
 use cursor_anchor::CursorCells;
 use earlier_writing::needs_new_tables;
 use ended_session::KeyEndedSession;
+use followed_suggestion::FollowedSuggestion;
 use offer::Offer;
 use preface::ScreenReads;
 use previous_app::AppScreens;
@@ -56,6 +60,16 @@ enum InputPace {
     Settled,
 }
 
+/// The number of the request, the phrase or the earlier suggestion that an offer comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+struct OfferSource(u64);
+
+impl OfferSource {
+    fn next(self) -> Self {
+        Self(self.0.wrapping_add(1))
+    }
+}
+
 /// Tracks the text at the caret and the model's suggestion for it.
 pub(crate) struct Engine {
     session: Option<Session>,
@@ -63,6 +77,8 @@ pub(crate) struct Engine {
     /// to keep its text.
     key_ended_session: Option<KeyEndedSession>,
     offer: Offer,
+    /// Where the newest offer comes from.
+    offer_source: OfferSource,
     unanswered_requests: usize,
     writer_notes: WriterNotes,
     /// Where `writer_notes` come from, which the engine finds when the notes change.
@@ -129,6 +145,12 @@ pub(crate) struct Engine {
     no_ghost_reason: Option<NoGhostReason>,
     /// What the newest read of the screen gave the session from its input line.
     input_line_outcome: Option<InputLineOutcome>,
+    /// Whether the engine collects the facts for the suggestion log.
+    suggestion_log: SuggestionLog,
+    /// The facts for the suggestion log that the shell did not get yet.
+    log_facts: Vec<LogFact>,
+    /// The suggestion of a completion that did not end yet, while the suggestion log is on.
+    followed_suggestion: Option<FollowedSuggestion>,
 }
 
 impl Default for Engine {
@@ -139,6 +161,7 @@ impl Default for Engine {
             session: None,
             key_ended_session: None,
             offer: Offer::default(),
+            offer_source: OfferSource::default(),
             unanswered_requests: 0,
             writer_notes: WriterNotes(String::new()),
             notes_origin: NotesOrigin::Own,
@@ -174,6 +197,9 @@ impl Default for Engine {
             hiding_rule: None,
             no_ghost_reason: None,
             input_line_outcome: None,
+            suggestion_log: SuggestionLog::Off,
+            log_facts: Vec::new(),
+            followed_suggestion: None,
         };
         engine.use_settings(&settings);
         engine
@@ -421,6 +447,7 @@ impl Engine {
             self.offer = Offer::Fix(kept);
             return self.offer.reaction();
         }
+        self.follow_typed(character);
         let rest = match self.offer.shown().strip_prefix(character) {
             Some(rest) if !rest.is_empty() => rest.to_owned(),
             _ if self.keeps_completion_after(character) => String::new(),
@@ -442,6 +469,7 @@ impl Engine {
         let (part, rest) = split_next_part(&suggestion);
         session.append_text(part);
         session.has_accepted = true;
+        self.follow_accepted(part);
         self.offer.take(part, rest);
         Reaction::Accept {
             text: part.to_owned(),
@@ -462,6 +490,7 @@ impl Engine {
         };
         session.replace_end(&fix.typo, &fix.word);
         session.has_accepted = true;
+        self.follow_accepted_fix(&fix);
         self.offer.take(&fix.word, &fix.rest);
         Reaction::Replace {
             deleted: fix.typo.chars().count(),

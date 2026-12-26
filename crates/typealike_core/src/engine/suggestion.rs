@@ -641,7 +641,7 @@ fn word_spans(text: &str) -> impl DoubleEndedIterator<Item = (usize, usize)> {
     spans.into_iter()
 }
 
-fn is_word_character(character: char) -> bool {
+pub(super) fn is_word_character(character: char) -> bool {
     character.is_alphanumeric() || is_apostrophe(character)
 }
 

@@ -10,6 +10,7 @@ use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView, Suggest
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
 use typealike_core::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use typealike_core::inference::InferenceEvent;
+use typealike_core::log_facts::{LogFact, SuggestionOutcome};
 use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
 use crate::accessibility::{ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, copy_string, frame};
@@ -313,6 +314,32 @@ impl ShellRecords {
         );
     }
 
+    /// Writes a `fact` that core found during `event`.
+    pub(crate) fn fact(&self, fact: &LogFact, event: Option<SuggestionEnd>) {
+        match fact {
+            LogFact::SuggestionOutcome(outcome) => self.suggestion_outcome(*outcome, event),
+        }
+    }
+
+    /// Writes what became of the suggestion of the newest completion with text, and the event that
+    /// ended it (`ended_by`), when core knows it.
+    fn suggestion_outcome(&self, outcome: SuggestionOutcome, ended_by: Option<SuggestionEnd>) {
+        tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            parent: &self.completion,
+            kind = ?outcome.kind,
+            first_word = ?outcome.first_word,
+            suggested_chars = outcome.suggested_chars,
+            early_chars = outcome.early_chars,
+            typed_chars = outcome.typed_chars,
+            accepted_chars = outcome.accepted_chars,
+            was_visible = outcome.was_visible,
+            is_answered = outcome.is_answered,
+            ended_by = ended_by.map(tracing::field::debug),
+            "suggestion ended"
+        );
+    }
+
     /// Writes the `text` that Tab types in place of the `deleted` characters before the caret.
     pub(crate) fn tab(&self, deleted: usize, text: &str) {
         tracing::info!(
@@ -326,10 +353,17 @@ impl ShellRecords {
 }
 
 #[cfg(test)]
+mod written_records;
+
+#[cfg(test)]
 mod tests {
     use typealike_core::controller::GhostPlacement;
     use typealike_core::desktop::{CursorLook, ScreenRect};
     use typealike_core::inference::{Completion, InferenceError, LogProbability, TokenCount};
+    use typealike_core::key::Key;
+    use typealike_core::log_facts::{FirstWord, SuggestionKind};
+
+    use super::written_records::written_by;
 
     use super::*;
 
@@ -423,6 +457,38 @@ mod tests {
         records.redrawn_ghost(&view, Drawn::Overlay);
 
         assert!(records.key_down.is_some());
+    }
+
+    #[test]
+    fn end_of_a_suggestion_writes_its_counts_and_its_event_under_the_span_of_its_completion() {
+        let outcome = SuggestionOutcome {
+            kind: SuggestionKind::Text,
+            first_word: FirstWord::Right,
+            suggested_chars: 11,
+            early_chars: 0,
+            typed_chars: 6,
+            accepted_chars: 3,
+            was_visible: true,
+            is_answered: true,
+        };
+
+        let written = written_by(|| {
+            let mut records = ShellRecords::default();
+            let answer = Delivery::Suggestion(completed("est regards"));
+            records.note_delivery(&answer, tracing::info_span!("completion"));
+            records.fact(
+                &LogFact::SuggestionOutcome(outcome),
+                Some(SuggestionEnd::Key(Key::Escape)),
+            );
+        });
+
+        assert_eq!(
+            written,
+            [
+                "completion: suggestion ended kind=Text first_word=Right suggested_chars=11 early_chars=0 \
+                 typed_chars=6 accepted_chars=3 was_visible=true is_answered=true ended_by=Key(Escape)"
+            ]
+        );
     }
 
     #[test]
