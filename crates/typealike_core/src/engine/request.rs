@@ -13,6 +13,7 @@ use crate::place::Place;
 use crate::prompt;
 
 use super::offer::{KnownWord, Offer};
+use super::preface_facts::LoggedRequest;
 use super::session::Session;
 use super::spelling::{DictionaryFix, accent_fix, accent_fix_asks_new_guesses};
 use super::suggestion::through_finished_word;
@@ -257,10 +258,12 @@ impl Engine {
             session.has_untouched_request = true;
         }
         self.offer_source = self.offer_source.next();
-        self.requested_preface = self
-            .session
-            .as_ref()
-            .and_then(|session| session.logged_preface.clone());
+        self.logged_request = self.session.as_ref().and_then(|session| {
+            Some(LoggedRequest {
+                preface: session.logged_preface.clone()?,
+                text_before: session.text_before.clone(),
+            })
+        });
         self.offer = Offer::Growing {
             typed: String::new(),
             shown: String::new(),

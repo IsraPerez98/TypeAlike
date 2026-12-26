@@ -163,8 +163,9 @@ impl Engine {
             self.no_ghost_reason = Some(NoGhostReason::NewerRequest);
             return self.offer.reaction();
         }
-        if result.is_ok() {
+        if let Ok(completion) = &result {
             self.note_checked_word();
+            self.note_copy(completion);
         }
         let reason_if_hidden = if matches!(self.offer, Offer::Idle) {
             NoGhostReason::SuggestionEnded

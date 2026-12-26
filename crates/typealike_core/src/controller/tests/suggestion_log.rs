@@ -113,20 +113,22 @@ impl Script {
     }
 }
 
-/// The number of the facts of the prefaces and of the outcomes that the shell of `harness` got.
-fn fact_counts(harness: &Harness) -> (usize, usize) {
-    let count = |is_counted: fn(&LogFact) -> bool| {
+/// The number of the facts of the prefaces, of the copies and of the outcomes that the shell of
+/// `harness` got.
+fn fact_counts(harness: &Harness) -> [usize; 3] {
+    let is_counted: [fn(&LogFact) -> bool; 3] = [
+        |fact| matches!(fact, LogFact::NewPreface(_)),
+        |fact| matches!(fact, LogFact::SuggestionCopy(_)),
+        |fact| matches!(fact, LogFact::SuggestionOutcome(_)),
+    ];
+    is_counted.map(|is_counted| {
         harness
             .shell
             .log_facts
             .iter()
             .filter(|(fact, _)| is_counted(fact))
             .count()
-    };
-    (
-        count(|fact| matches!(fact, LogFact::NewPreface(_))),
-        count(|fact| matches!(fact, LogFact::SuggestionOutcome(_))),
-    )
+    })
 }
 
 #[test]
@@ -141,5 +143,8 @@ fn suggestion_log_changes_no_request_and_no_call() {
         (logging.requests(), logging.take_calls()),
         (silent.requests(), silent.take_calls())
     );
-    assert_eq!((fact_counts(&logging), silent.shell.log_facts.len()), ((4, 3), 0));
+    assert_eq!(
+        (fact_counts(&logging), silent.shell.log_facts.len()),
+        ([4, 1, 3], 0)
+    );
 }

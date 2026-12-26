@@ -624,7 +624,7 @@ pub(super) fn words(text: &str) -> impl DoubleEndedIterator<Item = String> + '_ 
 
 /// Returns the start and the end of each word of `text`, as byte indices: its runs of letters,
 /// digits and apostrophes.
-fn word_spans(text: &str) -> impl DoubleEndedIterator<Item = (usize, usize)> {
+pub(super) fn word_spans(text: &str) -> impl DoubleEndedIterator<Item = (usize, usize)> {
     let mut spans = Vec::new();
     let mut word_start = None;
     for (index, character) in text.char_indices() {

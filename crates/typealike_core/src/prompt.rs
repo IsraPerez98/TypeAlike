@@ -54,7 +54,6 @@ const LAST_LINE_LABEL: &str = "The last line above the field on my screen:";
 const AFTER_CARET_LABEL: &str = "The text that comes right after the part that I am typing now:";
 /// Each fixed label of the prompt, in the order of the prompt: the labels of the parts of the
 /// preface, then the [`TEXT_HEADING`]. Each one starts a frame line ([`Preface::frame_lines`]).
-#[cfg(test)]
 pub(crate) const LABELS: [&str; 11] = [
     NOTES_LABEL,
     PLACE_LABEL,
@@ -353,6 +352,11 @@ pub(crate) fn part_texts(
         .chain(later_parts)
         .filter_map(|(part, text)| Some((part, text.filter(|text| !text.is_empty())?)))
         .collect()
+}
+
+/// Returns the window title of `surroundings` as the place line shows it, if any.
+pub(crate) fn shown_title(surroundings: &Surroundings) -> Option<String> {
+    budgeted_line(surroundings.window_title.as_deref(), WINDOW_TITLE_TOKENS)
 }
 
 /// The parts of a preface after their cut to the budget, before their layout.
@@ -679,7 +683,7 @@ pub(crate) fn prompt(preface: &str, text_before: &str) -> Prompt {
 /// without the app. The first label of the field names it, and its other labels give a hint.
 fn place_line(surroundings: &Surroundings) -> Option<String> {
     let app = budgeted_line(surroundings.app_name.as_deref(), PREFACE_TOKENS);
-    let title = budgeted_line(surroundings.window_title.as_deref(), WINDOW_TITLE_TOKENS);
+    let title = shown_title(surroundings);
     let names_app = matches!((&app, &title), (Some(app), Some(title))
         if title.to_lowercase().contains(&app.to_lowercase()));
     let mut labels = place::field_labels(surroundings).into_iter();

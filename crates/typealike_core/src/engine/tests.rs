@@ -3,6 +3,7 @@
 mod accept;
 mod autocorrect;
 mod completion;
+mod copied_run;
 mod dictionary_fix;
 mod earlier_writing;
 mod field_pause;

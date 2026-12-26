@@ -500,6 +500,7 @@ impl Engine {
                 screen_part,
                 &other_apps.screens,
             ),
+            window_title: prompt::shown_title(surroundings),
             other_apps: other_apps.facts,
             examples: example_facts,
             screen: self.screen_reads.answered_read(),

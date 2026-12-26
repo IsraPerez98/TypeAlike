@@ -27,7 +27,7 @@ fn take_outcomes(harness: &mut Harness) -> Vec<(SuggestionOutcome, Option<Sugges
         .drain(..)
         .filter_map(|(fact, event)| match fact {
             LogFact::SuggestionOutcome(outcome) => Some((outcome, event)),
-            LogFact::NewPreface(_) => None,
+            _ => None,
         })
         .collect()
 }

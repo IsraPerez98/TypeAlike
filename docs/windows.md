@@ -305,6 +305,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - `hid the suggestion`: the rule of core that hid the suggestion of the newest completion (`rule`, `HidingRule` in `docs/core/suggestions.md`).
   - `drew no ghost text`: the reason of core why the answer of a completion with text shows no ghost text, when no rule hid it (`reason`, `NoGhostReason` in `docs/core/suggestions.md`). As the other ghost records of Windows, it names no completion. With `SuggestionEnded`, `ended_by` is the event that ended the suggestion, when core knows it (`SuggestionEnd`).
   - `suggestion ended`: what became of a suggestion that had a ghost text, with the fields of macOS (`docs/macos.md`, "Suggestion log"). As the other ghost records of Windows, it names no completion.
+  - `copied from the prompt`: which parts of its prompt a completion copied, with the fields of macOS (`docs/macos.md`, "Suggestion log"). It names no completion.
   - `built a preface`: what a new preface of a session is made of, with the fields of macOS (`docs/macos.md`, "Suggestion log").
   - `resource usage`: the resources of the process when TypeAlike starts, then each minute (`RECORD_INTERVAL`, a window timer), and after each model load. It holds numbers only.
     - `private_mb` is the memory that only the process uses, which Task Manager shows. `working_set_mb` and `peak_working_set_mb` are the working set and its highest value since the start (`GetProcessMemoryInfo`). A megabyte has 1024 × 1024 bytes.

@@ -8,7 +8,7 @@ use typealike_core::SUGGESTION_LOG_TARGET;
 use typealike_core::controller::{Ghost, GhostAtKey, GhostView, SuggestionEnd};
 use typealike_core::desktop::{ScreenRead, ScreenSource};
 use typealike_core::engine::{HidingRule, NoGhostReason};
-use typealike_core::log_facts::{LogFact, NewPreface, PromptPart, SuggestionOutcome};
+use typealike_core::log_facts::{LogFact, NewPreface, PromptPart, SuggestionCopy, SuggestionOutcome};
 
 /// Writes the lines of the screen read `answer` from `source`, which waited `waited` in the queue
 /// of the reader and then took `duration`, and the count of the blocks that its look at the cursor
@@ -109,6 +109,7 @@ pub(crate) fn no_ghost(reason: NoGhostReason, ended_by: Option<SuggestionEnd>) {
 pub(crate) fn fact(fact: &LogFact, event: Option<SuggestionEnd>) {
     match fact {
         LogFact::NewPreface(preface) => new_preface(preface, event),
+        LogFact::SuggestionCopy(copy) => suggestion_copy(copy),
         LogFact::SuggestionOutcome(outcome) => suggestion_outcome(*outcome, event),
     }
 }
@@ -137,6 +138,20 @@ fn new_preface(preface: &NewPreface, during: Option<SuggestionEnd>) {
         screen_read = preface.screen_read.map(tracing::field::debug),
         screen_age_s = preface.screen_age.map(|age| age.as_secs()),
         "built a preface"
+    );
+}
+
+/// Writes which parts of its prompt a completion copied. It holds no text.
+fn suggestion_copy(copy: &SuggestionCopy) {
+    tracing::info!(
+        target: SUGGESTION_LOG_TARGET,
+        preface = copy.preface.0,
+        suggested_words = copy.suggested_words,
+        run_words = copy.run.as_ref().map(|run| run.words),
+        run_chars = copy.run.as_ref().map(|run| run.chars),
+        run_parts = copy.run.as_ref().map(|run| tracing::field::debug(&run.parts)),
+        whole_copies = ?copy.whole_copies,
+        "copied from the prompt"
     );
 }
 

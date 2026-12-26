@@ -35,7 +35,7 @@ fn take_prefaces(engine: &mut Engine) -> Vec<NewPreface> {
         .into_iter()
         .filter_map(|fact| match fact {
             LogFact::NewPreface(preface) => Some(preface),
-            LogFact::SuggestionOutcome(_) => None,
+            _ => None,
         })
         .collect()
 }
@@ -362,7 +362,7 @@ fn outcome_of_a_suggestion_names_the_preface_of_its_request() {
         .into_iter()
         .filter_map(|fact| match fact {
             LogFact::SuggestionOutcome(outcome) => Some(outcome.preface),
-            LogFact::NewPreface(_) => None,
+            _ => None,
         })
         .collect::<Vec<_>>();
     assert_eq!(prefaces, [Some(PrefaceNumber(2))]);

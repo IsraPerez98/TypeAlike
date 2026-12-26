@@ -1,5 +1,5 @@
-//! The facts that only the suggestion log needs: what the prompts were made of, and what became of
-//! each suggestion. Core collects them only while the log is on, and gives them to the shell, which
+//! The facts that only the suggestion log needs: what the prompts were made of, what the suggestions
+//! copied from them, and what became of each suggestion. Core collects them only while the log is on, and gives them to the shell, which
 //! writes their records. No fact changes a suggestion or a prompt.
 
 use std::time::Duration;
@@ -12,6 +12,8 @@ use crate::inference::TokenCount;
 pub enum LogFact {
     /// The engine built a new preface for a session.
     NewPreface(NewPreface),
+    /// The suggestion of a completion has words of its prompt.
+    SuggestionCopy(SuggestionCopy),
     /// A suggestion ended.
     SuggestionOutcome(SuggestionOutcome),
 }
@@ -79,17 +81,21 @@ pub enum PrefaceState {
     WaitsForSettle,
 }
 
-/// A part of the preface of a prompt.
+/// A part of a prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptPart {
     /// The fixed sentences at the start.
     Frame,
+    /// The label of a part, or of a value of the place line. Only the facts of copies name it.
+    Label,
     /// The notes of the writer.
     Notes,
     /// The name of the writer.
     WriterName,
     /// The place line: the format, the app, the window title and the labels of the field.
     Place,
+    /// The window title in the place line. Only the facts of copies name it.
+    WindowTitle,
     /// The screen of another app that the user used in the last minutes. The first one of a prompt
     /// is 1, the newest.
     OtherApp(usize),
@@ -105,6 +111,34 @@ pub enum PromptPart {
     LastLineAbove,
     /// The text after the caret.
     AfterCaret,
+    /// The text before the caret, which comes after the preface. Only the facts of copies name it.
+    TextBeforeCaret,
+}
+
+/// The words of a prompt that the suggestion of a completion has, without the words. The fact makes
+/// no judgement, because a copy can be right, as the name of a contact on the screen.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestionCopy {
+    /// The preface in the prompt of the completion.
+    pub preface: PrefaceNumber,
+    /// The words of the whole suggestion, with the word that it finishes.
+    pub suggested_words: usize,
+    /// The longest run of at least 3 words that the prompt also has.
+    pub run: Option<CopiedRun>,
+    /// The parts that the suggestion has as a whole, however short: the writer name, the window
+    /// title, or the label of a value of the place line with its colon.
+    pub whole_copies: Vec<PromptPart>,
+}
+
+/// A run of words of a suggestion that the prompt also has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopiedRun {
+    /// The number of its words.
+    pub words: usize,
+    /// The characters from its first to its last word in the suggestion.
+    pub chars: usize,
+    /// Each part of the prompt that has the run.
+    pub parts: Vec<PromptPart>,
 }
 
 /// The screen of another app in a preface, without its text and the name of the app.

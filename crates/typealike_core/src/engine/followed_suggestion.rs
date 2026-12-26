@@ -124,7 +124,7 @@ impl Engine {
     fn follow_new(&mut self, kind: SuggestionKind, text: String, early_chars: usize) {
         self.followed_suggestion = Some(FollowedSuggestion {
             source: self.offer_source,
-            preface: self.requested_preface.as_ref().map(|preface| preface.number),
+            preface: self.logged_request.as_ref().map(|request| request.preface.number),
             kind,
             text,
             early_chars,

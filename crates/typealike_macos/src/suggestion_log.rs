@@ -10,7 +10,7 @@ use typealike_core::controller::{Delivery, Ghost, GhostAtKey, GhostView, Suggest
 use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundings};
 use typealike_core::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use typealike_core::inference::InferenceEvent;
-use typealike_core::log_facts::{LogFact, NewPreface, PromptPart, SuggestionOutcome};
+use typealike_core::log_facts::{LogFact, NewPreface, PromptPart, SuggestionCopy, SuggestionOutcome};
 use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
 use crate::accessibility::{ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, copy_string, frame};
@@ -345,8 +345,24 @@ impl ShellRecords {
     pub(crate) fn fact(&self, fact: &LogFact, event: Option<SuggestionEnd>) {
         match fact {
             LogFact::NewPreface(preface) => new_preface(preface, event),
+            LogFact::SuggestionCopy(copy) => self.suggestion_copy(copy),
             LogFact::SuggestionOutcome(outcome) => self.suggestion_outcome(*outcome, event),
         }
+    }
+
+    /// Writes which parts of the prompt the newest completion with text copied. It holds no text.
+    fn suggestion_copy(&self, copy: &SuggestionCopy) {
+        tracing::info!(
+            target: SUGGESTION_LOG_TARGET,
+            parent: &self.completion,
+            preface = copy.preface.0,
+            suggested_words = copy.suggested_words,
+            run_words = copy.run.as_ref().map(|run| run.words),
+            run_chars = copy.run.as_ref().map(|run| run.chars),
+            run_parts = copy.run.as_ref().map(|run| tracing::field::debug(&run.parts)),
+            whole_copies = ?copy.whole_copies,
+            "copied from the prompt"
+        );
     }
 
     /// Writes what became of the suggestion of the newest completion with text, and the event that
@@ -391,8 +407,8 @@ mod tests {
     use typealike_core::inference::{Completion, InferenceError, LogProbability, TokenCount};
     use typealike_core::key::Key;
     use typealike_core::log_facts::{
-        ExampleFact, ExampleRule, FirstWord, OtherAppFact, PrefaceCause, PrefaceNumber, PrefaceState,
-        SuggestionKind,
+        CopiedRun, ExampleFact, ExampleRule, FirstWord, OtherAppFact, PrefaceCause, PrefaceNumber,
+        PrefaceState, SuggestionKind,
     };
 
     use super::written_records::written_by;
@@ -564,6 +580,36 @@ mod tests {
                  tokens: TokenCount(90), read_age: 30s, is_cut: false }] examples=[ExampleFact { days_ago: Some(2), \
                  is_same_app: true, rule: NewestInPlace, rank: 1 }] screen_read=ScreenReadId(0) \
                  screen_age_s=4"
+            ]
+        );
+    }
+
+    #[test]
+    fn copy_writes_its_run_its_parts_and_the_completion_that_made_it() {
+        let copy = SuggestionCopy {
+            preface: PrefaceNumber(7),
+            suggested_words: 9,
+            run: Some(CopiedRun {
+                words: 4,
+                chars: 21,
+                parts: vec![PromptPart::Clipboard],
+            }),
+            whole_copies: vec![PromptPart::WriterName],
+        };
+
+        let written = written_by(|| {
+            let records = ShellRecords {
+                completion: tracing::info_span!(target: SUGGESTION_LOG_TARGET, "completion"),
+                ..ShellRecords::default()
+            };
+            records.fact(&LogFact::SuggestionCopy(copy), Some(SuggestionEnd::Completion));
+        });
+
+        assert_eq!(
+            written,
+            [
+                "completion: copied from the prompt preface=7 suggested_words=9 run_words=4 run_chars=21 \
+                 run_parts=[Clipboard] whole_copies=[WriterName]"
             ]
         );
     }

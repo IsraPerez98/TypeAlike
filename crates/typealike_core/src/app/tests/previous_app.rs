@@ -726,7 +726,7 @@ fn take_prefaces(app: &mut App) -> Vec<NewPreface> {
         .into_iter()
         .filter_map(|fact| match fact {
             LogFact::NewPreface(preface) => Some(preface),
-            LogFact::SuggestionOutcome(_) => None,
+            _ => None,
         })
         .collect()
 }

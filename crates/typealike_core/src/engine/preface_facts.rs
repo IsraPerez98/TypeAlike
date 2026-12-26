@@ -12,6 +12,7 @@ use crate::log_facts::{
 use crate::prompt::Preface;
 
 use super::Engine;
+use super::copied_run::CopySources;
 
 /// A preface that the engine built, with its contents for the suggestion log while the log is on.
 pub(super) struct BuiltPreface {
@@ -23,6 +24,8 @@ pub(super) struct BuiltPreface {
 pub(super) struct PrefaceContents {
     /// The text of each part ([`crate::prompt::part_texts`]).
     pub(super) parts: Vec<(PromptPart, String)>,
+    /// The window title in the place part.
+    pub(super) window_title: Option<String>,
     pub(super) other_apps: Vec<OtherAppFact>,
     pub(super) examples: Vec<ExampleFact>,
     /// The read that gave the screen text.
@@ -44,6 +47,14 @@ impl PrefaceContents {
 pub(super) struct LoggedPreface {
     pub(super) number: PrefaceNumber,
     pub(super) other_apps: Vec<OtherAppFact>,
+    pub(super) sources: CopySources,
+}
+
+/// What the suggestion log needs of a request for a suggestion.
+pub(super) struct LoggedRequest {
+    pub(super) preface: Rc<LoggedPreface>,
+    /// The text before the caret in the prompt.
+    pub(super) text_before: String,
 }
 
 /// The read whose text is the newest screen text, and when its answer came.
@@ -73,6 +84,7 @@ impl Engine {
         state: PrefaceState,
     ) -> Option<Rc<LoggedPreface>> {
         let contents = contents?;
+        let sources = CopySources::of(&contents);
         let number = PrefaceNumber(self.newest_preface_number.0.wrapping_add(1));
         self.newest_preface_number = number;
         let sizes = contents
@@ -93,6 +105,7 @@ impl Engine {
         Some(Rc::new(LoggedPreface {
             number,
             other_apps: contents.other_apps,
+            sources,
         }))
     }
 }

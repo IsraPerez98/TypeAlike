@@ -1,6 +1,7 @@
 //! Decides what ghost text to show as the user types, and what Tab inserts.
 
 mod autocorrect;
+mod copied_run;
 mod cursor_anchor;
 mod drawn_terminal;
 mod earlier_writing;
@@ -20,7 +21,6 @@ mod suggestion;
 
 use std::collections::BTreeSet;
 use std::fmt;
-use std::rc::Rc;
 
 use crate::desktop::{AfterCaret, Desktop, LinesBelow, Surroundings, Timestamp};
 use crate::diagnostics::KeptItems;
@@ -42,7 +42,7 @@ use ended_session::KeyEndedSession;
 use followed_suggestion::FollowedSuggestion;
 use offer::Offer;
 use preface::ScreenReads;
-use preface_facts::LoggedPreface;
+use preface_facts::LoggedRequest;
 use previous_app::AppScreens;
 use session::{InputLineText, Session};
 use spelling::Dictionary;
@@ -154,9 +154,8 @@ pub(crate) struct Engine {
     log_facts: Vec<LogFact>,
     /// The number of the newest preface in the suggestion log.
     newest_preface_number: PrefaceNumber,
-    /// The preface in the prompt of the newest request for a suggestion, while the suggestion log is
-    /// on.
-    requested_preface: Option<Rc<LoggedPreface>>,
+    /// The newest request for a suggestion, while the suggestion log is on.
+    logged_request: Option<LoggedRequest>,
     /// The suggestion of a completion that did not end yet, while the suggestion log is on.
     followed_suggestion: Option<FollowedSuggestion>,
 }
@@ -208,7 +207,7 @@ impl Default for Engine {
             suggestion_log: SuggestionLog::Off,
             log_facts: Vec::new(),
             newest_preface_number: PrefaceNumber::default(),
-            requested_preface: None,
+            logged_request: None,
             followed_suggestion: None,
         };
         engine.use_settings(&settings);
