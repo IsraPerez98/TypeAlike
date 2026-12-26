@@ -666,8 +666,18 @@ fn session_shows_the_screens_of_the_last_three_apps_from_the_newest() {
 }
 
 #[test]
+fn session_on_the_processor_shows_only_the_screen_of_the_newest_app() {
+    let screens = ["alpha", "beta"].map(|word| long_screen(word, 1));
+
+    let prompt = prompt_after_reads(&settings_on(Backend::Cpu), &screens);
+
+    assert!(prompt.contains("beta") && !prompt.contains("alpha"), "{prompt}");
+}
+
+#[test]
 fn return_to_an_app_makes_its_screen_the_newest() {
-    let mut app = app_with(ScreenTextSettings::default());
+    let mut app = App::new();
+    app.use_settings(&settings_on(Backend::Metal));
     let [first, second] = [OTHER_APPS[0], OTHER_APPS[1]].map(|(id, name)| Window::of(id, name));
     read_and_leave(&mut app, &first, long_screen("alpha", 1));
     read_and_leave(&mut app, &second, long_screen("beta", 1));

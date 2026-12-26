@@ -307,6 +307,12 @@ impl Settings {
         }
     }
 
+    /// The most other apps whose screens a prompt shows. The CPU shows only the newest one, because
+    /// each token of a new prompt takes about 6 ms there.
+    pub(crate) fn max_previous_apps(&self) -> usize {
+        if self.backend == Backend::Cpu { 1 } else { 3 }
+    }
+
     /// The text before the caret that a session keeps. A GPU keeps more than twice the text of
     /// the CPU, so that a fact further back in a long text can reach the prompt. The CPU keeps
     /// less, because each token of a new prompt takes about 6 ms there.

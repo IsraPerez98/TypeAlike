@@ -20,8 +20,6 @@ use super::{Engine, read_surroundings};
 
 /// The age after which the screen of another app has no relation to the text that the user types.
 pub(crate) const MAX_PREVIOUS_SCREEN_AGE: Duration = Duration::from_mins(10);
-/// The most apps whose screens a prompt shows.
-const MAX_PREVIOUS_APPS: usize = 3;
 /// The most estimated tokens of the screen text of one other app in a prompt.
 const PREVIOUS_SCREEN_TOKENS: TokenCount = TokenCount(300);
 /// The fewest estimated tokens of a part of a screen, about 4 lines. Fewer tell nothing.
@@ -247,7 +245,7 @@ impl Engine {
             .app_screens
             .used
             .iter()
-            .take(MAX_PREVIOUS_APPS + 1)
+            .take(self.max_previous_apps + 1)
             .position(|app| self.needs_window_read(app, now))?;
         let read = self.screen_reads.next_id();
         let app = &mut self.app_screens.used[position];
@@ -312,8 +310,8 @@ impl Engine {
         true
     }
 
-    /// Returns the screens of the last [`MAX_PREVIOUS_APPS`] apps that the user used before the app
-    /// of `surroundings`, the newest first, for a session that starts at `now`: the reads of other
+    /// Returns the screens of the last apps that the user used before the app of
+    /// `surroundings`, at most [`Settings::max_previous_apps`] and the newest first, for a session that starts at `now`: the reads of other
     /// apps at most [`MAX_PREVIOUS_SCREEN_AGE`] old, while these apps give their screens to other
     /// apps and the app of `surroundings` gets screens of other apps. [`shares_of_budget`]
     /// splits their budget. A session keeps the screens that it got at its start.
@@ -337,7 +335,7 @@ impl Engine {
             .iter()
             .filter(|app| app.app_id != app_id)
             .filter_map(|app| self.shown_screen(app, now))
-            .take(MAX_PREVIOUS_APPS)
+            .take(self.max_previous_apps)
             .collect::<Vec<_>>();
         let sizes = screens
             .iter()

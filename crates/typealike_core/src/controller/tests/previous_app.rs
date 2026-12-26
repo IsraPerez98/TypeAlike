@@ -6,7 +6,7 @@ use crate::desktop::{
     AppWindow, Confidence, Field, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenLine, ScreenRead,
     ScreenReadId, ScreenRect, ScreenText, Timestamp,
 };
-use crate::inference::InferenceRequest;
+use crate::inference::{Backend, InferenceRequest};
 use crate::key::Key;
 use crate::settings::{
     HistoryScope, PersonalizationSettings, PreviousAppText, PromptPreparation, ScreenTextSettings, Settings,
@@ -617,7 +617,10 @@ fn window_answer_in_a_running_session_prepares_no_prompt() {
 
 #[test]
 fn window_that_no_app_read_after_the_user_left_it_is_read_in_the_next_app() {
-    let mut harness = harness(settings_with_scope(DOCUMENT_APP, "Pages", HistoryScope::ThisApp));
+    let mut harness = harness(Settings {
+        backend: Backend::Metal,
+        ..settings_with_scope(DOCUMENT_APP, "Pages", HistoryScope::ThisApp)
+    });
     settle_in_sheet(&mut harness);
     move_focus_to(&mut harness, DOCUMENT_APP, "Pages");
     let read = harness.settle_input_to_read_screen();

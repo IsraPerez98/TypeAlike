@@ -77,6 +77,8 @@ pub(crate) struct Engine {
     matching_examples: usize,
     /// The most estimated tokens of the screen text in a prompt.
     screen_tokens: TokenCount,
+    /// The most other apps whose screens a prompt shows.
+    max_previous_apps: usize,
     /// The most estimated tokens of the screens of all the other apps in a prompt.
     previous_screens_tokens: TokenCount,
     /// How much text before the caret a session keeps.
@@ -148,6 +150,7 @@ impl Default for Engine {
             sentence_end: SentenceEnd::default(),
             matching_examples: 0,
             screen_tokens: TokenCount(0),
+            max_previous_apps: 0,
             previous_screens_tokens: TokenCount(0),
             text_limits: settings.text_limits(),
             screen_reads: ScreenReads::default(),
@@ -210,6 +213,7 @@ impl Engine {
         self.sentence_end = settings.sentence_end;
         self.matching_examples = settings.matching_examples();
         self.screen_tokens = settings.screen_tokens();
+        self.max_previous_apps = settings.max_previous_apps();
         self.previous_screens_tokens = settings.previous_screens_tokens();
         self.screen_text = settings.screen_text.clone();
         if !self.screen_text.uses_previous_app() {
