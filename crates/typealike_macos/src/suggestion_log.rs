@@ -11,20 +11,22 @@ use typealike_core::desktop::{ScreenRead, ScreenReadId, ScreenSource, Surroundin
 use typealike_core::engine::{HidingRule, InputLineOutcome, NoGhostReason};
 use typealike_core::inference::InferenceEvent;
 use typealike_core::log_facts::{
-    LogFact, NewPreface, PromptPart, ScreenWait, SuggestionCopy, SuggestionOutcome,
+    LogFact, NewPreface, PromptPart, ScreenWait, SuggestionCopy, SuggestionOutcome, TerminalSearch,
 };
 use typealike_core::{SUGGESTION_LOG_TARGET, SuggestionLog};
 
 use crate::accessibility::{ROLE_ATTRIBUTE, SUBROLE_ATTRIBUTE, copy_string, frame};
+use crate::focus::WindowSearchFacts;
 use crate::mirror::Mirror;
 use crate::overlay::Overlay;
 
-/// Writes what the app knows about the focused field: the `surroundings` of `element` and its
-/// Accessibility role.
+/// Writes what the app knows about the focused field: the `surroundings` of `element`, its
+/// Accessibility role, and the search that gave it when the app reports a window.
 pub(crate) fn field(
     element: Option<&AXUIElement>,
     surroundings: &Surroundings,
     shows_text_only_on_screen: bool,
+    window_search: Option<WindowSearchFacts>,
 ) {
     if !SuggestionLog::of_run().is_on() {
         return;
@@ -53,6 +55,8 @@ pub(crate) fn field(
         has_unreadable_text = surroundings.has_unreadable_text,
         shows_text_only_on_screen,
         is_window_without_field = surroundings.is_window_without_field,
+        window_search = window_search.map(|search| tracing::field::debug(search.outcome)),
+        searched_elements = window_search.map(|search| search.read_elements),
         "read the field"
     );
 }
@@ -96,6 +100,17 @@ fn screen_wait(wait: ScreenWait) {
             "the wait of the read ended"
         ),
     }
+}
+
+/// Writes how a session in a window without a field ended its search for a terminal.
+fn terminal_search(search: TerminalSearch) {
+    tracing::info!(
+        target: SUGGESTION_LOG_TARGET,
+        end = ?search.end,
+        looks = search.looks,
+        typed_chars = search.typed_chars,
+        "ended the search for a terminal"
+    );
 }
 
 /// Writes what a new preface of a session is made of, and the event that the controller handled when
@@ -364,6 +379,7 @@ impl ShellRecords {
             LogFact::NewPreface(preface) => new_preface(preface, event),
             LogFact::SuggestionCopy(copy) => self.suggestion_copy(copy),
             LogFact::ScreenWait(wait) => screen_wait(*wait),
+            LogFact::TerminalSearch(search) => terminal_search(*search),
             LogFact::SuggestionOutcome(outcome) => self.suggestion_outcome(*outcome, event),
         }
     }
@@ -427,6 +443,7 @@ mod tests {
     use typealike_core::log_facts::{
         CopiedRun, ExampleFact, ExampleRule, FirstWord, LeftOutApp, NoScreenReason, OtherAppFact,
         OtherAppFacts, PrefaceCause, PrefaceNumber, PrefaceState, ScreenWaitEnd, SuggestionKind,
+        TerminalSearchEnd,
     };
 
     use super::written_records::written_by;
@@ -653,6 +670,23 @@ mod tests {
                 "the read of the screen waits",
                 "the wait of the read ended ended_by=Key"
             ]
+        );
+    }
+
+    #[test]
+    fn end_of_a_terminal_search_writes_its_looks() {
+        let written = written_by(|| {
+            let search = TerminalSearch {
+                end: TerminalSearchEnd::LooksUsedUp,
+                looks: 4,
+                typed_chars: 9,
+            };
+            ShellRecords::default().fact(&LogFact::TerminalSearch(search), None);
+        });
+
+        assert_eq!(
+            written,
+            ["ended the search for a terminal end=LooksUsedUp looks=4 typed_chars=9"]
         );
     }
 

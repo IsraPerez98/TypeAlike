@@ -38,7 +38,7 @@ impl Engine {
     /// not handle yet. Such a key can delete or select text, as Option+Backspace and Command+A do,
     /// so the history keeps the text of the session only at the next key.
     pub(super) fn end_session_at_key(&mut self, desktop: &dyn Desktop) -> Reaction {
-        if let Some(session) = self.session.take() {
+        if let Some(session) = self.take_session() {
             self.keep_key_ended_session();
             let field = FieldIdentity::of(&desktop.surroundings());
             self.key_ended_session = Some(KeyEndedSession { session, field });

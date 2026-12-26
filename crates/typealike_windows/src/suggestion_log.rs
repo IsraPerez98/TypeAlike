@@ -9,7 +9,7 @@ use typealike_core::controller::{Ghost, GhostAtKey, GhostView, SuggestionEnd};
 use typealike_core::desktop::{ScreenRead, ScreenSource};
 use typealike_core::engine::{HidingRule, NoGhostReason};
 use typealike_core::log_facts::{
-    LogFact, NewPreface, PromptPart, ScreenWait, SuggestionCopy, SuggestionOutcome,
+    LogFact, NewPreface, PromptPart, ScreenWait, SuggestionCopy, SuggestionOutcome, TerminalSearch,
 };
 
 /// Writes the lines of the screen read `answer` from `source`, which waited `waited` in the queue
@@ -113,6 +113,7 @@ pub(crate) fn fact(fact: &LogFact, event: Option<SuggestionEnd>) {
         LogFact::NewPreface(preface) => new_preface(preface, event),
         LogFact::SuggestionCopy(copy) => suggestion_copy(copy),
         LogFact::ScreenWait(wait) => screen_wait(*wait),
+        LogFact::TerminalSearch(search) => terminal_search(*search),
         LogFact::SuggestionOutcome(outcome) => suggestion_outcome(*outcome, event),
     }
 }
@@ -129,6 +130,17 @@ fn screen_wait(wait: ScreenWait) {
             "the wait of the read ended"
         ),
     }
+}
+
+/// Writes how a session in a window without a field ended its search for a terminal.
+fn terminal_search(search: TerminalSearch) {
+    tracing::info!(
+        target: SUGGESTION_LOG_TARGET,
+        end = ?search.end,
+        looks = search.looks,
+        typed_chars = search.typed_chars,
+        "ended the search for a terminal"
+    );
 }
 
 /// Writes what a new preface of a session is made of, and the event that the controller handled when

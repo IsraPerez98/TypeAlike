@@ -293,6 +293,11 @@ impl CursorLooks {
         self.running.is_some()
     }
 
+    /// The number of looks of the session.
+    pub(super) fn count(&self) -> usize {
+        self.look_count
+    }
+
     /// Ends the look that runs without its answer, so that a later look can start.
     pub(super) fn end_unanswered(&mut self) {
         self.running = None;
@@ -436,6 +441,8 @@ impl Engine {
         let is_moved = looks.found != found_before;
         if cursor.is_some() && session.field.is_unproven_window() {
             session.field.text = FieldTextAccess::OnlyOnScreen;
+            let proof = self.suggestion_log.is_on().then(|| session.proven_terminal());
+            self.log_facts.extend(proof);
         }
         if let Some(outcome) = take_input_line_text(session, read, cursor) {
             self.input_line_outcome = Some(outcome);

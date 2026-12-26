@@ -6,10 +6,11 @@ use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
 use crate::desktop::{CursorLook, Desktop, ScreenRect, Surroundings};
+use crate::log_facts::{LogFact, TerminalSearch, TerminalSearchEnd};
 
 use super::Engine;
 use super::cursor_anchor::{CellSize, only_block};
-use super::session::SessionField;
+use super::session::{Session, SessionField};
 
 /// The most looks of a session in a window without a field in which no look finds a terminal. Most
 /// such windows hold none, and each look is a capture of the window.
@@ -118,7 +119,46 @@ impl SessionField {
     }
 }
 
+impl Session {
+    /// The search of a session whose newest look proved the terminal.
+    pub(super) fn proven_terminal(&self) -> LogFact {
+        self.terminal_search(TerminalSearchEnd::Proven)
+    }
+
+    fn terminal_search(&self, end: TerminalSearchEnd) -> LogFact {
+        LogFact::TerminalSearch(TerminalSearch {
+            end,
+            looks: self.cursor_looks.count(),
+            typed_chars: self.typed_text().chars().count(),
+        })
+    }
+
+    /// The search of a session that ends without a proof, in a window without a field that gets
+    /// suggestions.
+    fn unproven_terminal(&self) -> Option<LogFact> {
+        if !self.field.is_unproven_window() || self.field.is_excluded {
+            return None;
+        }
+        let end = if self.cursor_looks.count() < MAX_PROOF_LOOKS {
+            TerminalSearchEnd::SessionEnded
+        } else {
+            TerminalSearchEnd::LooksUsedUp
+        };
+        Some(self.terminal_search(end))
+    }
+}
+
 impl Engine {
+    /// Ends the session, and notes for the suggestion log that its search for a terminal gave no
+    /// proof.
+    pub(super) fn take_session(&mut self) -> Option<Session> {
+        let session = self.session.take()?;
+        if self.suggestion_log.is_on() {
+            self.log_facts.extend(session.unproven_terminal());
+        }
+        Some(session)
+    }
+
     /// Whether the session is in a window without a field in which no look found a terminal yet.
     pub(crate) fn is_in_unproven_window(&self) -> bool {
         self.session

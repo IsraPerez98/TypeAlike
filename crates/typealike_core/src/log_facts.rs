@@ -1,6 +1,7 @@
 //! The facts that only the suggestion log needs: what the prompts were made of, what the suggestions
-//! copied from them, and what became of each suggestion. Core collects them only while the log is on, and gives them to the shell, which
-//! writes their records. No fact changes a suggestion or a prompt.
+//! copied from them, what became of each suggestion, how long the reads of the screen waited, and
+//! what the searches for a terminal found. Core collects them only while the log is on, and gives
+//! them to the shell, which writes their records. No fact changes a suggestion or a prompt.
 
 use std::time::Duration;
 
@@ -16,6 +17,8 @@ pub enum LogFact {
     SuggestionCopy(SuggestionCopy),
     /// A read of the screen waits because the user clicks around, or that wait ended.
     ScreenWait(ScreenWait),
+    /// The search for a terminal in a window without a field ended.
+    TerminalSearch(TerminalSearch),
     /// A suggestion ended.
     SuggestionOutcome(SuggestionOutcome),
 }
@@ -47,6 +50,30 @@ pub enum ScreenWaitEnd {
     FocusChange,
     /// Another input, such as the release of a key or a modifier key alone.
     OtherInput,
+}
+
+/// How a session in a window without a field ended its search for a terminal that the app draws
+/// there. A session gives it once. A session whose field gets no suggestions, and a session that
+/// later finds a field with text, give none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TerminalSearch {
+    /// How the search ended.
+    pub end: TerminalSearchEnd,
+    /// The looks at the window that core got, the look with the proof included.
+    pub looks: usize,
+    /// The characters that the user typed in the session until the end of the search.
+    pub typed_chars: usize,
+}
+
+/// How the search for a terminal ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerminalSearchEnd {
+    /// A look found a block cursor that moved with the typed characters.
+    Proven,
+    /// No look gave a proof, and the session made no more looks.
+    LooksUsedUp,
+    /// The session ended before a proof, and it could make more looks.
+    SessionEnded,
 }
 
 /// The number of a preface in the run, which other facts name.

@@ -26,6 +26,8 @@ use crate::focus::surroundings::{
     WebPlace, field_labels, field_text, has_read_only_text_range, has_unreadable_text, web_place,
     window_title,
 };
+#[cfg(feature = "suggestion-log")]
+pub(crate) use crate::focus::window_tree::WindowSearchFacts;
 use crate::focus::window_tree::{FocusedElement, walk_window};
 use crate::geometry::{Caret, intersection, is_finite_frame};
 
@@ -358,7 +360,12 @@ impl FocusTracker {
                 && self.focused().is_some_and(is_window_without_field),
         };
         #[cfg(feature = "suggestion-log")]
-        crate::suggestion_log::field(element.as_deref(), &surroundings, shows_text_only_on_screen);
+        crate::suggestion_log::field(
+            element.as_deref(),
+            &surroundings,
+            shows_text_only_on_screen,
+            self.focused().and_then(|focused| focused.window_search),
+        );
         surroundings
     }
 }

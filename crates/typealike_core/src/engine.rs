@@ -322,7 +322,7 @@ impl Engine {
     /// allows it.
     pub(crate) fn reset(&mut self) -> Reaction {
         self.keep_key_ended_session();
-        if let Some(session) = self.session.take() {
+        if let Some(session) = self.take_session() {
             self.keep_text_of(&session);
         }
         self.end_offer();
@@ -332,7 +332,7 @@ impl Engine {
     /// Ends the session, for when suggestions turn off in its place. The history keeps none of its
     /// text.
     pub(crate) fn discard_session(&mut self) {
-        self.session = None;
+        self.take_session();
         self.end_offer();
     }
 

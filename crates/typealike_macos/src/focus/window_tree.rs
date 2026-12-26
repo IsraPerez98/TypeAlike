@@ -76,6 +76,46 @@ pub(super) struct FocusedElement<T = CFRetained<AXUIElement>> {
     reported: T,
     /// Whether a password field is below `element`, when the search of the window told it.
     has_password_field_below: Option<bool>,
+    /// The search of the window, when the app reports a window.
+    #[cfg(feature = "suggestion-log")]
+    pub(super) window_search: Option<WindowSearchFacts>,
+}
+
+/// What the search of a focused window gave, for the suggestion log.
+#[cfg(feature = "suggestion-log")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WindowSearchFacts {
+    pub(crate) outcome: WindowSearchOutcome,
+    /// The elements that the search read, at most [`MAX_SEARCHED_ELEMENTS`].
+    pub(crate) read_elements: usize,
+}
+
+/// How the search of a focused window ended.
+#[cfg(feature = "suggestion-log")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WindowSearchOutcome {
+    /// It found the text field that has the focus.
+    FieldFound,
+    /// It found a password field, and no text field that has the focus.
+    PasswordField,
+    /// It read the window, or as many elements as it reads, and found none of the two.
+    NoField,
+    /// It ran out of time before it found one of the two.
+    OutOfTime,
+}
+
+#[cfg(feature = "suggestion-log")]
+impl WindowSearchOutcome {
+    fn of<T>(search: &WindowSearch<T>) -> Self {
+        match search {
+            WindowSearch::Focused(_) => Self::FieldFound,
+            WindowSearch::NotFocused { has_password_field } => match has_password_field {
+                Some(true) => Self::PasswordField,
+                Some(false) => Self::NoField,
+                None => Self::OutOfTime,
+            },
+        }
+    }
 }
 
 impl<T: TreeElement> FocusedElement<T> {
@@ -85,6 +125,8 @@ impl<T: TreeElement> FocusedElement<T> {
             element: reported.clone(),
             reported,
             has_password_field_below: None,
+            #[cfg(feature = "suggestion-log")]
+            window_search: None,
         }
     }
 
@@ -94,14 +136,25 @@ impl<T: TreeElement> FocusedElement<T> {
         if reported.role().as_deref() != Some(WINDOW_ROLE) {
             return Self::reported(reported);
         }
-        match search_window(&reported) {
+        let mut read_elements = 0;
+        let search = search_window(&reported, search_clock(), &mut read_elements);
+        #[cfg(feature = "suggestion-log")]
+        let window_search = Some(WindowSearchFacts {
+            outcome: WindowSearchOutcome::of(&search),
+            read_elements,
+        });
+        match search {
             WindowSearch::Focused(field) => Self {
                 element: field,
                 reported,
                 has_password_field_below: None,
+                #[cfg(feature = "suggestion-log")]
+                window_search,
             },
             WindowSearch::NotFocused { has_password_field } => Self {
                 has_password_field_below: has_password_field,
+                #[cfg(feature = "suggestion-log")]
+                window_search,
                 ..Self::reported(reported)
             },
         }
@@ -194,15 +247,16 @@ fn holds_password_field<T: TreeElement>(root: &T) -> bool {
 }
 
 /// Searches `window`, which an app reports as the focused element, for the text field that has the
-/// focus, and for a password field, in one walk.
-fn search_window<T: TreeElement>(window: &T) -> WindowSearch<T> {
-    search_window_until(window, search_clock())
-}
-
-/// [`search_window`] until `is_out_of_time` is true.
-fn search_window_until<T: TreeElement>(window: &T, is_out_of_time: impl Fn() -> bool) -> WindowSearch<T> {
+/// focus, and for a password field, in one walk until `is_out_of_time` is true. Counts the elements
+/// that it reads in `read_elements`.
+fn search_window<T: TreeElement>(
+    window: &T,
+    is_out_of_time: impl Fn() -> bool,
+    read_elements: &mut usize,
+) -> WindowSearch<T> {
     let mut has_password_field = false;
     for visited in searched_elements(window, &is_out_of_time) {
+        *read_elements += 1;
         if visited.is_focused_text_field() {
             return WindowSearch::Focused(visited.element);
         }
@@ -675,7 +729,7 @@ mod tests {
             checks_left.get() == 0
         };
 
-        let search = search_window_until(&window, is_out_of_time);
+        let search = search_window(&window, is_out_of_time, &mut 0);
 
         assert_eq!(
             search,
@@ -694,7 +748,7 @@ mod tests {
             checks_left.get() == 0
         };
 
-        let search = search_window_until(&window, is_out_of_time);
+        let search = search_window(&window, is_out_of_time, &mut 0);
 
         assert_eq!(
             search,
@@ -740,5 +794,51 @@ mod tests {
         let element = focused.element_for_look(&other_window);
 
         assert_eq!(element, None);
+    }
+
+    #[cfg(feature = "suggestion-log")]
+    #[test]
+    fn search_of_a_window_tells_its_outcome_and_the_elements_that_it_read() {
+        let window = |field| FocusedElement::find(window_with(field)).window_search;
+        let group = FakeElement::new("group", "AXGroup");
+        let crowded_window = FakeElement::new("window", "AXWindow").with(vec![chain(0); 100]);
+
+        let searches = [
+            window(FakeElement::focused_text_area("notes")),
+            window(FakeElement::password_field("password")),
+            window(FakeElement::new("text", "AXStaticText")),
+            FocusedElement::find(crowded_window).window_search,
+            FocusedElement::find(group).window_search,
+        ];
+
+        let facts = |outcome, read_elements| {
+            Some(WindowSearchFacts {
+                outcome,
+                read_elements,
+            })
+        };
+        assert_eq!(
+            searches,
+            [
+                facts(WindowSearchOutcome::FieldFound, 5),
+                facts(WindowSearchOutcome::PasswordField, 5),
+                facts(WindowSearchOutcome::NoField, 5),
+                facts(WindowSearchOutcome::NoField, MAX_SEARCHED_ELEMENTS),
+                None,
+            ]
+        );
+    }
+
+    #[cfg(feature = "suggestion-log")]
+    #[test]
+    fn search_without_an_answer_about_a_password_field_ran_out_of_time() {
+        let mut read_elements = 0;
+
+        let search = search_window(&drawn_window(), || true, &mut read_elements);
+
+        assert_eq!(
+            (WindowSearchOutcome::of(&search), read_elements),
+            (WindowSearchOutcome::OutOfTime, 0)
+        );
     }
 }

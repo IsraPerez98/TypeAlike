@@ -11,7 +11,9 @@ use crate::desktop::{
 use crate::engine::{MirrorAnchor, MirrorAnchorKind};
 use crate::inference::InferenceRequest;
 use crate::key::Key;
+use crate::log_facts::{LogFact, TerminalSearch, TerminalSearchEnd};
 use crate::settings::{RecentTerminalText, ScreenTextAccess, ScreenTextSettings, Settings, SuggestionPlaces};
+use crate::suggestion_log::SuggestionLog;
 use crate::test_support::suggestion_app;
 
 const WINDOW: ScreenRect = rect(200, 80, 1224, 848);
@@ -50,7 +52,10 @@ fn codepad() -> Surroundings {
 }
 
 fn harness_with(settings: Settings) -> Harness {
-    let mut harness = Harness::new(settings);
+    in_codepad(Harness::new(settings))
+}
+
+fn in_codepad(mut harness: Harness) -> Harness {
     harness.shell.surroundings = codepad();
     harness.shell.caret_look = CaretLook::Now(CaretRead::default());
     harness.shell.ocr = OcrAvailability::Ready;
@@ -494,4 +499,131 @@ fn text_of_a_drawn_terminal_stays_out_of_the_earlier_writing() {
     harness.settle_input();
 
     assert_eq!(harness.controller.kept_items().history_entries, 0);
+}
+
+/// Answers the newest look with `blocks`, and leaves the calls that the shell got as they are.
+fn answer_newest_look(harness: &mut Harness, blocks: &[ScreenRect]) {
+    let look = harness.shell.calls.iter().rev().find_map(|call| match call {
+        Call::ReadScreen(read, ScreenSource::Cursor) => Some(*read),
+        _ => None,
+    });
+    answer(harness, look.expect("a look at the cursor"), None, blocks);
+}
+
+/// A run in Codepad with a suggestion log.
+fn logging_harness() -> Harness {
+    in_codepad(Harness::with_suggestion_log(
+        Settings::default(),
+        SuggestionLog::On,
+    ))
+}
+
+fn terminal_searches(harness: &Harness) -> Vec<TerminalSearch> {
+    harness
+        .shell
+        .log_facts
+        .iter()
+        .filter_map(|(fact, _)| match fact {
+            LogFact::TerminalSearch(search) => Some(*search),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn suggestion_log_tells_the_looks_before_the_proof_once_for_each_session() {
+    let mut harness = logging_harness();
+
+    type_and_look(&mut harness, 'D', &[ICON, cursor_after(0)]);
+    type_and_look(&mut harness, 'e', &[ICON]);
+    type_and_look(&mut harness, 'p', &[ICON, cursor_after(2)]);
+    type_and_look(&mut harness, 'l', &[ICON, cursor_after(3)]);
+    harness.press(Key::Other);
+
+    assert_eq!(
+        terminal_searches(&harness),
+        [TerminalSearch {
+            end: TerminalSearchEnd::Proven,
+            looks: 3,
+            typed_chars: 3,
+        }]
+    );
+}
+
+#[test]
+fn suggestion_log_tells_that_a_session_ended_its_search_without_a_proof() {
+    let searches = ["De", "Deploy"].map(|typed| {
+        let mut harness = logging_harness();
+        for character in typed.chars() {
+            type_and_look(&mut harness, character, &[ICON]);
+        }
+        let searches_before_the_end = terminal_searches(&harness);
+        harness.press(Key::Other);
+        (searches_before_the_end, terminal_searches(&harness))
+    });
+
+    let ended = |end, looks, typed_chars| TerminalSearch {
+        end,
+        looks,
+        typed_chars,
+    };
+    assert_eq!(
+        searches,
+        [
+            (vec![], vec![ended(TerminalSearchEnd::SessionEnded, 2, 2)]),
+            (vec![], vec![ended(TerminalSearchEnd::LooksUsedUp, 4, 6)]),
+        ]
+    );
+}
+
+#[test]
+fn click_and_change_of_the_settings_end_a_search_and_a_field_without_suggestions_has_none() {
+    let ends: [fn(&mut Harness); 3] = [
+        |harness| {
+            type_and_look(harness, 'D', &[ICON]);
+            harness.controller.on_context_lost(&mut harness.shell);
+        },
+        |harness| {
+            type_and_look(harness, 'D', &[ICON]);
+            harness.toggle_pause();
+            harness.settle_input();
+        },
+        |harness| {
+            harness.shell.surroundings.is_search_field = true;
+            type_and_look(harness, 'D', &[ICON]);
+            harness.controller.on_context_lost(&mut harness.shell);
+        },
+    ];
+
+    let counts = ends.map(|end| {
+        let mut harness = logging_harness();
+        end(&mut harness);
+        terminal_searches(&harness).len()
+    });
+
+    assert_eq!(counts, [1, 1, 0]);
+}
+
+#[test]
+fn suggestion_log_changes_no_call_in_a_window_without_a_field() {
+    let [mut logging, mut silent] = [logging_harness(), harness()].map(|mut harness| {
+        for chars in 0..2 {
+            harness.press(Key::Char('D'));
+            answer_newest_look(&mut harness, &[ICON, cursor_after(chars)]);
+        }
+        harness.press(Key::Enter);
+        harness.press(Key::Char('D'));
+        answer_newest_look(&mut harness, &[ICON]);
+        harness.press(Key::Other);
+        harness
+    });
+
+    assert_eq!(
+        (logging.requests(), logging.take_calls()),
+        (silent.requests(), silent.take_calls())
+    );
+    assert_eq!(
+        (terminal_searches(&logging).len(), silent.shell.log_facts.len()),
+        (2, 0)
+    );
 }

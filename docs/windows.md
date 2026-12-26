@@ -307,6 +307,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - `suggestion ended`: what became of a suggestion that had a ghost text, with the fields of macOS (`docs/macos.md`, "Suggestion log"). As the other ghost records of Windows, it names no completion.
   - `copied from the prompt`: which parts of its prompt a completion copied, with the fields of macOS (`docs/macos.md`, "Suggestion log"). It names no completion.
   - `the read of the screen waits` and `the wait of the read ended`: the longer wait of a user who clicks around, with the fields of macOS (`docs/macos.md`, "Suggestion log").
+  - `ended the search for a terminal`: the fields of macOS (`docs/macos.md`, "Suggestion log"). It never comes now, because the platform reports no window without a field.
   - `built a preface`: what a new preface of a session is made of, with the fields of macOS (`docs/macos.md`, "Suggestion log").
   - `resource usage`: the resources of the process when TypeAlike starts, then each minute (`RECORD_INTERVAL`, a window timer), and after each model load. It holds numbers only.
     - `private_mb` is the memory that only the process uses, which Task Manager shows. `working_set_mb` and `peak_working_set_mb` are the working set and its highest value since the start (`GetProcessMemoryInfo`). A megabyte has 1024 × 1024 bytes.
