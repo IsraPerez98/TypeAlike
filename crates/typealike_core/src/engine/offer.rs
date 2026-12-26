@@ -5,7 +5,7 @@ use std::mem;
 use crate::inference::{Completion, Correction, InferenceError, LogProbability, TypoCheck};
 use crate::settings::TypoFix;
 
-use super::spelling::{DictionaryFix, WrittenWords, known_start, typed_letters_fix};
+use super::spelling::{DictionaryFix, WrittenWords, known_start, starts_screen_word, typed_letters_fix};
 use super::suggestion::{
     before_frame_copy_start, complete_words, hiding_rule, hiding_rule_after_typed, is_bad_suggestion,
     suggestion_after, suggestion_after_typed, through_finished_word, typed_after_word, word_fix,
@@ -227,6 +227,11 @@ impl Engine {
         {
             return self.request_with_fix(typo_check, None, guesses);
         }
+        if let Ok(completion) = &result
+            && self.has_typo_stop_in_screen_word(completion)
+        {
+            return self.request_completion(TypoCheck::Off, None);
+        }
         let has_typed = matches!(&self.offer, Offer::Growing { typed, .. } if !typed.is_empty());
         let is_answered = result.is_ok();
         match result {
@@ -393,24 +398,47 @@ impl Engine {
     /// since, stopped for a typo without a fix, and the request had no help of the dictionary.
     fn guesses_after_typo_stop(&mut self, completion: &Completion) -> Option<(TypoCheck, DictionaryFix)> {
         let Offer::Growing {
-            typed,
-            typo_check: typo_check @ TypoCheck::Fix(min),
+            typo_check: typo_check @ TypoCheck::Fix(_),
             dictionary_fix: DictionaryFix::None,
             ..
-        } = &self.offer
+        } = self.offer
         else {
             return None;
         };
-        let is_stop_without_fix =
-            typed.is_empty() && completion.correction.is_none() && completion.typed_log_probability < *min;
-        if !is_stop_without_fix {
+        if !self.has_typo_stop(completion) {
             return None;
         }
         let session = self.session.as_ref()?;
         match typed_letters_fix(self.dictionary.as_mut()?, &session.text_before) {
             DictionaryFix::None => None,
-            guesses => Some((*typo_check, guesses)),
+            guesses => Some((typo_check, guesses)),
         }
+    }
+
+    /// Whether the `completion` of the newest request, with nothing typed since, stopped for a typo
+    /// without a fix.
+    fn has_typo_stop(&self, completion: &Completion) -> bool {
+        let Offer::Growing {
+            typed,
+            typo_check: TypoCheck::Hide(min) | TypoCheck::Fix(min),
+            ..
+        } = &self.offer
+        else {
+            return false;
+        };
+        typed.is_empty() && completion.correction.is_none() && completion.typed_log_probability < *min
+    }
+
+    /// Whether the `completion` of the newest request stopped for a typo without a fix in typed
+    /// letters that start a longer word of the screen ([`starts_screen_word`]). Never for a word of
+    /// the dictionary: the request without the typo rule came first there, and showed nothing.
+    fn has_typo_stop_in_screen_word(&mut self, completion: &Completion) -> bool {
+        self.has_typo_stop(completion)
+            && !self.has_known_word_without_typo_rule()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| starts_screen_word(&session.preface, &session.text_before))
     }
 
     /// Returns the fix that the `correction` and the added `text` of the newest request give, when

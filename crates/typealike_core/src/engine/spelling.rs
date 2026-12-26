@@ -9,6 +9,7 @@ use unicode_normalization::UnicodeNormalization;
 use unicode_normalization::char::is_combining_mark;
 
 use crate::inference::{Correction, WordBias};
+use crate::prompt::Preface;
 use crate::spelling::{SpellChecker, checked_words, edit_distance, keeps_start};
 
 use super::Engine;
@@ -483,6 +484,20 @@ fn starts_history_word(history_words: &BTreeSet<String>, text_before: &str) -> b
         .range::<str, _>((Bound::Included(start.as_str()), Bound::Unbounded))
         .next()
         .is_some_and(|word| word.starts_with(&start))
+}
+
+/// Whether the typed letters of the last word of `text_before` start a longer word of the lines
+/// around the field that `preface` shows. A word that ends with these letters does not count,
+/// because a terminal shows the typed letters again, and each typo would then be a known word.
+pub(super) fn starts_screen_word(preface: &Preface, text_before: &str) -> bool {
+    let Some(start) = typed_letters(text_before).map(str::to_lowercase) else {
+        return false;
+    };
+    preface
+        .screen_lines()
+        .iter()
+        .flat_map(|line| words(line))
+        .any(|word| word.len() > start.len() && word.starts_with(&start))
 }
 
 /// Returns `suggestion`, the ghost text after `text_before`, up to its first word that the

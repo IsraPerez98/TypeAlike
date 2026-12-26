@@ -256,6 +256,11 @@ impl Preface {
             .is_some_and(|line| one_line(typed).contains(screen::without_prompt_mark(line)))
     }
 
+    /// The lines above and below the field that the preface shows.
+    pub(crate) fn screen_lines(&self) -> &[String] {
+        &self.screen_lines
+    }
+
     /// The number of the lines of the screen part that hold the text of `line`.
     fn times_on_screen(&self, line: &str) -> usize {
         self.screen_lines

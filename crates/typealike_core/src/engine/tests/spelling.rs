@@ -4,12 +4,14 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use crate::desktop::{Confidence, ScreenLine, ScreenRead, ScreenRect, ScreenText};
 use crate::engine::{AfterAccept, Engine, HidingRule, Reaction, WordFix};
 use crate::inference::{Completion, Correction, InferenceError, InferenceRequest, LogProbability, TypoCheck};
 use crate::key::{Key, Press};
 use crate::settings::{ClipboardAccess, HistoryAccess, HistoryApp, HistoryScope, Settings, WordChoice};
 use crate::test_support::{
-    ExpectedRequest, FakeSpellChecker, completion, mail_entry, mail_history_app, on_own_days,
+    ExpectedRequest, FakeSpellChecker, WINDOW_TREE_READ, completion, mail_entry, mail_history_app,
+    on_own_days,
 };
 
 use super::support::{
@@ -531,6 +533,138 @@ fn letters_that_start_a_word_of_the_earlier_writing_keep_only_the_typo_fix_witho
     assert_eq!(
         (typo_check, checked_starts.get()),
         (Some(Settings::default().typo_check().without_stop()), 0)
+    );
+}
+
+/// A dictionary that knows no word that starts with "quillb", and gives `guesses` for it.
+fn dictionary_without_quillb(guesses: Vec<&'static str>) -> FakeSpellChecker {
+    FakeSpellChecker {
+        unknown: vec!["quillb"],
+        unknown_starts: vec!["quillb"],
+        guesses: vec![("quillb", guesses)],
+        ..FakeSpellChecker::default()
+    }
+}
+
+/// Returns an engine with `dictionary` that typed "I like quillb" with `screen_line` above the field
+/// and `copied` in the clipboard.
+fn engine_typed_beside(screen_line: &str, copied: &str, dictionary: FakeSpellChecker) -> Engine {
+    let settings = Settings {
+        clipboard_access: ClipboardAccess::Allowed,
+        ..Settings::default()
+    };
+    let mut engine = engine_with(&settings);
+    engine.use_spell_checkers(vec![Box::new(dictionary)]);
+    let desktop = FakeDesktop::with_field_text("I like quill")
+        .in_app(CHAT_APP)
+        .with_copy(copied, Some(Duration::from_secs(1)));
+    let id = engine.start_screen_read(WINDOW_TREE_READ).expect("no read runs");
+    let read = ScreenRead {
+        id,
+        text: Some(chat_line(screen_line)),
+        cursor: None,
+    };
+    engine.on_screen_read(read, &desktop);
+    engine.on_key(Key::Char('b'), Press::First, &desktop);
+    engine.on_guess_turn();
+    engine
+}
+
+/// Returns the typo check and the guesses of the request in `reaction`, if any.
+fn check_and_guesses(reaction: Reaction) -> Option<(TypoCheck, Vec<String>)> {
+    match reaction {
+        Reaction::Request(InferenceRequest::Complete {
+            typo_check,
+            dictionary_guesses,
+            ..
+        }) => Some((typo_check, dictionary_guesses.0)),
+        _ => None,
+    }
+}
+
+/// Returns a screen with `text` above the field.
+fn chat_line(text: &str) -> ScreenText {
+    let row = |top| ScreenRect {
+        left: 0,
+        top,
+        right: 500,
+        bottom: top + 20,
+    };
+    ScreenText {
+        lines: vec![ScreenLine {
+            text: text.to_owned(),
+            confidence: Confidence::CERTAIN,
+            frame: row(100),
+        }],
+        caret: None,
+        field: row(200),
+    }
+}
+
+#[test]
+fn typo_stop_in_letters_that_start_a_longer_word_of_the_screen_asks_again_without_the_typo_rule() {
+    let screen_lines = [
+        "Did you try Quillbase yet?",
+        "fix/quillbase-import is ready",
+        "Is quillb a word?",
+        "Quillfox is new",
+    ];
+
+    let requests = screen_lines.map(|line| {
+        let mut engine = engine_typed_beside(line, "A copy", dictionary_without_quillb(Vec::new()));
+        check_and_guesses(engine.on_completion(typo_stop()))
+    });
+
+    let without_rule = Some((TypoCheck::Off, Vec::new()));
+    assert_eq!(requests, [without_rule.clone(), without_rule, None, None]);
+}
+
+#[test]
+fn typo_stop_in_letters_that_start_a_word_of_the_clipboard_hides_the_suggestion() {
+    let mut engine = engine_typed_beside(
+        "Did you see the news?",
+        "Quillbase",
+        dictionary_without_quillb(Vec::new()),
+    );
+
+    let reaction = engine.on_completion(typo_stop());
+
+    assert_eq!(reaction, Reaction::Hide);
+}
+
+#[test]
+fn known_word_that_starts_a_word_of_the_screen_asks_without_the_typo_rule_only_once() {
+    let dictionary = FakeSpellChecker {
+        unknown: vec!["quillbo"],
+        guesses: vec![("quillb", vec!["quills"])],
+        ..FakeSpellChecker::default()
+    };
+    let mut engine = engine_typed_beside("Did you try Quillbase yet?", "A copy", dictionary);
+
+    let checks = [completion("o"), typo_stop(), typo_stop()]
+        .map(|answer| check_and_guesses(engine.on_completion(answer)).map(|(check, _)| check));
+
+    assert_eq!(checks, [Some(Settings::default().typo_check()), None, None]);
+}
+
+#[test]
+fn typo_stop_in_the_start_of_a_word_of_the_screen_asks_with_the_guesses_first() {
+    let mut engine = engine_typed_beside(
+        "Did you try Quillbase yet?",
+        "A copy",
+        dictionary_without_quillb(vec!["quills"]),
+    );
+
+    let requests =
+        [typo_stop(), typo_stop(), typo_stop()].map(|stop| check_and_guesses(engine.on_completion(stop)));
+
+    assert_eq!(
+        requests,
+        [
+            Some((Settings::default().typo_check(), vec!["quills".to_owned()])),
+            Some((TypoCheck::Off, Vec::new())),
+            None,
+        ]
     );
 }
 

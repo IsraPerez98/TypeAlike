@@ -32,8 +32,8 @@ cargo run --release -p typealike_llm --example prompt_eval -- MODEL.gguf crates/
 - Also: right/wrong words shown, table per min first-word probability, table per tail cut.
 - Leak cases: three lines. `no leak` = cases whose ghost text holds no leak. `no raw leak` = cases whose completion (first line of model completion) holds no leak before app filters. `hidden leaks` = cases whose completion holds leak ghost text does not show, because filter hid suggestion or cut leak.
 - Leak matches in any case. Leak without whitespace (e.g. "Sara", "Sure,") matches only as whole word: edge letter must not touch letter, edge digit must not touch digit. So "Sara" no leak in "Sarah", but "9:41" leak in "9:41PM". Leak with whitespace matches anywhere.
-- `--save` keeps first line of each case completion (`completion`) + whether it holds leak (`has_raw_leak`). Filter no change completion, so filter change must keep `completion` per case of same case file. With first key as session start, case run in other file can get other completion. Changed completion = graphics card noise or second request.
-- With `--baseline`, report also gives p value of exact two-sided sign test, helped vs harmed (`sign test`), + paired 95% interval of log probability change. Unchanged cases not counted. E.g. 1 helped + 7 harmed → p = 0.070, not significant at 5%.
+- `--save` keeps first line of each case completion (`completion`) + whether it holds leak (`has_raw_leak`). Filter never changes completion, so filter change must keep `completion` per case of same case file. With first key as session start, case run in other file can get other completion. Changed completion = graphics card noise or second request.
+- With `--baseline`, also gives p value of exact two-sided sign test, helped vs harmed (`sign test`), + paired 95% interval of log probability change. Unchanged cases not counted. E.g. 1 helped + 7 harmed → p = 0.070, not significant at 5%.
 - `asked again: N` counts keys needing >1 model request (`requests` > 1 in `--save` file). Eval follows each retry, so change removing retry shows here, not in right words.
 
 ## Flags
@@ -47,7 +47,7 @@ cargo run --release -p typealike_llm --example prompt_eval -- MODEL.gguf crates/
 - `--session-start last-key|first-key` sets key that starts case session (default: last-key).
 - `last-key`: field holds text before last key at session start. So earlier-writing examples match all that text.
 - `first-key`: field opens without that text, session starts at first character, like new message. Eval then types text: screen read answers first key, input settles after each line break + after space after sentence end. Newer key replaces request of each key, so model runs only at last key.
-- Run earlier-writing sets with both values for examples change. Gap = what examples lose when user types whole text in one session.
+- For examples change, run earlier-writing sets with both values. Gap = what examples lose when user types whole text in one session.
 
 - `--timed-typing on` types whole text of each case at writer pace (150 ms after letter, 250 ms after word, 700 ms after each third word) while model answers in real time. Report gives keys with ghost text before next key + how many right, no other scores. `--save` writes counts per case. Run nothing heavy at same time.
 
@@ -55,7 +55,7 @@ cargo run --release -p typealike_llm --example prompt_eval -- MODEL.gguf crates/
 
 - `--backend cpu|vulkan|cuda|metal` sets backend (default: Metal on macOS, else CPU).
 - `--cpu-cores 4,6` gives performance + efficiency cores, so CPU backend uses app threads on Windows.
-- `--batch TOKENS` sets max tokens per prompt decode, any backend (default: backend batch, as app). Use to measure other batch, compare median time per prompt size.
+- `--batch TOKENS` sets max tokens per prompt decode, any backend (default: backend batch, as app). To measure other batch, compare median time per prompt size.
 - `--drafter on|off` runs model with/without drafter (default: on, as app). As in app models folder, model folder + parent folder name repository (e.g. `unsloth/gemma-4-E4B-it-qat-GGUF/`), drafter file must be in model folder. Run same cases with each value + `--save`: each suggestion must stay same, only times change.
 - `--preparation on-focus|first-key` sets when app prepares prompt (default: on-focus, as app). `first-key` = "Prepare suggestions early" off. On CPU, screen text then gets 300 estimated tokens, not 500. With `first-key`, warm time mostly = first-key time, because app prepares no prompt on input settle, except where earlier writing has text.
 - `TYPEALIKE_LOG=typealike_llm=debug` logs drafter guesses per completion to stderr (`guesses`, `right_guesses`).
@@ -156,6 +156,9 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
 - `cases/typo_kinds.jsonl`: English + Spanish typo cases, most with caret just after whole typo word. Groups: `swap` (two letters in wrong order), `drop` (dropped letter), `accent` (missing accent, also on first letter + inside word), `other` (word other-language dictionary knows, e.g. "reunion" in Spanish text), `space` (typo then typed space, some with comma before), `sign` (typo then comma or question mark), `next` (typo, typed space, some with comma before, then 1-3 letters of next word), `end` (missing accent on last letter, then typed space, some with comma before), `inner` (typo after first letters of long word, which word first token can write). Right fix of `next` case = typo word, not next word.
   - Run with user dictionaries, as `varieties.jsonl`, for typo rule or fix change.
 - `cases/store_words.jsonl` (`store_words_gen.py`): made-up names + slang only writer earlier writing holds. Groups: `store`, `far` (word only in old texts of other app), `known`, `harm` (misspelling held once, where fix right). Run with `--dictionary macos:en+macos:es` for typo rule change.
+- `cases/screen_words.jsonl`: made-up names, products, commands only screen shows, no earlier writing. Groups: `name` (typed start of word), `lower` (same, typed without capital), `whole` + `space` (whole word typed, also with space after), `shell` (terminal that also shows typed line), harm groups where fix right: `partner` (chat partner misspelled word), `near` (screen name starts like typo), `echo` (terminal shows typed typo again).
+  - Run with `--session-start first-key --word-choice medium --dictionary macos:en+macos:es` for typo rule change that reads screen. Compare groups from `--save`.
+  - `cases/screen_words_gen.py` rewrites set, `--check` makes sure set matches.
 - `cases/varieties.jsonl`: same case kinds in English (`en-`), standard Spanish without regional words (`es-`), Chilean Spanish (`cl-`): common phrases + idioms, slang, voseo ("estái", "tenís"), Chilean office phrases ("junto con saludar").
   - Kind follows language in id: `chat`, `email`, `doc`, `form`, `word` (caret inside idiom or slang word), `mem` (earlier writing holds next word), `typo`.
   - Report has no per-language score. Save run with `--save`, split by id prefix.
@@ -214,7 +217,7 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
     - `topcut`: `scrolled` cases, where last read shows only end of its top row, as if chat top edge cut it.
     - `quote`: reply quotes start of earlier message, next word needs that message fact.
     - `ticked`: `scrolled` bubble chats, each time joined to its last row in each read, sent marks after writer times in earlier reads ("10:40 V"), read marks in last read ("10:40 V/").
-    - `retimed`: bubble chats in German, Portuguese, French, English and Spanish, on 24-hour or 12-hour clock ("9:41 PM", "9:41PM"). Time of each message joined to its last row, on its own line, or missing, in another form in earlier reads than in last read.
+    - `retimed`: bubble chats in German, Portuguese, French, English, Spanish, on 24-hour or 12-hour clock ("9:41 PM", "9:41PM"). Time of each message joined to its last row, on own line, or missing, in other form in earlier reads than in last read.
   - `message_times.jsonl` does not use these five groups.
   - Run with `--name "Sara Novak"` on graphics card for change to screen reads or chat lines user scrolled past.
   - `cases/scrolled_gen.py` rewrites set, `--check` makes sure of reads per group.
