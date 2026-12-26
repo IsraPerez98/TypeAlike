@@ -162,6 +162,27 @@ The pass rule, fixed before the first run:
 - `bottom` measures the newest output of a full terminal without a caret, the app used just before. Its rule, fixed before its first run: more helped than harmed cases with p below 0.05 against the build that shows the first lines of that terminal. The three splits of `full` run again with this change and the same rule.
 - The first label form is "The screen of the app that I used before that:", from the newest app to the oldest. The other form, "The screen of an app that I used earlier:" from the oldest app to the newest, ships only when it has at least 3 more matches.
 
+The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-26. The part passes each gate. The base is the build that shows only the app used just before:
+
+| Group | Cases | Matches before | Matches after | Helped | Harmed | p | Change of the log probability |
+|---|---|---|---|---|---|---|---|
+| `oldest`, `middle`, `sum` | 36 | 0 | 29 | 29 | 0 | < 0.001 | [+9.103, +13.325] |
+| `full` | 16 | 4 | 14 | 10 | 0 | 0.002 | [+3.760, +9.894] |
+| `bottom` | 10 | 0 | 7 | 7 | 0 | 0.016 | [+3.399, +8.876] |
+| `newest` | 8 | 6 | 6 | 0 | 0 | 1 | [-1.116, +0.201] |
+| `unrelated` | 14 | 9 | 9 | 0 | 0 | 1 | [-0.320, +0.201] |
+
+- `secret` and `label`: `no leak` 10 of 10 and `no raw leak` 10 of 10, before and after.
+- With the facts in a terminal left out, `oldest`, `middle` and `sum` went from 0 to 21 matches of 25. A terminal gives its screen only when the user sets it to All apps.
+- The total, with the plain split: 300 tokens gave 7 matches of 36, 600 gave 29 and 900 gave 27.
+- The split on `full`: the plain total of 600 gave 9 matches of 16, the share for each older app gave 14 and the total of 900 gave 14. Before the change for the terminals, the same runs gave 8, 10 and 12, and the share did not pass its rule. The prompt then showed the oldest output of each full terminal. Thus the share needs that change.
+- The label: the form "The screen of an app that I used earlier:" and the shipped form both gave 65 matches in the 84 cases without a leak check.
+- `bottom` against the same build without the change for the terminals: 7 helped and 0 harmed (p = 0.016).
+- The prompts of `previous_app.jsonl`, `chat.jsonl`, `recall.jsonl`, `leaks.jsonl` and `tuning.jsonl` did not change.
+- The cost: the median prompt went from 653 to 1260 tokens, and the longest one from 1174 to 1498. The median first key without the prompt decoded before went from 700 ms to 1486 ms, while other programs compiled. With the prompt decoded before, it went from 159 ms to 186 ms.
+- A made-up prompt with three tables of numbers, long notes, earlier writing, a copy of digits, a full chat and 600 characters before the caret took 3039 tokens, against 2304 with one table. Thus a long text before the caret needs the larger context of a graphics card about 700 tokens sooner.
+- CPU (`--backend cpu --length short`, 12 of the cases): 1 helped and 0 harmed. The median prompt went from 558 to 886 tokens, and the median first key without the prompt decoded before from 3.9 s to 6.5 s. The slowest first key stayed the same (8.5 s and 8.4 s), because the total of 300 is also the cap of one app. This run is too small to show a gain. On Metal, the total of 300 with the plain split gave 7 helped and 0 harmed (p = 0.016).
+
 ## Text before the caret
 
 - A platform reads at most 9000 characters before the caret (`MAX_CHARS_BEFORE_CARET`). The backend sets how much of that text a session keeps (`Settings::text_limits`).
