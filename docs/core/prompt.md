@@ -112,6 +112,11 @@ These changes of the prompt did not ship:
   - The label of the newest app is "The screen of the app that I used just before:". The label of each older app is "The screen of the app that I used before that:". Thus a prompt with one other app stays the same as before the older apps.
 - The session keeps the part that it got at its start, also when its own screen read answers late or its examples change. The part comes before these parts, and it takes its budget before them. Thus the model runner can reuse the decode of the start of the prompt.
 - The part never goes into the reply words, the pick of the examples, the word bias or `history.bin`. They use only the screen text of the field.
+- A known limit: the read of the accessibility tree leaves out the text of the focused field. When the tree gives enough other words, no OCR runs, and the next app does not get the text of that field. In a document app, the tree gives few words, so the OCR reads the document. The same holds for a document that the user leaves before the first warm-up of the OCR ends.
+- Checked live on 2026-12-26 on macOS with made-up text, in TextEdit, Ghostty, Chrome with a local page, RSCode and Obsidian:
+  - After a document, a terminal and a web page, the prompt of a note had the text of all three, the newest first. A sentence with a fact of the document and one with a fact of the page got the right number.
+  - Arrow keys on the web page kept its text.
+  - The text of a terminal in RSCode was in the prompt of the note with "Use terminal text in other apps" on, and not with the switch off.
 
 ### Measure of the screen of the previous app
 
