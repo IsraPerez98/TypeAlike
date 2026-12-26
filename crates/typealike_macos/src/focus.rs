@@ -84,6 +84,43 @@ struct FrontmostApp {
     /// Whether the app did not answer the request for its web content tree yet, as an Electron app
     /// that still starts does.
     is_web_content_asleep: bool,
+    place: FocusedPlace,
+}
+
+/// What tells the place with the focus in an app apart from the other windows, tabs and panes of
+/// the app. The titles and the frames of two tabs can be equal, and a program in a terminal changes
+/// the title of its tab.
+#[derive(Debug, Default)]
+struct FocusedPlace {
+    /// The focused window of the app. Each tab of a tab bar of macOS is a window, as in Ghostty.
+    window: Option<CFRetained<AXUIElement>>,
+    /// The focused element of an app that gives no caret ([`gives_no_caret`]). Each pane of a
+    /// window of Ghostty has its own.
+    terminal: Option<CFRetained<AXUIElement>>,
+}
+
+impl FocusedPlace {
+    /// Takes the elements of `now`, and returns whether another window or another terminal has the
+    /// focus. An element that `now` lacks keeps the element from before, because a read that failed
+    /// tells nothing.
+    fn follow(&mut self, now: Self) -> FocusChange {
+        let is_another_window = is_replaced(&mut self.window, now.window);
+        let is_another_terminal = is_replaced(&mut self.terminal, now.terminal);
+        if is_another_window || is_another_terminal {
+            FocusChange::Changed
+        } else {
+            FocusChange::Unchanged
+        }
+    }
+}
+
+/// Puts `now` in place of `kept` when there is one, and returns whether they differ.
+fn is_replaced(kept: &mut Option<CFRetained<AXUIElement>>, now: Option<CFRetained<AXUIElement>>) -> bool {
+    let Some(now) = now else {
+        return false;
+    };
+    let before = kept.replace(now);
+    before.is_some() && before != *kept
 }
 
 impl FocusTracker {
@@ -109,7 +146,8 @@ impl FocusTracker {
         }
     }
 
-    /// Observes the frontmost app; returns whether it changed since the last call.
+    /// Observes the frontmost app and its focused window; returns whether another app, or another
+    /// window, tab or terminal of the app, has the focus since the last call.
     pub(crate) fn refresh(&mut self) -> FocusChange {
         let application = NSWorkspace::sharedWorkspace().frontmostApplication();
         let process = application
@@ -117,7 +155,11 @@ impl FocusTracker {
             .map(|application| application.processIdentifier());
         if process == self.frontmost_process() {
             self.wake_web_content_still_asleep(application.as_deref());
-            return FocusChange::Unchanged;
+            let place = self.read_place();
+            return self
+                .frontmost
+                .as_mut()
+                .map_or(FocusChange::Unchanged, |app| app.place.follow(place));
         }
         self.frontmost = application
             .as_ref()
@@ -130,9 +172,28 @@ impl FocusTracker {
                     .map(|identifier| identifier.to_string()),
                 is_eligible: !is_own_process(process),
                 is_web_content_asleep: true,
+                place: FocusedPlace::default(),
             });
         self.wake_web_content_still_asleep(application.as_deref());
+        let place = self.read_place();
+        if let Some(app) = &mut self.frontmost {
+            app.place = place;
+        }
         FocusChange::Changed
+    }
+
+    /// Reads the place with the focus in the frontmost app, or nothing in an app that TypeAlike
+    /// does not observe.
+    fn read_place(&self) -> FocusedPlace {
+        let Some(app) = self.frontmost.as_ref().filter(|app| app.is_eligible) else {
+            return FocusedPlace::default();
+        };
+        FocusedPlace {
+            window: copy_element(&application_element(app.process), FOCUSED_WINDOW_ATTRIBUTE),
+            terminal: gives_no_caret(app.app_id.as_deref())
+                .then(|| self.focused_element())
+                .flatten(),
+        }
     }
 
     /// Asks the frontmost app for its web content tree until it answers. An app that still starts
@@ -229,11 +290,7 @@ impl FocusTracker {
     /// the text area of a document only after an assistive app reads the tree of its window, and
     /// each new document window needs its own read.
     pub(crate) fn wake_field_text(&mut self) {
-        let Some(window) = self
-            .frontmost_process()
-            .map(application_element)
-            .and_then(|app| copy_element(&app, FOCUSED_WINDOW_ATTRIBUTE))
-        else {
+        let Some(window) = self.frontmost.as_ref().and_then(|app| app.place.window.clone()) else {
             return;
         };
         if self
@@ -620,6 +677,75 @@ mod tests {
         });
 
         assert_eq!(answers, [false; 2]);
+    }
+
+    /// A made-up window or terminal. Two elements of one process are equal, and the elements of two
+    /// processes differ, as the elements of two windows do.
+    fn element(process: i32) -> CFRetained<AXUIElement> {
+        application_element(process)
+    }
+
+    /// What a place in the window 1 and the terminal 2 answers to a look that finds `window` and
+    /// `terminal`.
+    fn change_after(
+        window: Option<CFRetained<AXUIElement>>,
+        terminal: Option<CFRetained<AXUIElement>>,
+    ) -> FocusChange {
+        let mut place = FocusedPlace {
+            window: Some(element(1)),
+            terminal: Some(element(2)),
+        };
+        place.follow(FocusedPlace { window, terminal })
+    }
+
+    #[test]
+    fn another_window_and_another_terminal_of_the_app_change_the_focus() {
+        let changes = [
+            change_after(Some(element(3)), Some(element(2))),
+            change_after(Some(element(1)), Some(element(3))),
+        ];
+
+        assert_eq!(changes, [FocusChange::Changed; 2]);
+    }
+
+    #[test]
+    fn same_window_and_a_read_that_failed_do_not_change_the_focus() {
+        let changes = [
+            change_after(Some(element(1)), Some(element(2))),
+            change_after(None, Some(element(2))),
+            change_after(Some(element(1)), None),
+            change_after(None, None),
+        ];
+
+        assert_eq!(changes, [FocusChange::Unchanged; 4]);
+    }
+
+    #[test]
+    fn first_window_that_an_app_gives_does_not_change_the_focus() {
+        let mut place = FocusedPlace::default();
+
+        let change = place.follow(FocusedPlace {
+            window: Some(element(1)),
+            terminal: None,
+        });
+
+        assert_eq!(change, FocusChange::Unchanged);
+    }
+
+    #[test]
+    fn another_window_after_a_read_that_failed_changes_the_focus() {
+        let mut place = FocusedPlace {
+            window: Some(element(1)),
+            terminal: None,
+        };
+        place.follow(FocusedPlace::default());
+
+        let change = place.follow(FocusedPlace {
+            window: Some(element(3)),
+            terminal: None,
+        });
+
+        assert_eq!(change, FocusChange::Changed);
     }
 
     #[test]

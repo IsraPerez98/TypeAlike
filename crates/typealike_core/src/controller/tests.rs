@@ -1,6 +1,7 @@
 //! Tests of the controller with a fake shell and fake services.
 
 mod about;
+mod another_window;
 mod badge;
 mod badge_place;
 mod browsing;
