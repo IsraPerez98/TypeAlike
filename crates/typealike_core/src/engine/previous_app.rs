@@ -24,6 +24,8 @@ pub(crate) const MAX_PREVIOUS_SCREEN_AGE: Duration = Duration::from_mins(10);
 const MAX_PREVIOUS_APPS: usize = 3;
 /// The most estimated tokens of the screen text of one other app in a prompt.
 const PREVIOUS_SCREEN_TOKENS: TokenCount = TokenCount(300);
+/// The fewest estimated tokens of a part of a screen, about 4 lines. Fewer tell nothing.
+const MIN_PART_TOKENS: u32 = 50;
 
 /// The newest screen read in an app.
 struct AppScreen {
@@ -416,14 +418,19 @@ fn with_newest_output_nearest(mut text: ScreenText, app_id: &str) -> ScreenText 
 
 /// Splits `budget` over the screens with `sizes`, the newest first. The newest screen takes all it
 /// needs. The older screens share the rest evenly, and a short one leaves its rest to the others.
+/// A part of a screen gets at least [`MIN_PART_TOKENS`], so a newer screen takes a share below that.
 fn shares_of_budget(budget: u32, sizes: &[u32]) -> Vec<u32> {
     let mut left = budget;
     (0..sizes.len())
         .map(|index| {
-            let later = &sizes[index + 1..];
+            let (size, later) = (sizes[index], &sizes[index + 1..]);
             let even_share = left / u32::try_from(later.len() + 1).expect("a prompt shows few screens");
-            let least = if index == 0 { left } else { even_share };
-            let share = sizes[index].min(least.max(left.saturating_sub(later.iter().sum())));
+            let takes_all = index == 0 || even_share < MIN_PART_TOKENS;
+            let least = if takes_all { left } else { even_share };
+            let share = size.min(least.max(left.saturating_sub(later.iter().sum())));
+            if share < size.min(MIN_PART_TOKENS) {
+                return 0;
+            }
             left -= share;
             share
         })
@@ -436,7 +443,7 @@ mod tests {
 
     #[test]
     fn newest_screen_takes_all_it_needs_and_the_older_screens_share_the_rest() {
-        let cases: [(u32, &[u32], &[u32]); 7] = [
+        let cases: [(u32, &[u32], &[u32]); 8] = [
             (600, &[], &[]),
             (600, &[300], &[300]),
             (600, &[300, 300], &[300, 300]),
@@ -444,10 +451,24 @@ mod tests {
             (600, &[300, 300, 90], &[300, 210, 90]),
             (600, &[300, 90, 300], &[300, 90, 210]),
             (300, &[300, 300, 300], &[300, 0, 0]),
+            (300, &[90, 300, 300], &[90, 105, 105]),
         ];
 
         let shares = cases.map(|(budget, sizes, _)| shares_of_budget(budget, sizes));
 
         assert_eq!(shares, cases.map(|(_, _, expected)| expected.to_vec()));
+    }
+
+    #[test]
+    fn screen_that_would_show_only_a_fragment_gives_its_share_to_a_newer_screen_or_goes() {
+        let cases: [(&[u32], &[u32]); 3] = [
+            (&[240, 300, 300], &[240, 60, 0]),
+            (&[280, 300, 300], &[280, 0, 0]),
+            (&[280, 15, 300], &[280, 15, 0]),
+        ];
+
+        let shares = cases.map(|(sizes, _)| shares_of_budget(300, sizes));
+
+        assert_eq!(shares, cases.map(|(_, expected)| expected.to_vec()));
     }
 }
