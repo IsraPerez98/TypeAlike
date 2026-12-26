@@ -20,6 +20,7 @@ const MAIL_APP: &str = "com.apple.mail";
 const PASSWORD_MANAGER: &str = "com.1password.1password";
 const BROWSER: &str = "com.apple.Safari";
 const BANK_SITE: &str = "bank.example";
+const NEWS_SITE: &str = "news.example";
 const START: Timestamp = Timestamp(1_793_890_800);
 const MINUTE: u64 = 60;
 const BLOCK: &str = "The screen of the app that I used just before: Numbers\n“Order 1042 total: 3,150.00\nOrder 1043 total: 980.00\n”";
@@ -80,6 +81,16 @@ fn settle_in_sheet(harness: &mut Harness) {
     harness.take_calls();
 }
 
+/// Settles the input on a page of a website in the browser, without a text field.
+fn settle_on_a_page(harness: &mut Harness, domain: &str) {
+    move_focus_to(harness, BROWSER, "Safari");
+    harness.shell.surroundings.domain = Some(domain.to_owned());
+    harness.shell.surroundings.field_text = None;
+    harness.shell.field = Field::Excluded;
+    harness.settle_input();
+    harness.shell.field = Field::Open;
+}
+
 /// Puts the focus in Mail, settles the input there, and answers the read of its screen.
 fn settle_in_mail(harness: &mut Harness) {
     move_focus_to(harness, MAIL_APP, "Mail");
@@ -110,11 +121,15 @@ fn app_window_read(harness: &mut Harness) -> ScreenReadId {
         .expect("the controller read a window")
 }
 
-fn sheet_window() -> AppWindow {
+fn window_of(app_id: &str) -> AppWindow {
     AppWindow {
-        app_id: SHEET_APP.to_owned(),
+        app_id: app_id.to_owned(),
         ocr: None,
     }
+}
+
+fn sheet_window() -> AppWindow {
+    window_of(SHEET_APP)
 }
 
 /// The windows that a session in Mail reads after the input settled in the spreadsheet app.
@@ -535,4 +550,174 @@ fn app_that_shares_no_earlier_writing_with_all_apps_reads_no_window_of_the_app_b
         scopes.map(|scope| windows_read_after_the_sheet(settings_with_scope(MAIL_APP, "Mail", scope)));
 
     assert_eq!(windows, [vec![], vec![]]);
+}
+
+#[test]
+fn move_to_a_page_without_a_text_field_reads_the_window_of_the_app_before() {
+    let mut harness = harness(Settings::default());
+    settle_in_sheet(&mut harness);
+
+    settle_on_a_page(&mut harness, NEWS_SITE);
+
+    assert_eq!(windows_read(&mut harness), [sheet_window()]);
+}
+
+#[test]
+fn move_to_an_app_without_suggestions_reads_the_window_of_the_app_before() {
+    let mut harness = harness(Settings::default());
+    settle_on_a_page(&mut harness, NEWS_SITE);
+    move_focus_to(&mut harness, SHEET_APP, "Numbers");
+
+    harness.settle_input();
+
+    assert_eq!(windows_read(&mut harness), [window_of(BROWSER)]);
+}
+
+#[test]
+fn click_in_an_app_without_suggestions_reads_no_window_again() {
+    let mut harness = harness(Settings::default());
+    settle_on_a_page(&mut harness, NEWS_SITE);
+    settle_in_sheet(&mut harness);
+
+    settle_in_sheet(&mut harness);
+
+    assert_eq!(windows_read(&mut harness), []);
+}
+
+#[test]
+fn app_with_a_session_from_a_key_reads_the_window_of_the_app_before_at_its_settle() {
+    let mut harness = harness(Settings::default());
+    settle_in_sheet(&mut harness);
+    move_focus_to(&mut harness, MAIL_APP, "Mail");
+    harness.press(Key::Char('H'));
+    harness.shell.focus_change = FocusChange::Unchanged;
+    harness.take_calls();
+
+    harness.settle_input();
+
+    assert_eq!(windows_read(&mut harness), [sheet_window()]);
+}
+
+#[test]
+fn window_answer_in_a_running_session_prepares_no_prompt() {
+    let mut harness = harness(Settings::default());
+    harness.shell.app_window_read = AppWindowRead::Later;
+    settle_in_sheet(&mut harness);
+    move_focus_to(&mut harness, MAIL_APP, "Mail");
+    harness.press(Key::Char('H'));
+    harness.shell.focus_change = FocusChange::Unchanged;
+    harness.settle_input();
+    let read = app_window_read(&mut harness);
+    let requests = harness.requests().len();
+
+    answer_screen(&mut harness, read, sheet_screen());
+
+    assert_eq!(harness.requests().len(), requests);
+}
+
+#[test]
+fn window_that_no_app_read_after_the_user_left_it_is_read_in_the_next_app() {
+    let mut harness = harness(settings_with_scope(DOCUMENT_APP, "Pages", HistoryScope::ThisApp));
+    settle_in_sheet(&mut harness);
+    move_focus_to(&mut harness, DOCUMENT_APP, "Pages");
+    let read = harness.settle_input_to_read_screen();
+    answer_screen(&mut harness, read, ScreenText::default());
+    harness.take_calls();
+
+    settle_in_mail(&mut harness);
+
+    assert_eq!(windows_read(&mut harness), [sheet_window()]);
+}
+
+#[test]
+fn app_waits_for_the_window_read_of_the_app_before_the_last_one() {
+    let mut harness = harness(Settings::default());
+    harness.shell.app_window_read = AppWindowRead::Later;
+    settle_in_sheet(&mut harness);
+    settle_on_a_page(&mut harness, NEWS_SITE);
+    let sheet_read = app_window_read(&mut harness);
+    settle_in_mail(&mut harness);
+    harness.take_calls();
+
+    answer_screen(&mut harness, sheet_read, sheet_screen());
+
+    assert_eq!(
+        (windows_read(&mut harness), harness.last_request()),
+        (vec![window_of(BROWSER)], None)
+    );
+}
+
+#[test]
+fn window_answer_before_the_screen_read_of_the_field_prepares_no_prompt() {
+    let mut harness = harness(Settings::default());
+    harness.shell.app_window_read = AppWindowRead::Later;
+    settle_in_sheet(&mut harness);
+    settle_on_a_page(&mut harness, NEWS_SITE);
+    let sheet_read = app_window_read(&mut harness);
+    move_focus_to(&mut harness, MAIL_APP, "Mail");
+    harness.settle_input_to_read_screen();
+
+    answer_screen(&mut harness, sheet_read, sheet_screen());
+
+    assert_eq!(
+        (windows_read(&mut harness), harness.last_request()),
+        (vec![], None)
+    );
+}
+
+#[test]
+fn window_on_another_website_than_the_last_read_of_the_browser_is_read() {
+    let mut harness = harness(Settings::default());
+    move_focus_to(&mut harness, BROWSER, "Safari");
+    harness.shell.surroundings.domain = Some(BANK_SITE.to_owned());
+    let read = harness.settle_input_to_read_screen();
+    answer_screen(&mut harness, read, sheet_screen());
+    settle_on_a_page(&mut harness, NEWS_SITE);
+    harness.take_calls();
+
+    settle_in_mail(&mut harness);
+
+    assert_eq!(windows_read(&mut harness), [window_of(BROWSER)]);
+}
+
+#[test]
+fn window_text_that_answers_after_a_secret_typed_there_stays_out() {
+    let mut harness = harness(Settings::default());
+    harness.shell.app_window_read = AppWindowRead::Later;
+    settle_in_sheet(&mut harness);
+    settle_on_a_page(&mut harness, NEWS_SITE);
+    let sheet_read = app_window_read(&mut harness);
+    move_focus_to(&mut harness, SHEET_APP, "Numbers");
+    harness.shell.field = Field::Excluded;
+    harness.press(Key::Char('k'));
+    harness.shell.field = Field::Open;
+    answer_screen(&mut harness, sheet_read, sheet_screen());
+    harness.shell.app_window_read = AppWindowRead::Now(None);
+
+    settle_in_mail(&mut harness);
+
+    let prompt = last_prompt(&harness);
+    assert!(!prompt.contains("Order 1042"), "{prompt}");
+}
+
+#[test]
+fn app_that_shares_no_earlier_writing_with_all_apps_waits_for_no_window_read() {
+    let mut harness = harness(settings_with_scope(MAIL_APP, "Mail", HistoryScope::ThisApp));
+    harness.shell.app_window_read = AppWindowRead::Later;
+    settle_in_sheet(&mut harness);
+
+    settle_in_mail(&mut harness);
+
+    assert!(harness.last_request().is_some());
+}
+
+#[test]
+fn paused_suggestions_read_no_window() {
+    let mut harness = harness(Settings::default());
+    settle_in_sheet(&mut harness);
+    harness.toggle_pause();
+
+    settle_on_a_page(&mut harness, NEWS_SITE);
+
+    assert_eq!(windows_read(&mut harness), []);
 }

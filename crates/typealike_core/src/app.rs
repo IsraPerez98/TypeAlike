@@ -150,9 +150,9 @@ pub enum SettledWork {
         /// Where to read the text.
         source: ScreenSource,
     },
-    /// Read the text of `window`, the front window of the app that the user left, off the thread
-    /// of the keys, for the session that starts in the focused field. Give the answer with the id
-    /// `read` to [`App::on_app_window_read`].
+    /// Read the text of `window`, the front window of an app that the user left, off the thread of
+    /// the keys, for the sessions in other apps. Give the answer with the id `read` to
+    /// [`App::on_app_window_read`].
     ReadAppWindow {
         /// The id of the answer.
         read: ScreenReadId,
@@ -637,8 +637,9 @@ impl App {
     /// a read of the screen, unless the session has its final screen text or waits for a read.
     /// Else, without a session, it prepares the prompt of the focused field of `desktop` with
     /// [`PromptPreparation::OnFocus`], or in a place where the earlier writing has a text, unless a
-    /// game or an app in full screen keeps the model unloaded until a key. In a place where
-    /// suggestions are off, it does nothing.
+    /// game or an app in full screen keeps the model unloaded until a key. When nothing of this is
+    /// due, also in a place where suggestions are off, it reads the window of an app that the user
+    /// left and that has no read yet.
     ///
     /// From the third settle in a row in one app that reads the screen or prepares a prompt without
     /// a key between them, that read and that preparation wait ([`SettledWork::Wait`]). The rest of
@@ -648,6 +649,13 @@ impl App {
         self.settled_reads.follow_app(desktop.surroundings().app_id);
         self.engine.end_typing();
         self.engine.note_focused_app(desktop);
+        self.settled_field_work(has_waited, desktop)
+            .or_else(|| self.read_left_window(desktop))
+    }
+
+    /// The work of [`on_input_settled`](Self::on_input_settled) for the focused field of `desktop`,
+    /// where the read of the screen already `has_waited` or not.
+    fn settled_field_work(&mut self, has_waited: bool, desktop: &dyn Desktop) -> Option<SettledWork> {
         let is_excluded = desktop.field() == Field::Excluded;
         if !self.offers_suggestions() || is_excluded || !self.allows_suggestions_in(desktop) {
             return None;
@@ -706,7 +714,7 @@ impl App {
         if self.engine.has_session() && !has_new_preface {
             return None;
         }
-        self.read_app_window_or_prepare(desktop)
+        self.read_left_window_or_prepare(desktop)
     }
 
     /// Handles the answer to a read of the screen. When the lines of the accessibility tree that
@@ -766,7 +774,7 @@ impl App {
             ScreenAnswer::Dropped => None,
             _ if !is_active => None,
             ScreenAnswer::ChangedSuggestionPrompt => Some(SettledWork::Suggest(self.engine.request_again())),
-            ScreenAnswer::Kept => self.read_app_window_or_prepare(desktop),
+            ScreenAnswer::Kept => self.read_left_window_or_prepare(desktop),
         }
     }
 
@@ -784,32 +792,52 @@ impl App {
         self.engine.waiting_app_window_read()
     }
 
-    /// Handles the answer to the read of the window of the app that the user left. Its lines go
-    /// into the session that starts in the focused field of `desktop`. Then, as after the answer
-    /// to a read of the screen, it returns the request that prepares the prompt of that field.
+    /// Handles the answer to the read of the window of an app that the user left. Its text goes into
+    /// the session that starts in the focused field of `desktop`, and into later sessions. Then it
+    /// returns the read of the next app that the user left, else, without a session, the request
+    /// that prepares the prompt of that field. While a read of the screen runs, its answer does this
+    /// work.
     pub fn on_app_window_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> Option<SettledWork> {
-        if !self.engine.on_app_window_read(read, desktop) || !self.is_screen_read_active(desktop) {
+        if !self.engine.on_app_window_read(read, desktop) || self.engine.is_reading_screen() {
             return None;
+        }
+        if self.engine.has_session() || !self.is_screen_read_active(desktop) {
+            return self.read_left_window(desktop);
+        }
+        self.read_left_window_or_prepare(desktop)
+    }
+
+    /// Returns the read of the window of an app that the user left, for the session that a
+    /// preparation starts in the focused field of `desktop`, when the engine starts one. Else it
+    /// returns that preparation, or nothing while such a read waits for its answer. A session that
+    /// runs, and an app that gets no screen of another app, wait for no such read.
+    fn read_left_window_or_prepare(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        if !self.engine.has_session() && self.engine.uses_previous_screens(desktop) {
+            if let Some(work) = self.read_left_window(desktop) {
+                return Some(work);
+            }
+            if self.engine.waiting_app_window_read().is_some() {
+                return None;
+            }
         }
         self.prepare_on_focus(desktop).map(SettledWork::Prepare)
     }
 
-    /// Returns the read of the window of the app that the user left, for the session that a
-    /// preparation starts in the focused field of `desktop`, when the engine starts one. Else it
-    /// returns that preparation. The read can use the OCR of the whole window when the OCR reads
-    /// at once.
-    fn read_app_window_or_prepare(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
-        let starts_session =
-            !self.engine.has_session() && self.is_preparation_due(desktop) && !self.waits_for_text_request();
-        if starts_session {
-            let ocr = self.reads_ocr_at_once(desktop).then_some(OcrRead {
-                area: ReadArea::Window,
-            });
-            if let Some((read, window)) = self.engine.start_app_window_read(desktop, ocr) {
-                return Some(SettledWork::ReadAppWindow { read, window });
-            }
+    /// Returns the read of the window of an app that the user left before the app of `desktop`, when
+    /// the engine starts one. It starts none while suggestions are off or TypeAlike prepares no
+    /// prompt there, so that the read never delays the first suggestion. The read can use the OCR
+    /// of the whole window when the OCR reads at once.
+    fn read_left_window(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        let is_due =
+            self.offers_suggestions() && self.is_preparation_due(desktop) && !self.waits_for_text_request();
+        if !is_due {
+            return None;
         }
-        self.prepare_on_focus(desktop).map(SettledWork::Prepare)
+        let ocr = self.reads_ocr_at_once(desktop).then_some(OcrRead {
+            area: ReadArea::Window,
+        });
+        let (read, window) = self.engine.start_app_window_read(desktop, ocr)?;
+        Some(SettledWork::ReadAppWindow { read, window })
     }
 
     /// Ends the warm-up of the OCR, with its success or its failure. When a warm-up ran, the

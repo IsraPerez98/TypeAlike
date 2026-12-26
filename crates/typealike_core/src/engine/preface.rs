@@ -277,6 +277,11 @@ impl Engine {
             .or(is_looking.then_some(ScreenSource::Cursor))
     }
 
+    /// Whether a read of the text of the screen waits for its answer.
+    pub(crate) fn is_reading_screen(&self) -> bool {
+        self.screen_reads.is_reading()
+    }
+
     /// Ends the read of the screen and the look at the cursor that wait for their answers, as
     /// answers without text. An OCR read keeps the text of the read of the tree before it. The
     /// session still reads the screen again, as if it had no answer, and the late answers drop.

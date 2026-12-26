@@ -12,6 +12,7 @@ use crate::key::{Key, Press};
 use crate::settings::{
     HistoryAccess, HistoryScope, PersonalizationSettings, PreviousAppText, PrivateWindowRule,
     PromptPreparation, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings, SuggestionPlaces,
+    SuggestionSite,
 };
 use crate::test_support::history_app;
 
@@ -31,6 +32,7 @@ struct Window {
     app_id: &'static str,
     app_name: &'static str,
     title: &'static str,
+    domain: Option<&'static str>,
     field: Field,
     is_search_field: bool,
     now: Option<Timestamp>,
@@ -42,6 +44,7 @@ impl Window {
             app_id,
             app_name,
             title: "Q3 budget",
+            domain: None,
             field: Field::Open,
             is_search_field: false,
             now: Some(START),
@@ -64,6 +67,7 @@ impl Desktop for Window {
             app_name: Some(self.app_name.to_owned()),
             app_id: Some(self.app_id.to_owned()),
             window_title: Some(self.title.to_owned()),
+            domain: self.domain.map(str::to_owned),
             field_text: Some(FieldText::default()),
             is_search_field: self.is_search_field,
             ..Surroundings::default()
@@ -240,6 +244,30 @@ fn previous_app_screen_stays_out_after_its_app_turns_off_for_the_screen_text() {
     };
 
     let prompt = chat_prompt_after_document(ScreenTextSettings::default(), Some(document_off));
+
+    assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+#[test]
+fn previous_app_screen_stays_out_after_its_website_turns_off() {
+    let page = Window {
+        domain: Some("bank.example"),
+        ..Window::of(BROWSER, "Safari")
+    };
+    let mut app = app();
+    read_and_leave(&mut app, &page, document_screen());
+    app.use_settings(&Settings {
+        suggestion_places: SuggestionPlaces {
+            sites: vec![SuggestionSite {
+                host: "bank.example".to_owned(),
+                is_on: false,
+            }],
+            ..SuggestionPlaces::default()
+        },
+        ..settings_with(ScreenTextSettings::default())
+    });
+
+    let prompt = prompt_after_key(&mut app, &chat());
 
     assert!(!prompt.contains(NORTH), "{prompt}");
 }
