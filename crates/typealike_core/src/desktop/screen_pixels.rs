@@ -2,6 +2,7 @@
 //! not tell it.
 
 mod cursor;
+mod pane;
 
 use std::fmt;
 use std::ops::Range;
@@ -701,6 +702,70 @@ mod tests {
         let canvas = Canvas::of(FIELD).paint(at_edge, CURSOR);
 
         assert_eq!(canvas.pixels().cursor_blocks(), []);
+    }
+
+    /// The border of the panes of a window, as faint as in a dark theme.
+    const BORDER: PixelColor = gray(41);
+    /// The pane of a terminal between borders in a window of [`FIELD`], whose other panes have the
+    /// background of the terminal.
+    const TERMINAL_PANE: ScreenRect = rect(31, 21, 119, 70);
+    /// The cell of the cursor in [`TERMINAL_PANE`], after the text of its input line.
+    const PANE_CELL: ScreenRect = rect(50, 50, 57, 64);
+
+    /// A window with a side bar at the left, an editor above [`TERMINAL_PANE`] and a status bar
+    /// below it.
+    fn window_with_a_terminal_pane() -> Canvas {
+        Canvas::of(FIELD)
+            .paint(rect(30, 0, 31, 70), BORDER)
+            .paint(rect(30, 20, 120, 21), BORDER)
+            .paint(rect(30, 70, 120, 71), BORDER)
+            .paint(rect(119, 20, 120, 71), BORDER)
+            .paint(rect(36, 52, 48, 62), TEXT)
+            .paint(PANE_CELL, CURSOR)
+    }
+
+    #[test]
+    fn pane_of_a_terminal_ends_at_its_borders() {
+        let pixels = window_with_a_terminal_pane().pixels();
+
+        assert_eq!(pixels.pane_around(PANE_CELL), Some(TERMINAL_PANE));
+    }
+
+    #[test]
+    fn pane_of_a_terminal_holds_the_text_on_both_sides_of_a_rule_line() {
+        let rule = rect(TERMINAL_PANE.left + 2, 44, TERMINAL_PANE.right - 2, 45);
+
+        let pixels = window_with_a_terminal_pane().paint(rule, RULE).pixels();
+
+        assert_eq!(pixels.pane_around(PANE_CELL), Some(TERMINAL_PANE));
+    }
+
+    #[test]
+    fn pane_of_a_terminal_leaves_out_the_open_tab_above_it() {
+        let opening_of_the_tab = rect(40, 20, 60, 21);
+
+        let pixels = window_with_a_terminal_pane()
+            .paint(rect(30, 10, 120, 11), BORDER)
+            .paint(rect(39, 10, 40, 21), BORDER)
+            .paint(rect(60, 10, 61, 21), BORDER)
+            .paint(opening_of_the_tab, BACKGROUND)
+            .pixels();
+
+        assert_eq!(pixels.pane_around(PANE_CELL), Some(TERMINAL_PANE));
+    }
+
+    #[test]
+    fn terminal_without_borders_fills_the_window() {
+        let pixels = Canvas::of(FIELD).paint(PANE_CELL, CURSOR).pixels();
+
+        assert_eq!(pixels.pane_around(PANE_CELL), Some(FIELD));
+    }
+
+    #[test]
+    fn cell_outside_the_pixels_has_no_pane() {
+        let pixels = window_with_a_terminal_pane().pixels();
+
+        assert_eq!(pixels.pane_around(rect(118, 50, 125, 64)), None);
     }
 
     #[test]

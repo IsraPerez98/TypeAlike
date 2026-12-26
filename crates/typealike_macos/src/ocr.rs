@@ -1479,11 +1479,15 @@ mod tests {
         }
     }
 
+    fn sides(frame: ScreenRect) -> String {
+        format!("{},{},{},{}", frame.left, frame.top, frame.right, frame.bottom)
+    }
+
     /// Finds the cursor blocks in the captures that the manifest at `CURSOR_REPLAY` lists, one
     /// capture on each line: its path, its pixels for each point, and the frame of the field in
     /// points of the capture (left, top, right, bottom). Writes one line for each capture to the
     /// file at `CURSOR_REPLAY_OUT`: its path, the time of the search in microseconds, and the frame
-    /// of each block.
+    /// of each block with the frame of the pane around it.
     #[test]
     #[ignore = "reads local captures of the screen, which never go into the repo"]
     fn captures_give_their_cursor_blocks() {
@@ -1510,14 +1514,18 @@ mod tests {
             let band = CGRect::new(CGPoint::ZERO, size);
             let field = CGRect::new(CGPoint::new(left, top), CGSize::new(right - left, bottom - top));
             let started = Instant::now();
-            let blocks = field_pixels(&image, band, scale, field).map(|pixels| pixels.cursor_blocks());
+            let pixels = field_pixels(&image, band, scale, field);
+            let blocks = pixels.as_ref().map(ScreenPixels::cursor_blocks);
             let search = started.elapsed();
-            let shown = blocks.map_or_else(
+            let shown = pixels.zip(blocks).map_or_else(
                 || "none".to_owned(),
-                |blocks| {
+                |(pixels, blocks)| {
                     blocks
                         .iter()
-                        .map(|block| format!("{},{},{},{}", block.left, block.top, block.right, block.bottom))
+                        .map(|block| {
+                            let pane = pixels.pane_around(*block).map_or_else(String::new, sides);
+                            format!("{}@{pane}", sides(*block))
+                        })
                         .collect::<Vec<_>>()
                         .join(" ")
                 },
