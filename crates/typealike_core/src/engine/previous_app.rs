@@ -5,7 +5,8 @@
 use std::time::Duration;
 
 use crate::desktop::{
-    AppWindow, Desktop, Field, OcrRead, ScreenRead, ScreenReadId, ScreenText, Surroundings, Timestamp,
+    AppWindow, Desktop, Field, OcrRead, ScreenRead, ScreenReadId, ScreenRect, ScreenText, Surroundings,
+    Timestamp,
 };
 use crate::excerpt::estimated_tokens;
 use crate::inference::TokenCount;
@@ -13,7 +14,7 @@ use crate::place;
 use crate::private_window;
 use crate::prompt::PreviousScreen;
 use crate::screen::{self, FieldContent, LineScope};
-use crate::settings::HistoryScope;
+use crate::settings::{HistoryScope, is_terminal};
 
 use super::{Engine, read_surroundings};
 
@@ -188,7 +189,7 @@ impl Engine {
         self.app_screens.note_focus(app);
         if let Some(focused) = self.app_screens.focused_mut(&app_id) {
             focused.screen = Some(AppScreen {
-                text,
+                text: with_newest_output_nearest(text, &app_id),
                 scope: LineScope::of(&surroundings),
                 domain: surroundings.domain,
                 read_at,
@@ -299,7 +300,7 @@ impl Engine {
             .find(|app| is_allowed && app.app_id == wait.app_id);
         if let Some(app) = app {
             app.screen = Some(AppScreen {
-                text,
+                text: with_newest_output_nearest(text, &wait.app_id),
                 scope: LineScope::Window,
                 domain: wait.domain,
                 read_at,
@@ -399,6 +400,18 @@ impl Engine {
     fn shares_with_all_apps(&self, app_id: &str) -> bool {
         self.personalization.scope_of(app_id) == HistoryScope::AllApps
     }
+}
+
+/// Returns `text` with a caret at the bottom of its field when it is a read of a terminal without a
+/// caret, because the newest output of a terminal is at the bottom.
+fn with_newest_output_nearest(mut text: ScreenText, app_id: &str) -> ScreenText {
+    if text.caret.is_none() && is_terminal(app_id) {
+        text.caret = Some(ScreenRect {
+            top: text.field.bottom,
+            ..text.field
+        });
+    }
+    text
 }
 
 /// Splits `budget` over the screens with `sizes`, the newest first. The newest screen takes all it

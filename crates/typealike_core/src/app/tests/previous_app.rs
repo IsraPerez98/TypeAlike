@@ -704,3 +704,30 @@ fn older_apps_share_the_rest_of_the_lines_on_a_graphics_card_and_get_none_on_the
 
     assert_eq!(line_counts, [[23, 11, 11], [23, 0, 0]]);
 }
+
+#[test]
+fn terminal_without_a_caret_shows_its_newest_output_in_the_next_app() {
+    let terminal = Window::of("com.apple.Terminal", "Terminal");
+    let output = long_screen("alpha", 40);
+    let window_frame = ScreenRect {
+        left: 0,
+        top: 0,
+        right: 500,
+        bottom: 820,
+    };
+    let screen = ScreenText {
+        field: window_frame,
+        ..output
+    };
+    let mut app = App::new();
+    app.use_settings(&Settings {
+        personalization: with_scope(terminal.app_id, terminal.app_name, HistoryScope::AllApps),
+        ..settings_with(ScreenTextSettings::default())
+    });
+    read_and_leave(&mut app, &terminal, screen);
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    let has_line = |index: usize| prompt.contains(&format!("4,200 units {index}\n"));
+    assert_eq!([0, 39].map(has_line), [false, true], "{prompt}");
+}
