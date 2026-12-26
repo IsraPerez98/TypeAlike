@@ -143,6 +143,7 @@ These changes of the prompt did not ship:
   - After a document, a terminal and a web page, the prompt of a note had the text of all three, the newest first. A sentence with a fact of the document and one with a fact of the page got the right number.
   - Arrow keys on the web page kept its text.
   - The text of a terminal in RSCode was in the prompt of the note with "Use terminal text in other apps" on, and not with the switch off.
+  - Four rounds through a document, a terminal, a web page and a note, with one typed sentence in each round, cost about the same as in the build that shows only the newest app. The OCR ran 24 times against 23, and the peak footprint was 595 MB against 592 MB. The model prepared 26 prompts in both builds, in 5.1 s against 4.3 s. The median time from a key to its ghost text stayed at 48 ms.
 
 ### Measure of the screen of the previous app
 
