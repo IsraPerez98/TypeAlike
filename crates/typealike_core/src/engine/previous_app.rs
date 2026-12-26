@@ -27,6 +27,8 @@ struct AppScreen {
     app_id: String,
     screen: PreviousScreen,
     read_at: Timestamp,
+    /// Whether the app can show other lines now, because a later read of its screen waits.
+    is_outdated: bool,
 }
 
 /// An app that had the focus, from the settles of the input in it.
@@ -87,12 +89,12 @@ impl AppScreens {
         self.focused.as_ref().map(|focused| focused.app_id.as_str())
     }
 
-    /// Whether a kept read of `app` came after the focus came to it.
+    /// Whether a kept read of `app` came after the focus came to it, and no later read waits.
     fn has_read_since_focus(&self, app: &FocusedApp) -> bool {
         [&self.newest, &self.before]
             .into_iter()
             .flatten()
-            .any(|screen| screen.app_id == app.app_id && screen.read_at >= app.since)
+            .any(|screen| screen.app_id == app.app_id && screen.read_at >= app.since && !screen.is_outdated)
     }
 
     /// Keeps `screen` as the newest read. The newest read of another app becomes the read before.
@@ -157,6 +159,7 @@ impl Engine {
                 lines,
             },
             read_at,
+            is_outdated: false,
         });
     }
 
@@ -175,6 +178,18 @@ impl Engine {
             has_secret: false,
             is_read_asked: false,
         });
+    }
+
+    /// Notes that a read of the focused app waits. When the user leaves the app before that read, a
+    /// session in the next app reads the window of the app.
+    pub(crate) fn note_waiting_read(&mut self) {
+        let screens = &mut self.app_screens;
+        let Some(focused) = &screens.focused else {
+            return;
+        };
+        for screen in [&mut screens.newest, &mut screens.before].into_iter().flatten() {
+            screen.is_outdated |= screen.app_id == focused.app_id;
+        }
     }
 
     /// Forgets the screen of the focused app of `desktop`, for when the user types a secret there,
@@ -269,6 +284,7 @@ impl Engine {
                     lines: lines_near_field(&text, LineScope::Window),
                 },
                 read_at,
+                is_outdated: false,
             });
         }
         true

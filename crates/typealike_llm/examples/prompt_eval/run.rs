@@ -516,6 +516,7 @@ impl Typing<'_> {
         };
         while let Some(next) = work {
             work = match next {
+                SettledWork::Wait => app.on_input_settled(field),
                 SettledWork::ReadScreen { read, .. } => {
                     settled.has_read_screen = true;
                     let screen_read = ScreenRead {

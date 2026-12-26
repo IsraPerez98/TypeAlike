@@ -6,7 +6,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use typealike_core::app::{App, INPUT_SETTLE_DELAY, SettledWork};
+use typealike_core::app::{App, BROWSING_SETTLE_DELAY, INPUT_SETTLE_DELAY, SettledWork};
 use typealike_core::desktop::{ScreenRead, ScreenReadId};
 use typealike_core::engine::Reaction;
 use typealike_core::inference::{InferenceEvent, InferenceRequest, ModelRunner as _};
@@ -184,6 +184,7 @@ impl TimedRun<'_> {
 
     fn start(&mut self, work: Option<SettledWork>) {
         match work {
+            Some(SettledWork::Wait) => self.settle_at = Some(self.clock.now() + BROWSING_SETTLE_DELAY),
             Some(SettledWork::ReadScreen { read, .. }) => {
                 self.read_at = Some((self.clock.now() + SCREEN_READ_TIME, read));
             }

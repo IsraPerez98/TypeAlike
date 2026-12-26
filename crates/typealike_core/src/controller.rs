@@ -24,8 +24,8 @@ use services::delivering_sink;
 use tab_hold::TabHold;
 
 use crate::app::{
-    App, BadgeCommand, BadgeMenu, BadgeSettings, BadgeView, GpuMemoryState, INPUT_SETTLE_DELAY,
-    ModelPresence, SettledWork, TrayCommand, TrayOutcome, TrayView,
+    App, BROWSING_SETTLE_DELAY, BadgeCommand, BadgeMenu, BadgeSettings, BadgeView, GpuMemoryState,
+    INPUT_SETTLE_DELAY, ModelPresence, SettledWork, TrayCommand, TrayOutcome, TrayView,
 };
 use crate::desktop::{
     AfterCaret, CopiedText, CursorLook, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity,
@@ -396,6 +396,7 @@ impl Controller {
     /// waits for the input to settle again, and the idle timeout of the Energy saving pane starts
     /// again.
     pub fn on_input(&mut self, shell: &mut dyn Shell) {
+        self.app.on_input();
         shell.start_timer(Timer::InputSettle, INPUT_SETTLE_DELAY);
         if let Some(timeout) = self.energy_saving.settings().idle_timeout.duration() {
             shell.start_timer(Timer::Idle, timeout);
@@ -476,10 +477,14 @@ impl Controller {
     /// the badge hide, and show again with the same suggestion at the caret when the scroll stops.
     /// A scroll does not end the session and does not count as input, but it moves the text on the
     /// screen, so the next key of the session reads the screen again. In a chat or an email app,
-    /// the stop of the scroll also reads it.
+    /// the stop of the scroll also reads it. While a read of the screen waits because the user
+    /// clicks around, the wait starts again, and the read at the stop of the scroll ends it.
     pub fn on_scroll(&mut self, shell: &mut dyn Shell) {
         self.app.on_scroll();
         shell.start_timer(Timer::ScrollSettle, SCROLL_SETTLE_DELAY);
+        if self.app.waits_to_read() {
+            shell.start_timer(Timer::InputSettle, BROWSING_SETTLE_DELAY);
+        }
         if !self.app.has_badge() {
             return;
         }
@@ -1002,12 +1007,17 @@ impl Controller {
 
     fn on_scroll_settled(&mut self, shell: &mut dyn Shell) {
         self.refresh_focus(shell);
+        let was_waiting = self.app.waits_to_read();
         let work = self.app.on_scroll_settled(&*shell);
+        if was_waiting && !self.app.waits_to_read() {
+            shell.stop_timer(Timer::InputSettle);
+        }
         self.do_settled_work(work, shell);
     }
 
     fn do_settled_work(&mut self, work: Option<SettledWork>, shell: &mut dyn Shell) {
         match work {
+            Some(SettledWork::Wait) => shell.start_timer(Timer::InputSettle, BROWSING_SETTLE_DELAY),
             Some(SettledWork::ReadScreen { read, source }) => {
                 shell.start_timer(Timer::ScreenReadDeadline, SCREEN_READ_DEADLINE);
                 shell.read_screen(read, source);

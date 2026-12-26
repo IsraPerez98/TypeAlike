@@ -3,6 +3,7 @@
 mod about;
 mod badge;
 mod badge_place;
+mod browsing;
 mod caret;
 mod caret_look;
 mod energy_saving;

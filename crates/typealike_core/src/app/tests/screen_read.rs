@@ -145,10 +145,12 @@ fn field_that_shows_its_text_only_on_the_screen_reads_the_tree_until_the_ocr_war
     app.on_screen_read(answer(read), &TERMINAL);
     let during_warm_up = app.on_input_settled(&TERMINAL);
     app.on_ocr_warm_up_end();
+    let third_settle = app.on_input_settled(&TERMINAL);
 
     let after_warm_up = app.on_input_settled(&TERMINAL);
 
     assert!(warm_up_started);
+    assert_eq!(third_settle, Some(SettledWork::Wait));
     assert_eq!(
         [
             source_of(before_warm_up.as_ref()),

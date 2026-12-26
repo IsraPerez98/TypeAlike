@@ -85,6 +85,7 @@ These changes of the prompt did not ship:
   - When the prompt preparation starts a session ("Prepare suggestions early"), the engine can first ask the shell for one read of the front window of the app that the user left (`Shell::read_app_window`, `AppWindow`). The prepare waits for the answer, and the lines of the answer go into the session as a kept read of that app.
   - It asks only once for each move to another app, and only when the session is the first one there. A click or a second settle in the same app asks for no read.
   - It asks for no read when the user left the app more than 10 minutes ago, measured from the first settle in the new app. Also not when the app does not pass the checks above, when its window was a private window at its last settle, when the user typed a secret there, or when a read of it came after the focus came to it.
+  - A click whose read still waits when the user leaves the app ("Wait of a user who clicks around") can change what the app shows. Thus an older read of the app does not count then, and the engine asks for the read of its window (`Engine::note_waiting_read`).
   - It asks for no read when the last settle in a web page of the app was on a website where the user turned suggestions off. A later settle outside the web pages, as in the address bar, keeps that website. An app where suggestions are off stays readable, such as a spreadsheet.
   - With the preparation at the first key, the engine asks for no read, so that the first suggestion does not wait.
   - The platform reads the accessibility tree of the window first, without password fields. When the lines of the tree that the part can keep hold fewer than 40 words, it then reads the window with OCR (`AppWindow::ocr_after`), as for a read of the focused field ("Screen reads").
@@ -287,6 +288,15 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-03. The part passes eac
     - `status` (a count or the status of the contact changes, 539 keys): 534 keys got a ghost text before the next key, against 520. The ghost text was right at 390 keys, against 382. 5 of the 8 cases got more, and none got fewer.
     - `message` and `short` (a new message comes) and `agent` (the footer of a terminal changes): no count changed. In `agent`, each of the 147 keys got a ghost text in both builds, so this set does not show a gain in terminals.
 - A scroll moves the text on the screen, so the next key of the session reads the screen again, and its answer replaces the text of the session one more time.
+- Wait of a user who clicks around (`SettledReads`, `SettledWork::Wait`):
+  - A user who clicks around in an app to read replaces each settled read with a newer one before a key uses it. Thus the first two settles in a row in one app start their read, or the preparation of the prompt, at once. Each later one waits 1.2 s more without a key, a click or a scroll (`BROWSING_SETTLE_DELAY`).
+  - A settle counts when it reads the screen or prepares a prompt. A key, a settle in another app and the idle timeout start a new count.
+  - A key ends the wait, and the first key of a session starts its read at once, as in a field without a prepared prompt.
+  - A click ends the wait. The input then settles again, and the next wait starts.
+  - A scroll starts the wait again. In a chat or an email app, the stop of the scroll reads the screen as usual, and that read takes the place of the read that waits. Thus the kept chat lines miss no view that the user scrolled to.
+  - Only the read and the preparation wait. The note of the focused app, the end of a session, the read of the field, the suggestion on a new line and the wake of the field text come at the settle (`docs/core/typing.md`).
+  - While a session runs, no settle waits.
+  - A click forgets the screen text of the field, because another chat can show after it. Thus the prompt of a first key during the wait has no screen text until the answer of its read. The model still keeps the decoded text of the last prepared prompt up to its screen text.
 - Each read has a deadline: 5 s after the start of the newest read (`SCREEN_READ_DEADLINE`, `Timer::ScreenReadDeadline`). A read that gets no answer by then ends as an answer without text (`App::end_unanswered_screen_reads`):
   - On macOS, one read that did not answer stopped each later screen read, OCR, prepared prompt and look at the cursor for 7 h, while the user typed.
   - An OCR read keeps the lines of the read of the tree before it. A read of the tree leaves no screen text.
@@ -360,6 +370,7 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-03. The part passes eac
 
 ## Preparation of the prompt
 
+- When the user clicks around in one app without a key, the preparation waits with the read of the screen ("Screen reads").
 - With the preparation at the first key (the switch "Prepare suggestions early" off), TypeAlike still prepares the prompt when the input settles in a place where the earlier writing has a text.
 - After a game or an app in full screen unloads the suggestion model, TypeAlike prepares no prompt. The first key loads the model again (`docs/core/settings-window.md`, "Games").
 - TypeAlike prepares no prompt in a field that holds no text (`Engine::prepare`, `SessionField::holds_text`), as a dialog without a text field or a web page that the user cannot edit.

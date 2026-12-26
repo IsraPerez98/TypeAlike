@@ -75,6 +75,7 @@ How `typealike_core` follows the typing of the user: the key rules, the session,
 ### Read of the field when the input settles
 
 - When the input settles without Enter, core reads the field again (`Engine::follow_field`).
+- The input settles 300 ms after the last key or click (`INPUT_SETTLE_DELAY`). This read never waits longer. Only the read of the screen and the preparation of the prompt can wait, while the user clicks around without a key (`docs/core/prompt.md`, "Screen reads").
 - When the field shows the text that the user typed since the last read, or that text with the same words, each with at most 2 changed characters, the same word at the caret and the same last character, the session takes the text of the field.
 - The word at the caret of a read counts as typed, because the app changes a word when the user finishes it.
 - Thus an autocorrect of the app goes into the prompt and into the earlier writing.

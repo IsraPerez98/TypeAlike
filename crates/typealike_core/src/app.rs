@@ -4,6 +4,7 @@
 mod badge;
 mod field_place;
 mod gpu_memory;
+mod settled_reads;
 mod tray;
 
 pub use badge::{BadgeCommand, BadgeEntry, BadgeItem, BadgeMenu, BadgeSettings, BadgeView};
@@ -16,6 +17,7 @@ use std::time::Duration;
 use badge::place_entries;
 use field_place::{FieldPlace, ReadField};
 use gpu_memory::GpuMemoryWatch;
+use settled_reads::SettledReads;
 
 use crate::desktop::{
     AfterCaret, AppWindow, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, GpuMemory,
@@ -42,6 +44,10 @@ use crate::spelling::SpellChecker;
 /// The time without keys and clicks after which the caret is where the user types next. A short
 /// stop on the way to another field must not start the model.
 pub const INPUT_SETTLE_DELAY: Duration = Duration::from_millis(300);
+/// The time without keys, clicks and scrolls, after [`INPUT_SETTLE_DELAY`], before the read of the
+/// screen and the preparation of the prompt of a user who clicks around in one app without a key
+/// ([`SettledWork::Wait`]).
+pub const BROWSING_SETTLE_DELAY: Duration = Duration::from_millis(1200);
 /// The time from the start of the stop of a game to the unload of the suggestion model. A game
 /// needs the memory of the graphics card soon after it starts, so it waits less than an app in
 /// full screen.
@@ -131,6 +137,11 @@ pub struct UnloadWait {
 /// screen answers.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SettledWork {
+    /// Wait for [`BROWSING_SETTLE_DELAY`], then call [`App::on_input_settled`] again, which reads
+    /// the screen or prepares the prompt. A key or a click before it ends the wait
+    /// ([`App::on_input`]), and so does the read at the stop of a scroll
+    /// ([`App::on_scroll_settled`]). Another scroll starts the wait again.
+    Wait,
     /// Read the text near the focused field on the screen from `source`, off the thread of the
     /// keys. Give the answer with the id `read` to [`App::on_screen_read`].
     ReadScreen {
@@ -209,6 +220,7 @@ pub struct App {
     /// The place of the field where the user types while suggestions are paused or off there,
     /// which then has no session.
     idle_field_place: Option<FieldPlace>,
+    settled_reads: SettledReads,
     energy_saver: EnergySaver,
     energy_saver_rule: EnergySaverRule,
     game: GameActivity,
@@ -516,6 +528,7 @@ impl App {
     /// [`end_stops_before_request`](Self::end_stops_before_request).
     pub fn on_idle(&mut self) -> Reaction {
         self.stops_until_request.insert(StopReason::Idle);
+        self.settled_reads.restart();
         self.on_context_lost()
     }
 
@@ -595,6 +608,19 @@ impl App {
         self.engine.suggest_on_settled_caret(desktop)
     }
 
+    /// Handles a key, a click or another input, before what the input does. It ends the wait of a
+    /// read of the screen ([`SettledWork::Wait`]), because the input then settles again.
+    pub fn on_input(&mut self) {
+        self.settled_reads.end_wait();
+    }
+
+    /// Whether a read of the screen waits, because the user clicks around in one app without a key
+    /// ([`SettledWork::Wait`]).
+    #[must_use]
+    pub fn waits_to_read(&self) -> bool {
+        self.settled_reads.is_waiting()
+    }
+
     /// Handles [`INPUT_SETTLE_DELAY`] without keys and clicks. After Enter, it reads the field of
     /// `desktop` again. When the field shows the text of the session and a new line, the session
     /// continues there, and it returns the suggestion for the new line, unless the settled caret
@@ -613,7 +639,13 @@ impl App {
     /// [`PromptPreparation::OnFocus`], or in a place where the earlier writing has a text, unless a
     /// game or an app in full screen keeps the model unloaded until a key. In a place where
     /// suggestions are off, it does nothing.
+    ///
+    /// From the third settle in a row in one app that reads the screen or prepares a prompt without
+    /// a key between them, that read and that preparation wait ([`SettledWork::Wait`]). The rest of
+    /// this work does not wait.
     pub fn on_input_settled(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        let has_waited = self.settled_reads.end_wait();
+        self.settled_reads.follow_app(desktop.surroundings().app_id);
         self.engine.end_typing();
         self.engine.note_focused_app(desktop);
         let is_excluded = desktop.field() == Field::Excluded;
@@ -639,6 +671,32 @@ impl App {
         if let Some(reaction) = self.engine.suggest_when_due() {
             return Some(SettledWork::Suggest(reaction));
         }
+        let needs_wait = !has_waited && self.settled_reads.needs_wait();
+        if needs_wait && self.is_in_field_without_session(desktop) {
+            self.settled_reads.start_wait();
+            self.engine.note_waiting_read();
+            return Some(SettledWork::Wait);
+        }
+        let work = self.read_screen_or_prepare(has_new_preface, desktop);
+        if work.is_some() {
+            self.settled_reads.add();
+        }
+        work
+    }
+
+    /// Whether the focused field of `desktop` can get suggestions and no session runs there.
+    fn is_in_field_without_session(&self, desktop: &dyn Desktop) -> bool {
+        let surroundings = desktop.surroundings();
+        !self.engine.has_session() && surroundings.holds_text() && !place::is_excluded_field(&surroundings)
+    }
+
+    /// Starts the read of the screen of a settled input in the focused field of `desktop`. Without
+    /// one, it prepares the prompt when no session runs, or when the session `has_new_preface`.
+    fn read_screen_or_prepare(
+        &mut self,
+        has_new_preface: bool,
+        desktop: &dyn Desktop,
+    ) -> Option<SettledWork> {
         if self.reads_screen_in(desktop) {
             let source = self.screen_source(desktop);
             if let Some(read) = self.engine.start_screen_read(source) {
@@ -798,7 +856,8 @@ impl App {
     /// Handles the stop of a scroll. In a text field that gets suggestions, of a chat or an email
     /// app where the screen text is on, it returns the read of the accessibility tree, so that the
     /// screen text also gets the lines that the scroll showed. Give the answer to
-    /// [`App::on_screen_read`].
+    /// [`App::on_screen_read`]. The read takes the place of a read that waits
+    /// ([`App::waits_to_read`]), so that wait ends.
     pub fn on_scroll_settled(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
         let field = ReadField {
             desktop,
@@ -811,9 +870,9 @@ impl App {
             return None;
         }
         let source = self.screen_source(&field);
-        self.engine
-            .start_screen_read(source)
-            .map(|read| SettledWork::ReadScreen { read, source })
+        let read = self.engine.start_screen_read(source)?;
+        self.settled_reads.end_wait();
+        Some(SettledWork::ReadScreen { read, source })
     }
 
     /// Starts a read of the screen for the session of the last key, when the session is in a text
@@ -942,6 +1001,7 @@ impl App {
     /// A key that the OS repeats while the user holds it gets no suggestion until the input
     /// settles.
     pub fn on_key(&mut self, key: Key, press: Press, desktop: &dyn Desktop) -> Reaction {
+        self.settled_reads.restart();
         let field = desktop.field();
         self.is_in_open_field = field == Field::Open;
         if field == Field::Excluded {

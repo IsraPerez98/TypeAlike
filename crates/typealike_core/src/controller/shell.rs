@@ -19,7 +19,9 @@ use crate::setup::SetupView;
 pub enum Timer {
     /// Waits until the host app moved its caret, so that the ghost text and the badge show at it.
     CaretSettle,
-    /// Waits for [`INPUT_SETTLE_DELAY`](crate::app::INPUT_SETTLE_DELAY) without keys and clicks.
+    /// Waits for [`INPUT_SETTLE_DELAY`](crate::app::INPUT_SETTLE_DELAY) without keys and clicks,
+    /// and then for [`BROWSING_SETTLE_DELAY`](crate::app::BROWSING_SETTLE_DELAY) before the read of
+    /// the screen of a user who clicks around.
     InputSettle,
     /// Ends the hold of a quick Tab after the last part of a suggestion that showed. After it, a
     /// Tab reaches the app again while no ghost text shows.
