@@ -133,6 +133,10 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
 - After the proof, the field counts as a field that shows its text only on the screen (`Engine::as_session_sees`). The cursor needs the size of the proven cell, or a new move. A look without it keeps the last cursor. The mirror never uses the bottom edge of the window.
 - The proof counts only for its session. Enter, a click, a shortcut and Tab end the session, so the list of commands that a shortcut opens over the terminal gets no ghost text. Neither does a password prompt, whose cursor does not move.
 - Escape also ends a session without a proof, because the keys before it can belong to a list that Escape closes.
+- Checked live on 2026-12-26 with a second RSCode, an empty profile and made-up text, in a dark and in a light theme:
+  - The ghost text showed at the cursor in a terminal tab of the editor area, in a screen that a coding agent could draw, and in the insert mode of vim. The first one came at the second or third character.
+  - No ghost text showed at the password prompt of `sudo`, in the command palette and in the list of files. After the palette closed, the ghost text came back.
+  - A key took 3.9 ms on average in the event tap, with the editor and then the terminal in front. The build before took 8.0 ms with the same keys.
 
 ### Placement
 

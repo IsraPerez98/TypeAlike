@@ -168,6 +168,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The rules for a password field and for a control also apply to the field that the search finds.
   - RSCode (`com.rokartur.rscode`, a code editor) is such an app. It builds its tree about 2 s after the first read, so its first keys can still go to the window. Its editor gives its text and its selection, but empty bounds for each range. Thus its ghost text shows in the mirror next to the editor.
   - In a test of RSCode 1.151.0 on 2026-12-23 with made-up files, the editor was element 23 to 26 of the tree. A search took 1 to 2 ms, and the first search of each test process took 31 to 65 ms. The text before the caret was right after arrow keys, after typed text and in a file of 4,000 lines.
+  - In RSCode 1.151.0.6 on 2026-12-26, the editor said that it has no focus, also after a second click and after typed text. Thus the search found no field there, and the editor got no ghost text.
   - The find box, the search panel, the command palette and the terminal of RSCode give no field with the focus. The terminal gets its ghost text at its block cursor, and the other places get none.
 - Each look at the caret also gives the frame of the focused field.
 - A look does not tell what follows the caret yet (`AfterCaret::Unknown`), so core uses the text that the session read at its start.
