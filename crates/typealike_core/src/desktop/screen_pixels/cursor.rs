@@ -76,7 +76,7 @@ impl ScreenPixels {
     /// color, about as wide as a cell and as high as a line, with another color at the left and
     /// the right of each row, and with the contrast of a cursor to the background, the color of
     /// the most pixels. A block cursor on a letter, which shows the letter in the color of the
-    /// background, also counts.
+    /// background, also counts, and so does a block cursor that a letter beside it touches.
     #[must_use]
     pub fn cursor_blocks(&self) -> Vec<ScreenRect> {
         let background = Luminance::of(self.most_common_color());
@@ -117,17 +117,17 @@ impl ScreenPixels {
             open = next;
         }
         closed.extend(open);
-        self.with_cursors_on_letters(closed)
+        self.with_joined_cursors(closed)
             .iter()
             .filter(|block| block.has_cursor_shape())
             .map(Block::rect)
             .collect()
     }
 
-    /// Returns `blocks` with the parts of each block cursor on a letter joined into one block. The
-    /// letter has the color of the background, so it divides the cursor into a block above it and
-    /// a block below it ([`ScreenPixels::cursor_on_letter`]).
-    fn with_cursors_on_letters(&self, blocks: Vec<Block>) -> Vec<Block> {
+    /// Returns `blocks` with the parts of each block cursor that a letter divides joined into one
+    /// block: a letter in the cell, which has the color of the background, or a letter beside the
+    /// cell that touches it ([`ScreenPixels::cursor_at_letter`]).
+    fn with_joined_cursors(&self, blocks: Vec<Block>) -> Vec<Block> {
         let mut by_columns: BTreeMap<(i32, i32), Vec<Block>> = BTreeMap::new();
         for block in blocks {
             by_columns
@@ -144,7 +144,7 @@ impl ScreenPixels {
                     .fold(Vec::new(), |mut joined: Vec<Block>, block| {
                         match joined
                             .last()
-                            .and_then(|above| self.cursor_on_letter(above, &block))
+                            .and_then(|above| self.cursor_at_letter(above, &block))
                         {
                             Some(cursor) => *joined.last_mut().expect("a block above") = cursor,
                             None => joined.push(block),
@@ -155,11 +155,12 @@ impl ScreenPixels {
             .collect()
     }
 
-    /// The block cursor on a letter that `above` and `below`, two blocks of one color with the same
-    /// columns, form: in each row between them, both sides of the cell have the color of the
-    /// blocks and the pixels beside the cell do not, and the letter leaves at least
-    /// [`MIN_CURSOR_PERCENT_AROUND_LETTER`] of those rows in that color. `None` for other blocks.
-    fn cursor_on_letter(&self, above: &Block, below: &Block) -> Option<Block> {
+    /// The block cursor that `above` and `below`, two blocks of one color with the same columns, form
+    /// with the rows between them. Each of these rows shows the cell with a letter in it, or the
+    /// whole cell with a letter that touches it at one side ([`ScreenPixels::is_cell_row`]). A
+    /// letter in the cell leaves at least [`MIN_CURSOR_PERCENT_AROUND_LETTER`] of the rows in the
+    /// color of the blocks. `None` for other blocks.
+    fn cursor_at_letter(&self, above: &Block, below: &Block) -> Option<Block> {
         let letter_rows = above.bottom..below.top;
         let is_same_cell = above.left == below.left
             && above.right == below.right
@@ -171,12 +172,7 @@ impl ScreenPixels {
             return None;
         }
         let is_cursor_color = |column: i32, row: i32| is_one_color([above.color, self.color_at(column, row)]);
-        let has_sides = letter_rows.clone().all(|row| {
-            is_cursor_color(above.left, row)
-                && is_cursor_color(above.right - 1, row)
-                && !is_cursor_color(above.left - 1, row)
-                && !is_cursor_color(above.right, row)
-        });
+        let shows_cell = letter_rows.clone().all(|row| self.is_cell_row(above, row));
         let pixels = letter_rows
             .clone()
             .flat_map(|row| (above.left..above.right).map(move |column| (column, row)));
@@ -185,10 +181,24 @@ impl ScreenPixels {
         });
         let has_room_around_letter =
             cursor_pixels.saturating_mul(100) >= all_pixels.saturating_mul(MIN_CURSOR_PERCENT_AROUND_LETTER);
-        (has_sides && has_room_around_letter).then_some(Block {
+        (shows_cell && has_room_around_letter).then_some(Block {
             bottom: below.bottom,
             ..*above
         })
+    }
+
+    /// Whether `row` shows the cell of `cursor`: both sides of the cell have the color of the cursor,
+    /// and the pixels beside the cell have another color. A letter beside the cell can have the
+    /// color of the cursor and touch it. Then the row still shows the cell when the whole cell has
+    /// that color and the other side is free, because no letter touches both sides.
+    fn is_cell_row(&self, cursor: &Block, row: i32) -> bool {
+        let is_cursor_color = |column: i32| is_one_color([cursor.color, self.color_at(column, row)]);
+        let has_sides = is_cursor_color(cursor.left) && is_cursor_color(cursor.right - 1);
+        match [cursor.left - 1, cursor.right].map(is_cursor_color) {
+            [false, false] => has_sides,
+            [true, true] => false,
+            [true, false] | [false, true] => (cursor.left..cursor.right).all(is_cursor_color),
+        }
     }
 
     /// The runs of `row` of one color as wide as a cell, with another color on each side, in a

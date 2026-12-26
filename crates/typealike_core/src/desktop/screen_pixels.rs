@@ -656,6 +656,33 @@ mod tests {
         assert_eq!(canvas.pixels().cursor_blocks(), []);
     }
 
+    /// The stem and the bar of a letter in the color of the cursor, whose pixels touch the left side
+    /// of [`CURSOR_BLOCK`] at two places.
+    fn with_a_letter_that_touches_the_cursor(canvas: Canvas) -> Canvas {
+        canvas
+            .paint(rect(39, 35, 40, 39), CURSOR)
+            .paint(rect(35, 41, 40, 42), CURSOR)
+    }
+
+    #[test]
+    fn cursor_blocks_give_the_block_cursor_that_the_letter_before_it_touches() {
+        let canvas = with_a_letter_that_touches_the_cursor(Canvas::of(FIELD)).paint(CURSOR_BLOCK, CURSOR);
+
+        assert_eq!(canvas.pixels().cursor_blocks(), [CURSOR_BLOCK]);
+    }
+
+    #[test]
+    fn cursor_blocks_leave_out_a_cross_and_a_cursor_on_a_letter_that_another_letter_touches() {
+        let cross = Canvas::of(FIELD)
+            .paint(CURSOR_BLOCK, CURSOR)
+            .paint(rect(34, 35, 54, 41), CURSOR);
+        let letter_in_the_cell = with_a_letter_that_touches_the_cursor(cursor_on_a_letter(Canvas::of(FIELD)));
+
+        let blocks = [cross, letter_in_the_cell].map(|canvas| canvas.pixels().cursor_blocks());
+
+        assert_eq!(blocks, [vec![], vec![]]);
+    }
+
     #[test]
     fn cursor_blocks_leave_out_the_highlight_of_a_word_in_a_diff() {
         let highlight = PixelColor {
