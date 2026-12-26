@@ -3,8 +3,8 @@
 use super::harness::{Call, Harness};
 use crate::controller::{AppWindowRead, Delivery, FocusChange, SCREEN_READ_DEADLINE, Timer};
 use crate::desktop::{
-    AppWindow, Confidence, Field, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenLine, ScreenRead,
-    ScreenReadId, ScreenRect, ScreenText, Timestamp,
+    AppWindow, Confidence, Field, FieldText, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenLine,
+    ScreenRead, ScreenReadId, ScreenRect, ScreenText, Timestamp,
 };
 use crate::inference::{Backend, InferenceRequest};
 use crate::key::Key;
@@ -98,6 +98,18 @@ fn settle_in_mail(harness: &mut Harness) {
     answer_screen(harness, read, ScreenText::default());
 }
 
+/// Does the same as [`settle_in_mail`] in a field where the user already wrote about an order of
+/// [`sheet_screen`].
+fn settle_in_mail_about_an_order(harness: &mut Harness) {
+    move_focus_to(harness, MAIL_APP, "Mail");
+    harness.shell.surroundings.field_text = Some(FieldText {
+        before_caret: "The order ".to_owned(),
+        ..FieldText::default()
+    });
+    let read = harness.settle_input_to_read_screen();
+    answer_screen(harness, read, ScreenText::default());
+}
+
 fn windows_read(harness: &mut Harness) -> Vec<AppWindow> {
     harness
         .take_calls()
@@ -160,7 +172,7 @@ fn window_text_shows_in_the_prompt_of_the_session() {
     harness.shell.app_window_read = AppWindowRead::Now(Some(sheet_screen()));
     settle_in_sheet(&mut harness);
 
-    settle_in_mail(&mut harness);
+    settle_in_mail_about_an_order(&mut harness);
 
     let prompt = last_prompt(&harness);
     assert!(prompt.contains(BLOCK), "{prompt}");
@@ -198,7 +210,7 @@ fn window_read_that_answers_later_prepares_the_prompt_with_its_text() {
     let mut harness = harness(Settings::default());
     harness.shell.app_window_read = AppWindowRead::Later;
     settle_in_sheet(&mut harness);
-    settle_in_mail(&mut harness);
+    settle_in_mail_about_an_order(&mut harness);
     let read = app_window_read(&mut harness);
 
     answer_screen(&mut harness, read, sheet_screen());

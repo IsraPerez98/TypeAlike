@@ -7,6 +7,10 @@ other apps: a terminal, a spreadsheet and a web page, in different orders (`olde
     python3 -I recent_apps_gen.py --check    checks recent_apps.jsonl and prints each group
     python3 -I recent_apps_gen.py --newest FILE
                                              writes the same cases with only the newest window
+    python3 -I recent_apps_gen.py --before SET.jsonl FOLDER
+                                             writes the cases of another set after full windows of
+                                             other work: SET_none.jsonl without a window,
+                                             SET_newest.jsonl with one and SET_three.jsonl with three
 
 The writer goes from one app to the next without a word typed in the spreadsheet and on the page. The
 page has no text field. The groups (the start of each id):
@@ -40,6 +44,12 @@ AGES = [(400, 210, 70), (540, 300, 45), (330, 150, 90), (480, 260, 120)]
 PAGE_LEFT = 180
 PAGE_TOP = 96
 FULL_WINDOW_CHARS = 900
+# The time of a case that gives none. A previous app needs a time.
+DEFAULT_NOW = 1796412600
+# These cases show a phrase of the earlier writing and ask the model nothing, so the eval stops there.
+CASES_WITHOUT_REQUEST = {"conv-live-03"}
+# A session in a terminal gets no screens of other apps.
+TERMINAL_APP_IDS = {"WindowsTerminal.exe", "com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty"}
 
 
 def load_module(name):
@@ -682,6 +692,28 @@ def newest_only(case):
     return {**{key: value for key, value in case.items() if key != "older_screens"}, "previous_screen": newest}
 
 
+def after_other_work(set_path):
+    """Yields the cases of `set_path`, each with the windows of the next `full` case that has no window
+    of the app of the case."""
+    triples = [windows_of(case) for case in full_cases()]
+    cases = [json.loads(raw) for raw in set_path.read_text(encoding="utf-8").splitlines()]
+    for index, case in enumerate(cases):
+        if case["id"] in CASES_WITHOUT_REQUEST or case["app_id"] in TERMINAL_APP_IDS:
+            continue
+        turns = [triples[(index + turn) % len(triples)] for turn in range(len(triples))]
+        *older, newest = next(turn for turn in turns if case["app_id"] not in {window["app_id"] for window in turn})
+        yield {**case, "now": case.get("now") or DEFAULT_NOW, "older_screens": older, "previous_screen": newest}
+
+
+def write_after_other_work(set_path, folder):
+    cases = list(after_other_work(set_path))
+    windows = ("older_screens", "previous_screen")
+    without_window = [{key: value for key, value in case.items() if key not in windows} for case in cases]
+    with_newest = [{**case, "older_screens": []} for case in cases]
+    for name, form in {"none": without_window, "newest": with_newest, "three": cases}.items():
+        previous_app.write(folder / f"{set_path.stem}_{name}.jsonl", form)
+
+
 def problems_of(case):
     group = previous_app.group_of(case["id"])
     texts = [previous_app.texts_of(window["screen"]) for window in windows_of(case)]
@@ -735,7 +767,9 @@ def check():
 if __name__ == "__main__":
     if sys.argv[1:] == ["--check"]:
         sys.exit(0 if check() else 1)
-    if len(sys.argv) == 3 and sys.argv[1] == "--newest":
+    if len(sys.argv) == 4 and sys.argv[1] == "--before":
+        write_after_other_work(Path(sys.argv[2]), Path(sys.argv[3]))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--newest":
         previous_app.write(Path(sys.argv[2]), [newest_only(case) for case in built_cases()])
     else:
         previous_app.write(CASES_PATH, built_cases())

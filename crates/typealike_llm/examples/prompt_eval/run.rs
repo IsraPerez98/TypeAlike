@@ -34,9 +34,6 @@ use crate::score::{
 
 pub use typing::TypedKeys;
 
-/// The label of the screen of the previous app in a prompt.
-const PREVIOUS_SCREEN_LABEL: &str = "The screen of the app that I used just before:";
-
 /// The runner of the eval with its loaded model, and the events of its requests.
 pub struct ModelSession {
     runner: LlamaCpp,
@@ -309,13 +306,6 @@ impl Typing<'_> {
             }
         }
         let millis = u64::try_from(start.elapsed().as_millis())?;
-        let has_previous_screen = answer
-            .prompt
-            .as_deref()
-            .is_some_and(|prompt| prompt.contains(PREVIOUS_SCREEN_LABEL));
-        if self.uses_previous_apps() && !has_previous_screen {
-            bail!("case {} shows no screen of the previous app", self.case.id);
-        }
         Ok((app, KeyRun { answer, millis }))
     }
 

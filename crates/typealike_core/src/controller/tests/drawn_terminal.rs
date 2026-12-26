@@ -408,14 +408,18 @@ fn text_of_a_pane_whose_session_ended_goes_to_no_prompt() {
     assert!(!prompt.contains(TERMINAL_LINE), "{prompt}");
 }
 
-/// Moves the focus of `harness` to an empty field of another app, settles the input there, and
+/// Moves the focus of `harness` to another app, where the user wrote about the topic of
+/// [`TERMINAL_LINE`], settles the input there, and
 /// answers the reads of its screen. Returns whether the controller then reads the window of the app
 /// before.
 fn move_to_another_app(harness: &mut Harness) -> bool {
     harness.shell.surroundings = Surroundings {
         app_id: Some("com.example.letters".to_owned()),
         app_name: Some("Letters".to_owned()),
-        field_text: Some(FieldText::default()),
+        field_text: Some(FieldText {
+            before_caret: "Our harbor ".to_owned(),
+            ..FieldText::default()
+        }),
         ..Surroundings::default()
     };
     move_focus(harness);

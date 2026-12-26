@@ -10,7 +10,7 @@ use crate::desktop::{
 use crate::history;
 use crate::log_facts::{PrefaceCause, PrefaceState};
 use crate::prompt::{self, Example, ScreenPart, Writer};
-use crate::screen::{ConversationLines, LineScope};
+use crate::screen::{self, ConversationLines, FieldContent, LineScope};
 use crate::settings::{ClipboardAccess, ReplyWords, ScreenTextSettings};
 
 use super::preface_facts::{AnsweredRead, BuiltPreface, PrefaceContents, example_fact};
@@ -26,6 +26,9 @@ pub(super) const EXAMPLE_STEP_TOKENS: u32 = 16;
 /// The estimated tokens of the first step in a field that shows its text only on the screen, about
 /// 2 words. The first pick there never has the text of the field, and most texts there are short.
 pub(super) const SCREEN_ONLY_EXAMPLE_STEP_TOKENS: u32 = 4;
+/// The lines before the caret and the messages above the field that tell what the user writes about
+/// now. A long message takes more than one line, and the older ones are often about other things.
+const TOPIC_LINES: usize = 3;
 
 /// What the engine knows of the text near the field on the screen.
 #[derive(Default)]
@@ -531,18 +534,22 @@ impl Engine {
     }
 }
 
-/// Returns the text that tells what the user writes about: the text of the field of `surroundings`
-/// before the caret, the text of the session before the caret, and the lines of `screen`.
+/// Returns the text that tells what the user writes about now: the last lines of the field of
+/// `surroundings` before the caret, of the text of the session before the caret, and of the messages
+/// of `screen` above the field. Each part gives at most [`TOPIC_LINES`] lines.
 fn topic_context(surroundings: &Surroundings, session_text: &str, screen: Option<&ScreenText>) -> String {
     let field_text = surroundings
         .field_text
         .as_ref()
-        .map(|text| text.before_caret.as_str());
-    let lines = screen.iter().flat_map(|screen| &screen.lines);
-    field_text
+        .map_or("", |text| text.before_caret.as_str());
+    let messages = screen
+        .map(|screen| screen::message_lines_above(screen, FieldContent::of(surroundings, "")))
+        .unwrap_or_default();
+    let newest_messages = messages.iter().rev().take(TOPIC_LINES).map(String::as_str);
+    [field_text, session_text]
         .into_iter()
-        .chain([session_text])
-        .chain(lines.map(|line| line.text.as_str()))
+        .flat_map(|text| text.lines().rev().take(TOPIC_LINES))
+        .chain(newest_messages)
         .collect::<Vec<_>>()
         .join("\n")
 }

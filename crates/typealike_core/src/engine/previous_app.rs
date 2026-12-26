@@ -145,7 +145,7 @@ struct FoundScreen {
 }
 
 impl FoundApps {
-    /// Notes which reads share one of `words` with the text of the user or the screen of the field.
+    /// Notes which reads share one of `words`, the topic words of the text of the user.
     fn relate_to(&mut self, words: &BTreeSet<String>) {
         for found in &mut self.screens {
             found.is_related |= found.shares_one_of(words);
@@ -381,10 +381,9 @@ impl Engine {
     }
 
     /// Returns the screens of the other apps that a preface shows in the app of `surroundings` at
-    /// `now`, the newest first. The app that the user used last always shows its screen. An older app
-    /// shows it only when it shares a topic word with `context`, the text of the user and the screen
-    /// of the field, because the text of unrelated apps gives worse suggestions
-    /// (`docs/core/prompt.md`). [`shares_of_budget`] splits their budget.
+    /// `now`, the newest first. An app shows its screen only when it shares a topic word with
+    /// `context`, the text that tells what the user writes about, because the text of unrelated apps
+    /// gives worse suggestions (`docs/core/prompt.md`). [`shares_of_budget`] splits their budget.
     pub(super) fn other_apps(
         &self,
         surroundings: &Surroundings,
@@ -496,7 +495,7 @@ impl Engine {
                     read_age: Duration::from_secs(now.0.saturating_sub(read.read_at.0)),
                     read,
                     shown,
-                    is_related: found.screens.is_empty(),
+                    is_related: false,
                 }),
                 Err(reason) => found.left_out.push(LeftOutApp { rank, reason }),
             }

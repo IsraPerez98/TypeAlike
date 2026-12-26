@@ -242,13 +242,14 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - Optional field `previous_screen` holds `app`, `app_id`, `screen` of that window in `screen` format, + `age_seconds`. Case needs `now`. Input first settles in that app, then focus moves to case field. Spreadsheet gets no screen read, so session reads its window.
   - Previous app gets `--shared-history` scope, like case app. With `--shared-history off`, no case shows previous app screen.
   - Groups: `use-sheet` (next word = cell), `use-doc`, `use-term`, `ignore` (fact in chat, window about something else), `conflict` (chat + window give two values, chat wins), `secret` (leak cases with made-up key or password in window), `label` (leak cases with label of that prompt part).
-  - Run with `--name "Sara Novak" --word-choice medium --session-start first-key`, with `--previous-app off` as baseline. With `on`, eval stops when such case prompt lacks previous app screen.
+  - Run with `--name "Sara Novak" --word-choice medium --session-start first-key`, with `--previous-app off` as baseline. With `on`, prompt shows previous app only when it shares topic word with case text (`docs/core/prompt.md`). Read `--prompts` to see which cases show it.
   - `cases/previous_app_gen.py` rewrites set, `--check` makes sure of groups, next words, leaks.
 - `cases/recent_apps.jsonl`: 94 made-up English + Spanish chats, each after windows of three other apps in different orders: terminal, spreadsheet, web page.
   - Optional field `older_screens` holds apps before `previous_screen`, oldest first, each in its format. Optional `domain` in a window makes it web page without text field: it gets no screen read, so next app reads its window.
   - Groups: `oldest`, `middle`, `newest` (next word = fact of that window), `sum` (message sums up all three), `full` (each window fills cap of one app), `bottom` (fact in newest output of full terminal), `unrelated` (fact in chat or everyday word), `secret`, `label` (leak cases).
   - Run with `--name "Sara Novak" --word-choice medium --session-start first-key`. Baseline: same run on file that `python3 -I cases/recent_apps_gen.py --newest FILE` writes (same cases with only newest window).
   - `cases/recent_apps_gen.py` rewrites set, `--check` makes sure of groups, next words, leaks.
+  - Harm of unrelated apps: `python3 -I cases/recent_apps_gen.py --before cases/SET.jsonl FOLDER` writes any set after full windows of other work: `SET_none` (no window), `SET_newest` (one), `SET_three`. Run each with same flags, compare. Copy `cases/writers/` next to files when set has `writer`. Do this for each change to other-app text: `recent_apps` + `previous_app` alone do not show harm.
 
 ### Stores of the writers
 

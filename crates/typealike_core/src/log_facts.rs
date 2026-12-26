@@ -258,8 +258,8 @@ pub enum NoScreenReason {
     NoLines,
     /// The screens of the newer apps left no room in the budget.
     NoRoom,
-    /// The app is not the newest one, and its screen shares no topic word with the text of the user
-    /// or the screen of the field.
+    /// The screen of the app shares no topic word with the text of the user or the newest messages
+    /// above the field.
     Unrelated,
 }
 
