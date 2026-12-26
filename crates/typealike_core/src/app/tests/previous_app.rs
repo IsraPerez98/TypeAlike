@@ -353,6 +353,35 @@ fn space_in_a_field_without_suggestions_keeps_the_screen_of_the_app() {
 }
 
 #[test]
+fn navigation_key_or_shortcut_in_a_field_without_suggestions_keeps_the_screen_of_the_app() {
+    let excluded = Window {
+        field: Field::Excluded,
+        ..document()
+    };
+    let keys = [
+        ("arrow down", Key::Char('\u{1f}')),
+        ("Home", Key::Char('\u{1}')),
+        ("End", Key::Char('\u{4}')),
+        ("Page Down", Key::Char('\u{c}')),
+        ("delete forward", Key::Char('\u{7f}')),
+        ("function key", Key::Char('\u{10}')),
+        ("Control and C", Key::Char('\u{3}')),
+        ("Escape", Key::Escape),
+        ("Command and C", Key::Other),
+    ];
+
+    let prompts = keys.map(|(name, key)| {
+        let mut app = app();
+        read_and_leave(&mut app, &document(), document_screen());
+        app.on_key(key, Press::First, &excluded);
+        app.on_context_lost();
+        (name, prompt_after_key(&mut app, &chat()).contains(BLOCK))
+    });
+
+    assert_eq!(prompts, keys.map(|(name, _)| (name, true)));
+}
+
+#[test]
 fn session_in_the_same_app_shows_no_screen_of_a_previous_app() {
     let mut app = app();
     read_and_leave(&mut app, &document(), document_screen());
