@@ -446,7 +446,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - `built a preface`: what a new preface of a session is made of (`NewPreface` in `docs/core/prompt.md`, "Sections of the prompt"). It holds no text, because the prompt is in the `completed` record of the completion.
     - `preface` is the number of the preface, `cause` tells why it is new, `state` whether the session uses it (`InUse`) or it waits (`WaitsForSettle`), and `during` the event that built it, as `ended_by` above.
     - The estimated tokens of each part, 0 without the part: `frame_tokens`, `notes_tokens`, `writer_name_tokens`, `place_tokens`, `earlier_writing_tokens`, `clipboard_tokens`, `below_field_tokens`, `above_field_tokens`, `last_line_above_tokens` and `after_caret_tokens`.
-    - `other_apps` has the rank, the size, the age and the cut of the screen of each other app, without its name.
+    - `other_apps` has the rank, the size, the age and the cut of the screen of each other app, without its name. `left_out_apps` has the rank of each used app whose screen the session did not get, and the reason (`NoScreenReason`).
     - `examples` has the age, the app, the rule and the rank of each earlier text.
     - `screen_read` is the id of the `read the screen` record whose text the preface has, and `screen_age_s` the seconds since its answer.
   - `resource usage`: the resources of the process when TypeAlike starts, then each minute (`RECORD_INTERVAL`), and after each model load. It holds numbers only.

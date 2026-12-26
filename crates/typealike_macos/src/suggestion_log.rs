@@ -101,7 +101,8 @@ fn new_preface(preface: &NewPreface, during: Option<SuggestionEnd>) {
         above_field_tokens = preface.tokens_of(PromptPart::AboveField),
         last_line_above_tokens = preface.tokens_of(PromptPart::LastLineAbove),
         after_caret_tokens = preface.tokens_of(PromptPart::AfterCaret),
-        other_apps = ?preface.other_apps,
+        other_apps = ?preface.other_apps.in_prompt,
+        left_out_apps = ?preface.other_apps.left_out,
         examples = ?preface.examples,
         screen_read = preface.screen_read.map(tracing::field::debug),
         screen_age_s = preface.screen_age.map(|age| age.as_secs()),
@@ -407,8 +408,8 @@ mod tests {
     use typealike_core::inference::{Completion, InferenceError, LogProbability, TokenCount};
     use typealike_core::key::Key;
     use typealike_core::log_facts::{
-        CopiedRun, ExampleFact, ExampleRule, FirstWord, OtherAppFact, PrefaceCause, PrefaceNumber,
-        PrefaceState, SuggestionKind,
+        CopiedRun, ExampleFact, ExampleRule, FirstWord, LeftOutApp, NoScreenReason, OtherAppFact,
+        OtherAppFacts, PrefaceCause, PrefaceNumber, PrefaceState, SuggestionKind,
     };
 
     use super::written_records::written_by;
@@ -550,12 +551,18 @@ mod tests {
                 (PromptPart::Frame, TokenCount(60)),
                 (PromptPart::AboveField, TokenCount(210)),
             ],
-            other_apps: vec![OtherAppFact {
-                rank: 1,
-                tokens: TokenCount(90),
-                read_age: Duration::from_secs(30),
-                is_cut: false,
-            }],
+            other_apps: OtherAppFacts {
+                in_prompt: vec![OtherAppFact {
+                    rank: 1,
+                    tokens: TokenCount(90),
+                    read_age: Duration::from_secs(30),
+                    is_cut: false,
+                }],
+                left_out: vec![LeftOutApp {
+                    rank: 2,
+                    reason: NoScreenReason::TooOld,
+                }],
+            },
             examples: vec![ExampleFact {
                 days_ago: Some(2),
                 is_same_app: true,
@@ -577,7 +584,8 @@ mod tests {
                  frame_tokens=60 notes_tokens=0 writer_name_tokens=0 place_tokens=0 \
                  earlier_writing_tokens=0 clipboard_tokens=0 below_field_tokens=0 above_field_tokens=210 \
                  last_line_above_tokens=0 after_caret_tokens=0 other_apps=[OtherAppFact { rank: 1, \
-                 tokens: TokenCount(90), read_age: 30s, is_cut: false }] examples=[ExampleFact { days_ago: Some(2), \
+                 tokens: TokenCount(90), read_age: 30s, is_cut: false }] \
+                 left_out_apps=[LeftOutApp { rank: 2, reason: TooOld }] examples=[ExampleFact { days_ago: Some(2), \
                  is_same_app: true, rule: NewestInPlace, rank: 1 }] screen_read=ScreenReadId(0) \
                  screen_age_s=4"
             ]

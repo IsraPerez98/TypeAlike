@@ -34,8 +34,8 @@ pub struct NewPreface {
     /// The estimated tokens of each part that has text, without the label of the part, in the order
     /// of the prompt.
     pub sizes: Vec<(PromptPart, TokenCount)>,
-    /// The other apps whose screens the session got at its start, in the order of the prompt.
-    pub other_apps: Vec<OtherAppFact>,
+    /// The other apps that the user used in the last minutes before the session.
+    pub other_apps: OtherAppFacts,
     /// The earlier texts that the engine picked, in the order of the prompt. The budget can leave
     /// out one of them.
     pub examples: Vec<ExampleFact>,
@@ -139,6 +139,62 @@ pub struct CopiedRun {
     pub chars: usize,
     /// Each part of the prompt that has the run.
     pub parts: Vec<PromptPart>,
+}
+
+/// The other apps that the user used in the last minutes before a session, at its start.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct OtherAppFacts {
+    /// The apps whose screens the session got, in the order of the prompt.
+    pub in_prompt: Vec<OtherAppFact>,
+    /// The apps whose screens the session did not get, in the order of use.
+    pub left_out: Vec<LeftOutApp>,
+}
+
+/// Another app whose screen a session did not get, without its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeftOutApp {
+    /// The place of the app in the order of use, where 1 is the app that the user used last.
+    pub rank: usize,
+    /// Why the session did not get the screen.
+    pub reason: NoScreenReason,
+}
+
+/// Why a session did not get the screen of another app. When more than one reason applies, it is
+/// the first one that the engine found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoScreenReason {
+    /// The app of the session gets no screens, because it does not share its earlier writing with
+    /// all apps.
+    SessionScope,
+    /// The prompt has the screens of enough newer apps.
+    MoreAppsThanLimit,
+    /// The screen text of other apps is off, or the app is off in the list of the screen text or a
+    /// password manager.
+    ScreenTextOff,
+    /// Suggestions are off on the website of the app.
+    WebsiteOff,
+    /// The app does not share its earlier writing with all apps.
+    HistoryScope,
+    /// The app is a terminal, and the text of terminals does not go to other apps.
+    TerminalTextOff,
+    /// The user typed a secret in the app, so the engine dropped its screen.
+    TypedSecret,
+    /// The window of the app was a private window, or a terminal panel whose text does not go to
+    /// other apps.
+    HiddenWindow,
+    /// The read of the window of the app did not answer before the session started.
+    ReadNotAnswered,
+    /// The read of the window of the app gave no text.
+    ReadWithoutText,
+    /// The engine has no read of the app and asked for none, for example because the session started
+    /// before the input settled.
+    NoRead,
+    /// The read of the app is too old.
+    TooOld,
+    /// The read of the app has no line that a prompt can show.
+    NoLines,
+    /// The screens of the newer apps left no room in the budget.
+    NoRoom,
 }
 
 /// The screen of another app in a preface, without its text and the name of the app.

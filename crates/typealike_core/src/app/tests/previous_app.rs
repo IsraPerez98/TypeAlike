@@ -9,7 +9,7 @@ use crate::engine::Reaction;
 use crate::history::HistoryEntry;
 use crate::inference::{Backend, InferenceRequest, Prompt};
 use crate::key::{Key, Press};
-use crate::log_facts::{LogFact, NewPreface, PromptPart};
+use crate::log_facts::{LogFact, NewPreface, NoScreenReason, PromptPart};
 use crate::settings::{
     HistoryAccess, HistoryScope, PersonalizationSettings, PreviousAppText, PrivateWindowRule,
     PromptPreparation, RecentTerminalText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings,
@@ -760,7 +760,7 @@ fn suggestion_log_gives_the_rank_the_size_and_the_age_of_each_other_app_in_the_p
 
     let other_apps = take_prefaces(&mut app)
         .into_iter()
-        .flat_map(|preface| preface.other_apps)
+        .flat_map(|preface| preface.other_apps.in_prompt)
         .map(|other| (other.rank, other.tokens.0, other.read_age.as_secs(), other.is_cut))
         .collect::<Vec<_>>();
     assert_eq!(
@@ -790,8 +790,190 @@ fn suggestion_log_gives_the_other_apps_again_when_the_screen_changes_the_prompt(
             })
             .collect::<Vec<_>>()
     };
-    assert_eq!(at_start[0].other_apps.len(), 1);
+    assert_eq!(at_start[0].other_apps.in_prompt.len(), 1);
     assert_eq!(other_apps(&after_read), other_apps(&at_start));
+}
+
+/// The rank and the reason of each app whose screen the session of `window` does not get, after a
+/// key there.
+fn left_out_after_key(app: &mut App, window: &Window) -> Vec<(usize, NoScreenReason)> {
+    prompt_after_key(app, window);
+    take_prefaces(app)
+        .into_iter()
+        .flat_map(|preface| preface.other_apps.left_out)
+        .map(|left_out| (left_out.rank, left_out.reason))
+        .collect()
+}
+
+/// Why the chat does not get the screen of `window` after a read there, with the settings `later`
+/// after that read.
+fn left_out_with(window: &Window, later: Settings) -> Vec<(usize, NoScreenReason)> {
+    let mut app = logging_app();
+    read_and_leave(&mut app, window, document_screen());
+    app.use_settings(&Settings {
+        backend: Backend::Metal,
+        ..later
+    });
+    left_out_after_key(&mut app, &chat())
+}
+
+#[test]
+fn suggestion_log_names_the_setting_that_keeps_the_screen_of_an_app_out() {
+    let default_settings = || settings_with(ScreenTextSettings::default());
+    let document_off = settings_with(ScreenTextSettings {
+        apps: vec![ScreenTextApp {
+            app_id: DOCUMENT_APP.to_owned(),
+            app_name: "Pages".to_owned(),
+            app_path: None,
+            is_on: false,
+        }],
+        ..ScreenTextSettings::default()
+    });
+    let website_off = Settings {
+        suggestion_places: SuggestionPlaces {
+            sites: vec![SuggestionSite {
+                host: "bank.example".to_owned(),
+                is_on: false,
+            }],
+            ..SuggestionPlaces::default()
+        },
+        ..default_settings()
+    };
+    let page = Window {
+        domain: Some("bank.example"),
+        ..Window::of(BROWSER, "Safari")
+    };
+    let scope_of = |app_id, app_name| Settings {
+        personalization: with_scope(app_id, app_name, HistoryScope::ThisApp),
+        ..default_settings()
+    };
+
+    let reasons = [
+        left_out_with(&document(), document_off),
+        left_out_with(&page, website_off),
+        left_out_with(&document(), scope_of(DOCUMENT_APP, "Pages")),
+        left_out_with(&document(), scope_of(CHAT_APP, "Slack")),
+        left_out_with(&Window::of("com.apple.Terminal", "Terminal"), default_settings()),
+    ];
+
+    assert_eq!(
+        reasons,
+        [
+            NoScreenReason::ScreenTextOff,
+            NoScreenReason::WebsiteOff,
+            NoScreenReason::HistoryScope,
+            NoScreenReason::SessionScope,
+            NoScreenReason::TerminalTextOff,
+        ]
+        .map(|reason| [(1, reason)])
+    );
+}
+
+#[test]
+fn suggestion_log_tells_that_an_app_without_a_read_was_left_too_soon_was_private_or_had_a_secret() {
+    let password_field = Window {
+        field: Field::Excluded,
+        ..document()
+    };
+    let private_window = Window {
+        title: "Trip notes, Private Browsing",
+        ..Window::of(BROWSER, "Safari")
+    };
+    let [mut left_too_soon, mut private, mut with_secret] = [(); 3].map(|()| logging_app());
+    left_too_soon.on_input_settled(&document());
+    private.on_input_settled(&private_window);
+    read_and_leave(&mut with_secret, &document(), document_screen());
+    with_secret.on_key(Key::Char('k'), Press::First, &password_field);
+
+    let reasons = [left_too_soon, private, with_secret].map(|mut app| {
+        app.on_context_lost();
+        left_out_after_key(&mut app, &chat())
+    });
+
+    assert_eq!(
+        reasons,
+        [
+            NoScreenReason::NoRead,
+            NoScreenReason::HiddenWindow,
+            NoScreenReason::TypedSecret,
+        ]
+        .map(|reason| [(1, reason)])
+    );
+}
+
+#[test]
+fn suggestion_log_tells_that_the_read_of_an_app_has_no_lines() {
+    let mut app = logging_app();
+    read_and_leave(&mut app, &document(), ScreenText::default());
+
+    let left_out = left_out_after_key(&mut app, &chat());
+
+    assert_eq!(left_out, [(1, NoScreenReason::NoLines)]);
+}
+
+#[test]
+fn suggestion_log_tells_that_the_read_of_an_app_is_too_old() {
+    let mut app = logging_app();
+    read_and_leave(&mut app, &document(), document_screen());
+
+    let left_out = left_out_after_key(&mut app, &chat().after(11 * MINUTE));
+
+    assert_eq!(left_out, [(1, NoScreenReason::TooOld)]);
+}
+
+#[test]
+fn suggestion_log_tells_whether_the_read_of_the_window_of_an_app_answered() {
+    let answers = [false, true];
+
+    let reasons = answers.map(|is_answered| {
+        let mut app = logging_app();
+        app.use_settings(&Settings {
+            prompt_preparation: PromptPreparation::OnFocus,
+            ..settings_on(Backend::Metal)
+        });
+        app.on_input_settled(&Window {
+            field: Field::Excluded,
+            ..document()
+        });
+        app.on_context_lost();
+        let Some(SettledWork::ReadAppWindow { read, .. }) = app.on_input_settled(&Window {
+            field: Field::Excluded,
+            ..chat()
+        }) else {
+            panic!("the next app reads the window of the document");
+        };
+        if is_answered {
+            let without_text = ScreenRead {
+                id: read,
+                text: None,
+                cursor: None,
+            };
+            app.on_app_window_read(without_text, &chat());
+        }
+        left_out_after_key(&mut app, &chat())
+    });
+
+    assert_eq!(
+        reasons,
+        [
+            [(1, NoScreenReason::ReadNotAnswered)],
+            [(1, NoScreenReason::ReadWithoutText)]
+        ]
+    );
+}
+
+#[test]
+fn suggestion_log_names_the_apps_that_the_processor_has_no_place_for() {
+    let mut app = logging_app();
+    app.use_settings(&settings_on(Backend::Cpu));
+    read_other_apps(&mut app, [1, 1, 0, 1]);
+
+    let left_out = left_out_after_key(&mut app, &chat());
+
+    assert_eq!(
+        left_out,
+        [2, 3, 4].map(|rank| (rank, NoScreenReason::MoreAppsThanLimit))
+    );
 }
 
 #[test]

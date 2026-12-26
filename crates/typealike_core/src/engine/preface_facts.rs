@@ -7,7 +7,7 @@ use crate::desktop::{ScreenReadId, Timestamp};
 use crate::excerpt::estimated_tokens;
 use crate::history::PickedExample;
 use crate::log_facts::{
-    ExampleFact, LogFact, NewPreface, OtherAppFact, PrefaceCause, PrefaceNumber, PrefaceState, PromptPart,
+    ExampleFact, LogFact, NewPreface, OtherAppFacts, PrefaceCause, PrefaceNumber, PrefaceState, PromptPart,
 };
 use crate::prompt::Preface;
 
@@ -26,7 +26,7 @@ pub(super) struct PrefaceContents {
     pub(super) parts: Vec<(PromptPart, String)>,
     /// The window title in the place part.
     pub(super) window_title: Option<String>,
-    pub(super) other_apps: Vec<OtherAppFact>,
+    pub(super) other_apps: OtherAppFacts,
     pub(super) examples: Vec<ExampleFact>,
     /// The read that gave the screen text.
     pub(super) screen: Option<AnsweredRead>,
@@ -46,7 +46,7 @@ impl PrefaceContents {
 /// What the suggestion log needs of a preface after the fact of it.
 pub(super) struct LoggedPreface {
     pub(super) number: PrefaceNumber,
-    pub(super) other_apps: Vec<OtherAppFact>,
+    pub(super) other_apps: OtherAppFacts,
     pub(super) sources: CopySources,
 }
 

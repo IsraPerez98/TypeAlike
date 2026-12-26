@@ -40,7 +40,14 @@ While the suggestion log is on, core gives a fact for each new preface of a sess
 - `cause` is `SessionStart` (a key, or the preparation before the first key), `ScreenText` (a read of the screen answered during the session), `WaitingPreface` (the input settled while a preface waited) or `ExampleStep` (a new pick of the examples).
 - `state` is `InUse`, or `WaitsForSettle` for a preface with few new words ("Screen reads"). At the settle, the engine builds a new preface with its own number.
 - `sizes` has the estimated tokens of each part without its label, after the cut to the budget. The size of the earlier writing counts only the texts that got budget.
-- `other_apps` has each other app whose screen the session got at its start ("Screen of the previous app"): its `rank` in the order of use (1 is the app that the user used last), the estimated `tokens` of its lines, the age of its read at the start of the session, and whether the budget of the other apps left out lines (`is_cut`). An app that gives no screen keeps its rank, so a rank can miss.
+- `other_apps` has the other apps that the user used in the last minutes ("Screen of the previous app"), as the start of the session found them. Each app has its `rank` in the order of use, and 1 is the app that the user used last.
+  - `in_prompt` has each app whose screen the session got: the estimated `tokens` of its lines, the age of its read, and whether the budget of the other apps left out lines (`is_cut`).
+  - `left_out` has each app whose screen the session did not get, with one reason (`NoScreenReason`). Thus an empty part of the prompt tells its cause:
+    - `SessionScope`, `HistoryScope`, `ScreenTextOff`, `WebsiteOff` and `TerminalTextOff` are settings: of the app of the session, of the earlier writing of the other app, of its screen text, of its website and of the terminals.
+    - `HiddenWindow` (a private window, or a terminal panel) and `TypedSecret` are places that TypeAlike does not read.
+    - `NoRead`, `ReadNotAnswered` and `ReadWithoutText` are apps without a read: TypeAlike asked for none, the answer did not come before the session, or it had no text. `NoRead` is also a screen that TypeAlike did not keep, such as the screen around a search box.
+    - `TooOld` and `NoLines` are reads that a prompt cannot show.
+    - `MoreAppsThanLimit` and `NoRoom` are apps that the limit or the budget left out.
 - `examples` has each earlier text that the engine picked: its age in days, whether it comes from the same app, the rule that picked it (`ExampleRule`) and its rank in the order of the pick. The rules `TopicInPlace`, `ContextInPlace` and `NewestInPlace` pick texts of the same place.
 - `screen_read` is the read that gave the screen text, and `screen_age` the time since its answer. When an OCR gave no lines, it is the read of the tree before it.
 

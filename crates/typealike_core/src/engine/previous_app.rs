@@ -10,7 +10,7 @@ use crate::desktop::{
 };
 use crate::excerpt::estimated_tokens;
 use crate::inference::TokenCount;
-use crate::log_facts::OtherAppFact;
+use crate::log_facts::{LeftOutApp, NoScreenReason, OtherAppFact, OtherAppFacts};
 use crate::place;
 use crate::private_window;
 use crate::prompt::PreviousScreen;
@@ -112,7 +112,7 @@ struct AppWindowWait {
 #[derive(Default)]
 pub(super) struct OtherApps {
     pub(super) screens: Vec<PreviousScreen>,
-    pub(super) facts: Vec<OtherAppFact>,
+    pub(super) facts: OtherAppFacts,
 }
 
 /// The apps that the user used in the last minutes, the app with the focus first, each with its
@@ -339,76 +339,97 @@ impl Engine {
             let logged_preface = session.logged_preface.as_ref();
             return OtherApps {
                 screens: session.preface.previous_screens.clone(),
-                facts: logged_preface.map_or_else(Vec::new, |preface| preface.other_apps.clone()),
+                facts: logged_preface
+                    .map_or_else(OtherAppFacts::default, |preface| preface.other_apps.clone()),
             };
         }
         let (Some(app_id), Some(now)) = (surroundings.app_id.as_deref(), now) else {
             return OtherApps::default();
         };
-        if !self.shares_with_all_apps(app_id) {
-            return OtherApps::default();
-        }
-        let screens = self
-            .app_screens
-            .used
-            .iter()
-            .filter(|app| app.app_id != app_id)
-            .zip(1..)
-            .filter_map(|(app, rank)| {
-                self.shown_screen(app, now)
-                    .map(|(read, shown)| (rank, read, shown))
-            })
-            .take(self.max_previous_apps)
-            .collect::<Vec<_>>();
+        let (screens, left_out) = self.screens_before(app_id, now);
         let sizes = screens
             .iter()
             .map(|(_, _, shown)| estimated_tokens(&shown.lines).0)
             .collect::<Vec<_>>();
-        let (screens, facts) = shares_of_budget(self.previous_screens_tokens.0, &sizes)
-            .into_iter()
-            .zip(sizes)
-            .zip(screens)
-            .map(|((share, size), (rank, read, shown))| {
-                let is_cut = share != size;
-                let shown = if is_cut {
-                    PreviousScreen {
-                        lines: read.lines_near_field(TokenCount(share)),
-                        ..shown
-                    }
-                } else {
-                    shown
-                };
-                let fact = OtherAppFact {
+        let shares = shares_of_budget(self.previous_screens_tokens.0, &sizes);
+        let mut other_apps = OtherApps::default();
+        other_apps.facts.left_out = left_out;
+        for ((share, size), (rank, read, shown)) in shares.into_iter().zip(sizes).zip(screens) {
+            let is_cut = share != size;
+            let lines = if is_cut {
+                read.lines_near_field(TokenCount(share))
+            } else {
+                shown.lines
+            };
+            if lines.is_empty() {
+                other_apps.facts.left_out.push(LeftOutApp {
                     rank,
-                    tokens: estimated_tokens(&shown.lines),
-                    read_age: Duration::from_secs(now.0.saturating_sub(read.read_at.0)),
-                    is_cut,
-                };
-                (shown, fact)
-            })
-            .filter(|(shown, _)| !shown.lines.is_empty())
-            .unzip();
-        OtherApps { screens, facts }
+                    reason: NoScreenReason::NoRoom,
+                });
+                continue;
+            }
+            other_apps.facts.in_prompt.push(OtherAppFact {
+                rank,
+                tokens: estimated_tokens(&lines),
+                read_age: Duration::from_secs(now.0.saturating_sub(read.read_at.0)),
+                is_cut,
+            });
+            other_apps.screens.push(PreviousScreen { lines, ..shown });
+        }
+        other_apps.facts.left_out.sort_by_key(|app| app.rank);
+        other_apps
     }
 
-    /// Returns the kept read of `app` and all the lines of it that a prompt at `now` can show, when
-    /// it has any.
+    /// Returns the screens that a session in the app with `app_id` can show at `now`, each with its
+    /// rank in the order of use, and why the other used apps give none.
+    fn screens_before(
+        &self,
+        app_id: &str,
+        now: Timestamp,
+    ) -> (Vec<(usize, &AppScreen, PreviousScreen)>, Vec<LeftOutApp>) {
+        let gets_screens = self.shares_with_all_apps(app_id);
+        let other_apps = self.app_screens.used.iter().filter(|app| app.app_id != app_id);
+        let mut screens = Vec::new();
+        let mut left_out = Vec::new();
+        for (app, rank) in other_apps.zip(1..) {
+            let screen = if !gets_screens {
+                Err(NoScreenReason::SessionScope)
+            } else if screens.len() == self.max_previous_apps {
+                Err(NoScreenReason::MoreAppsThanLimit)
+            } else {
+                self.shown_screen(app, now)
+            };
+            match screen {
+                Ok((read, shown)) => screens.push((rank, read, shown)),
+                Err(reason) => left_out.push(LeftOutApp { rank, reason }),
+            }
+        }
+        (screens, left_out)
+    }
+
+    /// Returns the kept read of `app` and all the lines of it that a prompt at `now` can show, or
+    /// why it has none.
     fn shown_screen<'app>(
         &self,
         app: &'app UsedApp,
         now: Timestamp,
-    ) -> Option<(&'app AppScreen, PreviousScreen)> {
-        let read = app.screen.as_ref().filter(|read| {
-            is_recent(read.read_at, now) && self.gives_previous_screen(&app.app_id, read.domain.as_deref())
-        })?;
+    ) -> Result<(&'app AppScreen, PreviousScreen), NoScreenReason> {
+        let read = app.screen.as_ref().ok_or_else(|| self.reason_without_read(app))?;
+        if let Some(reason) = self.setting_against_screen(&app.app_id, read.domain.as_deref()) {
+            return Err(reason);
+        }
+        if !is_recent(read.read_at, now) {
+            return Err(NoScreenReason::TooOld);
+        }
         let lines = read.lines_near_field(PREVIOUS_SCREEN_TOKENS);
-        (!lines.trim().is_empty()).then(|| {
-            let shown = PreviousScreen {
-                app_name: app.app_name.clone(),
-                lines,
-            };
-            (read, shown)
-        })
+        if lines.trim().is_empty() {
+            return Err(NoScreenReason::NoLines);
+        }
+        let shown = PreviousScreen {
+            app_name: app.app_name.clone(),
+            lines,
+        };
+        Ok((read, shown))
     }
 
     /// Whether the app of `desktop` gets the screens of other apps.
@@ -424,9 +445,44 @@ impl Engine {
     /// off on the website, and the app shares its earlier writing with all apps or is a terminal
     /// while [`Engine::uses_recent_terminals`].
     fn gives_previous_screen(&self, app_id: &str, domain: Option<&str>) -> bool {
-        self.screen_text.allows_previous_app(app_id)
-            && self.suggestion_places.allows(None, domain)
-            && (self.shares_with_all_apps(app_id) || is_terminal(app_id) && self.uses_recent_terminals())
+        self.setting_against_screen(app_id, domain).is_none()
+    }
+
+    /// The setting that keeps the screen of the app with `app_id` on the website of `domain` out of
+    /// the sessions of other apps, if one does.
+    fn setting_against_screen(&self, app_id: &str, domain: Option<&str>) -> Option<NoScreenReason> {
+        if !self.screen_text.allows_previous_app(app_id) {
+            return Some(NoScreenReason::ScreenTextOff);
+        }
+        if !self.suggestion_places.allows(None, domain) {
+            return Some(NoScreenReason::WebsiteOff);
+        }
+        if self.shares_with_all_apps(app_id) {
+            return None;
+        }
+        if !is_terminal(app_id) {
+            return Some(NoScreenReason::HistoryScope);
+        }
+        (!self.uses_recent_terminals()).then_some(NoScreenReason::TerminalTextOff)
+    }
+
+    /// Why the engine keeps no read of `app`.
+    fn reason_without_read(&self, app: &UsedApp) -> NoScreenReason {
+        let window_read = self.app_screens.window_read.as_ref();
+        let is_waiting = window_read.is_some_and(|wait| wait.app_id == app.app_id);
+        if let Some(reason) = self.setting_against_screen(&app.app_id, app.domain.as_deref()) {
+            reason
+        } else if app.has_secret {
+            NoScreenReason::TypedSecret
+        } else if app.is_window_hidden {
+            NoScreenReason::HiddenWindow
+        } else if is_waiting {
+            NoScreenReason::ReadNotAnswered
+        } else if app.is_read_asked {
+            NoScreenReason::ReadWithoutText
+        } else {
+            NoScreenReason::NoRead
+        }
     }
 
     /// Whether each terminal gives its screen text to the sessions of other apps. While the earlier
@@ -483,6 +539,8 @@ fn shares_of_budget(budget: u32, sizes: &[u32]) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+    use crate::desktop::{Confidence, ScreenLine};
+
     use super::*;
 
     #[test]
@@ -501,6 +559,72 @@ mod tests {
         let shares = cases.map(|(budget, sizes, _)| shares_of_budget(budget, sizes));
 
         assert_eq!(shares, cases.map(|(_, _, expected)| expected.to_vec()));
+    }
+
+    /// An app that the user left, whose screen has `line_count` lines of about 10 tokens.
+    fn left_app(app_id: &str, line_count: i32) -> UsedApp {
+        let line = |index| ScreenLine {
+            text: "See you at the lake on Friday.".to_owned(),
+            confidence: Confidence::CERTAIN,
+            frame: ScreenRect {
+                left: 0,
+                top: 20 * index,
+                right: 500,
+                bottom: 20 * index + 18,
+            },
+        };
+        let text = ScreenText {
+            lines: (0..line_count).map(line).collect(),
+            ..ScreenText::default()
+        };
+        UsedApp {
+            app_id: app_id.to_owned(),
+            app_name: None,
+            since: Timestamp(0),
+            left_at: Some(Timestamp(0)),
+            is_window_hidden: false,
+            domain: None,
+            has_secret: false,
+            is_read_asked: false,
+            screen: Some(AppScreen {
+                text,
+                scope: LineScope::Window,
+                domain: None,
+                read_at: Timestamp(0),
+                is_outdated: false,
+            }),
+        }
+    }
+
+    #[test]
+    fn screen_without_room_in_the_budget_gives_its_reason() {
+        let mut engine = Engine {
+            max_previous_apps: 2,
+            previous_screens_tokens: TokenCount(300),
+            ..Engine::default()
+        };
+        engine.app_screens.used = vec![
+            left_app("com.example.first", 27),
+            left_app("com.example.second", 27),
+        ];
+        let surroundings = Surroundings {
+            app_id: Some("com.example.chat".to_owned()),
+            ..Surroundings::default()
+        };
+
+        let other_apps = engine.other_apps(&surroundings, Some(Timestamp(0)));
+
+        let ranks = other_apps
+            .facts
+            .in_prompt
+            .iter()
+            .map(|app| app.rank)
+            .collect::<Vec<_>>();
+        let no_room = LeftOutApp {
+            rank: 2,
+            reason: NoScreenReason::NoRoom,
+        };
+        assert_eq!((ranks, other_apps.facts.left_out), (vec![1], vec![no_room]));
     }
 
     #[test]
