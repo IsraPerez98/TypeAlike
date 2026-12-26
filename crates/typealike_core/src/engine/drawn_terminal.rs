@@ -188,11 +188,12 @@ impl Engine {
         }
     }
 
-    /// Keeps the text of the drawn terminal of the session out of the other apps, as the text of a
-    /// terminal app is by default, unless [`Engine::uses_recent_terminals`].
-    pub(crate) fn hide_drawn_terminal_from_other_apps(&mut self, desktop: &dyn Desktop) {
-        if self.drawn_terminal_cursor().is_some() && !self.uses_recent_terminals() {
-            self.forget_app_screen(desktop);
+    /// Notes that the app of the session draws a terminal in its window, for the rule that decides
+    /// whether another app gets the text of that window.
+    pub(crate) fn note_drawn_terminal(&mut self, desktop: &dyn Desktop) {
+        let app_id = desktop.surroundings().app_id;
+        if let Some(app_id) = app_id.filter(|_| self.drawn_terminal_cursor().is_some()) {
+            self.app_screens.note_drawn_terminal(app_id);
         }
     }
 }

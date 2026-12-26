@@ -2,6 +2,7 @@
 //! another app can show the screens of these apps. When it keeps no read of an app that the user
 //! left, it reads the window of that app once.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use crate::desktop::{
@@ -121,6 +122,8 @@ pub(super) struct OtherApps {
 pub(super) struct AppScreens {
     used: Vec<UsedApp>,
     window_read: Option<AppWindowWait>,
+    /// The ids of the apps in whose window a look found a terminal that the app draws.
+    apps_with_drawn_terminals: BTreeSet<String>,
 }
 
 impl AppScreens {
@@ -164,8 +167,15 @@ impl AppScreens {
         self.window_read.take_if(|wait| wait.app_id == app_id);
     }
 
+    /// Forgets the used apps and their screens, but not which apps draw a terminal.
     pub(super) fn forget(&mut self) {
-        *self = Self::default();
+        self.used.clear();
+        self.window_read = None;
+    }
+
+    /// Notes that the app with `app_id` draws a terminal in its window.
+    pub(super) fn note_drawn_terminal(&mut self, app_id: String) {
+        self.apps_with_drawn_terminals.insert(app_id);
     }
 }
 
@@ -190,10 +200,9 @@ impl Engine {
             return;
         };
         let is_drawn_terminal = self.drawn_terminal_cursor().is_some();
-        let hides_terminal =
-            (is_drawn_terminal || is_terminal_panel(&surroundings)) && !self.uses_recent_terminals();
+        let hides_terminal_panel = is_terminal_panel(&surroundings) && !self.uses_recent_terminals();
         let is_hidden_place = desktop.field() == Field::Excluded
-            || hides_terminal
+            || hides_terminal_panel
             || (surroundings.is_window_without_field && !is_drawn_terminal)
             || place::is_excluded_field(&surroundings)
             || app.is_window_hidden;
@@ -442,8 +451,9 @@ impl Engine {
 
     /// Whether the screen text of the app with `app_id` on the website of `domain` can go into a
     /// session of another app: the screen text of the previous app is on there, suggestions are not
-    /// off on the website, and the app shares its earlier writing with all apps or is a terminal
-    /// while [`Engine::uses_recent_terminals`].
+    /// off on the website, and the app shares its earlier writing with all apps. While
+    /// [`Engine::uses_recent_terminals`], each terminal app also gives its screen. Else an app that
+    /// draws a terminal in its window gives none, because its window can show that terminal.
     fn gives_previous_screen(&self, app_id: &str, domain: Option<&str>) -> bool {
         self.setting_against_screen(app_id, domain).is_none()
     }
@@ -457,13 +467,14 @@ impl Engine {
         if !self.suggestion_places.allows(None, domain) {
             return Some(NoScreenReason::WebsiteOff);
         }
-        if self.shares_with_all_apps(app_id) {
-            return None;
-        }
-        if !is_terminal(app_id) {
+        let shares_writing = self.shares_with_all_apps(app_id);
+        let is_terminal_app = is_terminal(app_id);
+        if !shares_writing && !is_terminal_app {
             return Some(NoScreenReason::HistoryScope);
         }
-        (!self.uses_recent_terminals()).then_some(NoScreenReason::TerminalTextOff)
+        let draws_terminal = self.app_screens.apps_with_drawn_terminals.contains(app_id);
+        let needs_terminal_switch = draws_terminal || !shares_writing;
+        (needs_terminal_switch && !self.uses_recent_terminals()).then_some(NoScreenReason::TerminalTextOff)
     }
 
     /// Why the engine keeps no read of `app`.

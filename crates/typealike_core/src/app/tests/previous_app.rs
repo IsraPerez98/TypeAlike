@@ -1021,6 +1021,28 @@ fn terminal_shows_in_the_next_app_only_while_the_user_allows_it() {
 }
 
 #[test]
+fn terminal_text_stays_out_after_the_user_turns_its_switch_off() {
+    let settings_of = |recent_terminals| {
+        settings_with(ScreenTextSettings {
+            recent_terminals,
+            ..ScreenTextSettings::default()
+        })
+    };
+    let panel_of_an_editor = Window {
+        is_terminal_panel: true,
+        ..document()
+    };
+    let mut app = App::new();
+    app.use_settings(&settings_of(RecentTerminalText::On));
+    read_and_leave(&mut app, &panel_of_an_editor, long_screen("alpha", 1));
+
+    app.use_settings(&settings_of(RecentTerminalText::Off));
+
+    let prompt = prompt_after_key(&mut app, &chat());
+    assert!(!prompt.contains("alpha"), "{prompt}");
+}
+
+#[test]
 fn terminal_without_a_caret_shows_its_newest_output_in_the_next_app() {
     let terminal = Window::of("com.apple.Terminal", "Terminal");
     let output = long_screen("alpha", 40);

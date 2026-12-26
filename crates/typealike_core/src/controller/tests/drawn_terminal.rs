@@ -408,14 +408,37 @@ fn text_of_a_pane_whose_session_ended_goes_to_no_prompt() {
     assert!(!prompt.contains(TERMINAL_LINE), "{prompt}");
 }
 
-/// Moves the focus of `harness` to an empty field of another app, and settles the input there.
-fn move_to_another_app(harness: &mut Harness) {
+/// Moves the focus of `harness` to an empty field of another app, settles the input there, and
+/// answers the reads of its screen. Returns whether the controller then reads the window of the app
+/// before.
+fn move_to_another_app(harness: &mut Harness) -> bool {
     harness.shell.surroundings = Surroundings {
         app_id: Some("com.example.letters".to_owned()),
         app_name: Some("Letters".to_owned()),
         field_text: Some(FieldText::default()),
         ..Surroundings::default()
     };
+    move_focus(harness);
+    let mut calls = harness.take_calls();
+    while let Some(read) = calls.iter().find_map(|call| match call {
+        Call::ReadScreen(read, _) => Some(*read),
+        _ => None,
+    }) {
+        harness.controller.on_delivery(
+            Delivery::Screen(ScreenRead {
+                id: read,
+                text: Some(ScreenText::default()),
+                cursor: None,
+            }),
+            &mut harness.shell,
+        );
+        calls = harness.take_calls();
+    }
+    calls.iter().any(|call| matches!(call, Call::ReadAppWindow(..)))
+}
+
+/// Settles the input after another window got the focus.
+fn move_focus(harness: &mut Harness) {
     harness.shell.focus_change = FocusChange::Changed;
     harness.settle_input();
     harness.shell.focus_change = FocusChange::Unchanged;
@@ -425,12 +448,8 @@ fn move_to_another_app(harness: &mut Harness) {
 /// prompt holds the text of that terminal.
 fn text_for_another_app(harness: &mut Harness) -> (bool, bool) {
     harness.take_calls();
-    move_to_another_app(harness);
+    let reads_the_window = move_to_another_app(harness);
     harness.press(Key::Char('H'));
-    let reads_the_window = harness
-        .take_calls()
-        .iter()
-        .any(|call| matches!(call, Call::ReadAppWindow(..)));
     (reads_the_window, last_prompt(harness).contains(TERMINAL_LINE))
 }
 
@@ -442,6 +461,30 @@ fn drawn_terminal_gives_no_text_to_another_app() {
     harness.settle_input();
 
     assert_eq!(text_for_another_app(&mut harness), (false, false));
+}
+
+#[test]
+fn drawn_terminal_gives_no_text_after_a_later_visit_in_which_the_user_only_reads() {
+    let mut harness = harness();
+    let (read, _) = text_read_after_the_proof(&mut harness);
+    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
+    harness.settle_input();
+    let terminal = harness.shell.surroundings.clone();
+    move_to_another_app(&mut harness);
+    harness.shell.surroundings = terminal;
+    move_focus(&mut harness);
+
+    assert_eq!(text_for_another_app(&mut harness), (false, false));
+}
+
+#[test]
+fn window_without_a_field_that_showed_no_terminal_is_read_in_another_app() {
+    let mut harness = harness();
+    move_focus(&mut harness);
+
+    let (reads_the_window, _) = text_for_another_app(&mut harness);
+
+    assert!(reads_the_window);
 }
 
 #[test]

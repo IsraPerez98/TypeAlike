@@ -99,7 +99,10 @@ These changes of the prompt did not ship:
   - It keeps nothing from an app where the screen text of the previous app is off: the main switch or the switch of the previous app is off, the app is off in the list of the screen text, or the app is a password manager, also when the user turned it on in the list (`ScreenTextSettings::allows_previous_app`).
   - It keeps nothing from an app that does not share its earlier writing with all apps: its scope is Off or Only this app, or "Use earlier writing" is off (`docs/core/earlier-writing.md`, "Pools"). A terminal app starts with Off. It gives its screen only while "Use terminal text in other apps" is on (`Engine::uses_recent_terminals`), or when the user sets it to All apps.
   - It keeps nothing from a terminal inside another app while "Use terminal text in other apps" is off: a terminal that the app draws in its window, as RSCode does, and a terminal panel of web content, as VS Code has (`Surroundings::is_caret_line_hidden`).
-    - The next app then also gets no read of that window. For a drawn terminal, this holds until the focus leaves the app and comes back. For a terminal panel, the last settle in the app decides.
+    - The next app then also gets no read of that window. For a terminal panel, the last settle in the app decides.
+    - From the first proof of a drawn terminal until TypeAlike quits, no window of that app gives its screen to other apps (`AppScreens::note_drawn_terminal`). A later visit can show the same terminal while the user only reads there, and then no look proves it.
+    - A drawn terminal in which the user typed nothing has no proof. Thus a read of its window can still give its lines to the next app.
+    - When the user turns the switch off, the engine forgets the reads of all recent apps.
     - A read with the focus in the editor can still hold the lines of a terminal beside it, because core cannot tell these lines from the other lines of the window.
   - When the user types a character that is not a space in a field that gets no suggestions, such as a password field of a sign-in window, the engine forgets the kept read of that app.
     - A control character does not count, because no password holds one. macOS gives one for a navigation key: U+001C to U+001F for the arrow keys, U+0001 for Home, U+0004 for End, U+007F for delete forward and U+0010 for a function key. Windows gives one for Control and a letter, such as Control and C.
@@ -394,7 +397,7 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-26. The part passes eac
     - `ContextLost` (a click, or a change of the space), `FocusChange` (another app without a click, as with the app switcher) and `OtherInput` (the release of a key, a modifier key alone, or a key that types no text, such as a shortcut or an arrow key). These ends count the reads that the wait saved. After most of them, a new wait starts.
   - A click forgets the screen text of the field, because another chat can show after it. Thus the prompt of a first key during the wait has no screen text until the answer of its read. The model still keeps the decoded text of the last prepared prompt up to its screen text.
 - Each read has a deadline: 5 s after the start of the newest read (`SCREEN_READ_DEADLINE`, `Timer::ScreenReadDeadline`). A read that gets no answer by then ends as an answer without text (`App::end_unanswered_screen_reads`):
-  - On macOS, one read that did not answer stopped each later screen read, OCR, prepared prompt and look at the cursor for 7 h, while the user typed.
+  - On macOS, one read that did not answer stopped each later screen read, OCR, prepared prompt and look at the cursor until TypeAlike started again.
   - An OCR read keeps the lines of the read of the tree before it. A read of the tree leaves no screen text.
   - The end starts no OCR, and the late answer of the read drops.
   - The session reads the screen again at its next key or settled input, because it got no answer.

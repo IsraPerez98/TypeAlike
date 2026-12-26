@@ -1205,13 +1205,13 @@ impl App {
     }
 
     /// Starts the read of the pane of the terminal that a look found in the window of the session,
-    /// unless the session has its screen text or waits for it. The other apps get no text of that
-    /// window from then on, until the focus leaves the app and comes back.
+    /// unless the session has its screen text or waits for it. From then on, the other apps get text
+    /// of that app only while the user shares the text of terminals.
     pub fn read_drawn_terminal(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
         if !self.is_in_drawn_terminal() {
             return None;
         }
-        self.engine.hide_drawn_terminal_from_other_apps(desktop);
+        self.engine.note_drawn_terminal(desktop);
         self.start_session_screen_read(desktop)
     }
 
