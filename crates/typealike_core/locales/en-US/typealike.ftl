@@ -200,9 +200,9 @@ screen-text-clipboard = Use copied text
 screen-text-clipboard-description = Suggestions can use the text that you copy. TypeAlike reads it only while you use a text field, and does not save it.
 screen-text-switch = Use screen text
 screen-text-switch-description = Suggestions can use the text near the field where you type, such as the last messages of a chat. With your earlier writing, TypeAlike also saves some words of the messages that you answer.
-# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
-screen-text-previous-app = Use screen text from the previous app
-screen-text-previous-app-description = This works only if both apps have earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “Recent apps” are the apps that the user used in the last few minutes, before the app where they type now.
+screen-text-previous-app = Use screen text from recent apps
+screen-text-previous-app-description = Suggestions can use the text of the apps that you used in the last few minutes. This works only between apps with earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.
 screen-text-permission = Some apps do not give their text to TypeAlike. To read their text from an image of the window, TypeAlike needs the Screen & System Audio Recording permission.
 screen-text-open-system-settings = Open System Settings
 screen-text-footer = TypeAlike reads the copied text and the screen text only on this computer.

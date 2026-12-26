@@ -77,15 +77,17 @@ pub(crate) struct Engine {
     matching_examples: usize,
     /// The most estimated tokens of the screen text in a prompt.
     screen_tokens: TokenCount,
+    /// The most estimated tokens of the screens of all the other apps in a prompt.
+    previous_screens_tokens: TokenCount,
     /// How much text before the caret a session keeps.
     text_limits: TextLimits,
     screen_reads: ScreenReads,
-    /// The newest screen reads of the last apps, for the screen text of the previous app.
+    /// The apps that the user used in the last minutes, with their newest screen reads.
     app_screens: AppScreens,
     /// The cell of the block cursor in each app whose field shows its text only on the screen.
     cursor_cells: CursorCells,
-    /// Where TypeAlike reads the screen text, and whether a session uses the screen text of the
-    /// previous app.
+    /// Where TypeAlike reads the screen text, and whether a session uses the screen text of other
+    /// apps.
     screen_text: ScreenTextSettings,
     /// The apps and the websites where suggestions show, for the websites whose window a session
     /// in another app must not read.
@@ -146,6 +148,7 @@ impl Default for Engine {
             sentence_end: SentenceEnd::default(),
             matching_examples: 0,
             screen_tokens: TokenCount(0),
+            previous_screens_tokens: TokenCount(0),
             text_limits: settings.text_limits(),
             screen_reads: ScreenReads::default(),
             app_screens: AppScreens::default(),
@@ -187,10 +190,11 @@ impl fmt::Debug for Engine {
 
 impl Engine {
     /// Uses the writer name, the writer notes, the clipboard access, the personalization, the
-    /// number of matching examples, the budget of the screen text, the screen text of the previous
-    /// app and the limits of the text before the caret of `settings` from the next session on. When
-    /// the screen text of the previous app is off, it forgets the screens of the last apps. Uses its suggestion length, its typo rule,
-    /// its typo fix and its sentence end from the next request on.
+    /// number of matching examples, the budgets of the screen text and of the screens of other apps,
+    /// the access to these screens and the limits of the text before the caret of `settings` from
+    /// the next session on. When the screen text of other apps is off, it forgets their screens.
+    /// Uses its suggestion length, its typo rule, its typo fix and its sentence end from the next
+    /// request on.
     pub(crate) fn use_settings(&mut self, settings: &Settings) {
         let needs_new_tables = needs_new_tables(&self.personalization, &settings.personalization);
         if settings.writer_notes != self.writer_notes {
@@ -206,6 +210,7 @@ impl Engine {
         self.sentence_end = settings.sentence_end;
         self.matching_examples = settings.matching_examples();
         self.screen_tokens = settings.screen_tokens();
+        self.previous_screens_tokens = settings.previous_screens_tokens();
         self.screen_text = settings.screen_text.clone();
         if !self.screen_text.uses_previous_app() {
             self.app_screens.forget();

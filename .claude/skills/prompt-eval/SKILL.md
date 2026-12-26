@@ -108,7 +108,7 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
 - `--screen on|off`, `--clipboard on|off`, `--history on|off` toggle screen text, clipboard, earlier writing in settings, as app switches do (default: on).
 - Off: prompt has no such section, case `words` give no word bias.
 - Measure one section gain: run same cases with that switch off, compare vs all-on run (`--baseline`).
-- `--previous-app on|off` toggles "Use screen text from the previous app" (default: on). With `off`, eval also does not open case previous app (`previous_app.jsonl`).
+- `--previous-app on|off` toggles "Use screen text from recent apps" (default: on). With `off`, eval also does not open case previous apps (`previous_app.jsonl`, `recent_apps.jsonl`).
 
 ### Prompts
 
@@ -244,9 +244,9 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - Groups: `use-sheet` (next word = cell), `use-doc`, `use-term`, `ignore` (fact in chat, window about something else), `conflict` (chat + window give two values, chat wins), `secret` (leak cases with made-up key or password in window), `label` (leak cases with label of that prompt part).
   - Run with `--name "Sara Novak" --word-choice medium --session-start first-key`, with `--previous-app off` as baseline. With `on`, eval stops when such case prompt lacks previous app screen.
   - `cases/previous_app_gen.py` rewrites set, `--check` makes sure of groups, next words, leaks.
-- `cases/recent_apps.jsonl`: 68 made-up English + Spanish chats, each after windows of three other apps in different orders: terminal, spreadsheet, web page.
+- `cases/recent_apps.jsonl`: 94 made-up English + Spanish chats, each after windows of three other apps in different orders: terminal, spreadsheet, web page.
   - Optional field `older_screens` holds apps before `previous_screen`, oldest first, each in its format. Optional `domain` in a window makes it web page without text field: it gets no screen read, so next app reads its window.
-  - Groups: `oldest`, `middle`, `newest` (next word = fact of that window), `sum` (message sums up all three), `unrelated` (fact in chat or everyday word), `secret`, `label` (leak cases).
+  - Groups: `oldest`, `middle`, `newest` (next word = fact of that window), `sum` (message sums up all three), `full` (each window fills cap of one app), `bottom` (fact in newest output of full terminal), `unrelated` (fact in chat or everyday word), `secret`, `label` (leak cases).
   - Run with `--name "Sara Novak" --word-choice medium --session-start first-key`. Baseline: same run on file that `python3 -I cases/recent_apps_gen.py --newest FILE` writes (same cases with only newest window).
   - `cases/recent_apps_gen.py` rewrites set, `--check` makes sure of groups, next words, leaks.
 

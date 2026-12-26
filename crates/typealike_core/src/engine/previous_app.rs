@@ -1,12 +1,13 @@
 //! Keeps the screen text of the apps that the user used in the last minutes, so that a session in
-//! another app can show the screen of the app that the user used just before. When it keeps no read
-//! of an app that the user left, it reads the window of that app once.
+//! another app can show the screens of these apps. When it keeps no read of an app that the user
+//! left, it reads the window of that app once.
 
 use std::time::Duration;
 
 use crate::desktop::{
     AppWindow, Desktop, Field, OcrRead, ScreenRead, ScreenReadId, ScreenText, Surroundings, Timestamp,
 };
+use crate::excerpt::estimated_tokens;
 use crate::inference::TokenCount;
 use crate::place;
 use crate::private_window;
@@ -18,9 +19,9 @@ use super::{Engine, read_surroundings};
 
 /// The age after which the screen of another app has no relation to the text that the user types.
 pub(crate) const MAX_PREVIOUS_SCREEN_AGE: Duration = Duration::from_mins(10);
-/// The most apps whose window a session can read before its prompt.
+/// The most apps whose screens a prompt shows.
 const MAX_PREVIOUS_APPS: usize = 3;
-/// The most estimated tokens of the screen text of the previous app in a prompt.
+/// The most estimated tokens of the screen text of one other app in a prompt.
 const PREVIOUS_SCREEN_TOKENS: TokenCount = TokenCount(300);
 
 /// The newest screen read in an app.
@@ -33,6 +34,21 @@ struct AppScreen {
     read_at: Timestamp,
     /// Whether the app can show other lines now, because a later read of its screen waits.
     is_outdated: bool,
+}
+
+impl AppScreen {
+    /// Returns the lines nearest to the field or the caret of the read that fit in `budget`, in
+    /// reading order. The lines of the field stay, because the prompt of the other app does not
+    /// show that field.
+    fn lines_near_field(&self, budget: TokenCount) -> String {
+        let nearby = screen::nearby_lines(&self.text, FieldContent::Hidden { typed: "" }, budget, self.scope);
+        nearby
+            .above
+            .into_iter()
+            .chain(nearby.below)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 /// An app that the user used, from the settles of the input in it.
@@ -293,41 +309,71 @@ impl Engine {
         true
     }
 
-    /// Returns the screen of the app that the user used just before the app of `surroundings`, for
-    /// a session that starts at `now`: the read of the last other app with a read at most
-    /// [`MAX_PREVIOUS_SCREEN_AGE`] old, while that app gives its screen to other apps and the app of
-    /// `surroundings` gets screens of other apps. A session keeps the screen that it got at its
-    /// start.
-    pub(super) fn previous_screen(
+    /// Returns the screens of the last [`MAX_PREVIOUS_APPS`] apps that the user used before the app
+    /// of `surroundings`, the newest first, for a session that starts at `now`: the reads of other
+    /// apps at most [`MAX_PREVIOUS_SCREEN_AGE`] old, while these apps give their screens to other
+    /// apps and the app of `surroundings` gets screens of other apps. [`shares_of_budget`]
+    /// splits their budget. A session keeps the screens that it got at its start.
+    pub(super) fn previous_screens(
         &self,
         surroundings: &Surroundings,
         now: Option<Timestamp>,
-    ) -> Option<PreviousScreen> {
+    ) -> Vec<PreviousScreen> {
         if let Some(session) = &self.session {
-            return session.preface.previous_screen.clone();
+            return session.preface.previous_screens.clone();
         }
-        let app_id = surroundings.app_id.as_deref()?;
-        let now = now?;
+        let (Some(app_id), Some(now)) = (surroundings.app_id.as_deref(), now) else {
+            return Vec::new();
+        };
         if !self.shares_with_all_apps(app_id) {
-            return None;
+            return Vec::new();
         }
-        self.app_screens
+        let screens = self
+            .app_screens
             .used
             .iter()
             .filter(|app| app.app_id != app_id)
-            .find_map(|app| self.shown_screen(app, now))
+            .filter_map(|app| self.shown_screen(app, now))
+            .take(MAX_PREVIOUS_APPS)
+            .collect::<Vec<_>>();
+        let sizes = screens
+            .iter()
+            .map(|(_, shown)| estimated_tokens(&shown.lines).0)
+            .collect::<Vec<_>>();
+        shares_of_budget(self.previous_screens_tokens.0, &sizes)
+            .into_iter()
+            .zip(sizes)
+            .zip(screens)
+            .map(|((share, size), (read, shown))| {
+                if share == size {
+                    return shown;
+                }
+                PreviousScreen {
+                    lines: read.lines_near_field(TokenCount(share)),
+                    ..shown
+                }
+            })
+            .filter(|shown| !shown.lines.is_empty())
+            .collect()
     }
 
-    /// Returns the lines of the kept read of `app` that a prompt at `now` can show, when it has any.
-    fn shown_screen(&self, app: &UsedApp, now: Timestamp) -> Option<PreviousScreen> {
-        let screen = app.screen.as_ref().filter(|screen| {
-            is_recent(screen.read_at, now)
-                && self.gives_previous_screen(&app.app_id, screen.domain.as_deref())
+    /// Returns the kept read of `app` and all the lines of it that a prompt at `now` can show, when
+    /// it has any.
+    fn shown_screen<'app>(
+        &self,
+        app: &'app UsedApp,
+        now: Timestamp,
+    ) -> Option<(&'app AppScreen, PreviousScreen)> {
+        let read = app.screen.as_ref().filter(|read| {
+            is_recent(read.read_at, now) && self.gives_previous_screen(&app.app_id, read.domain.as_deref())
         })?;
-        let lines = lines_near_field(&screen.text, screen.scope);
-        (!lines.trim().is_empty()).then(|| PreviousScreen {
-            app_name: app.app_name.clone(),
-            lines,
+        let lines = read.lines_near_field(PREVIOUS_SCREEN_TOKENS);
+        (!lines.trim().is_empty()).then(|| {
+            let shown = PreviousScreen {
+                app_name: app.app_name.clone(),
+                lines,
+            };
+            (read, shown)
         })
     }
 
@@ -355,20 +401,40 @@ impl Engine {
     }
 }
 
-/// Returns the lines of `text` in `scope` nearest to its field or its caret that fit in
-/// [`PREVIOUS_SCREEN_TOKENS`], in reading order. The lines of the field stay, because the prompt
-/// of the other app does not show that field.
-fn lines_near_field(text: &ScreenText, scope: LineScope) -> String {
-    let nearby = screen::nearby_lines(
-        text,
-        FieldContent::Hidden { typed: "" },
-        PREVIOUS_SCREEN_TOKENS,
-        scope,
-    );
-    nearby
-        .above
-        .into_iter()
-        .chain(nearby.below)
-        .collect::<Vec<_>>()
-        .join("\n")
+/// Splits `budget` over the screens with `sizes`, the newest first. The newest screen takes all it
+/// needs. The older screens share the rest evenly, and a short one leaves its rest to the others.
+fn shares_of_budget(budget: u32, sizes: &[u32]) -> Vec<u32> {
+    let mut left = budget;
+    (0..sizes.len())
+        .map(|index| {
+            let later = &sizes[index + 1..];
+            let even_share = left / u32::try_from(later.len() + 1).expect("a prompt shows few screens");
+            let least = if index == 0 { left } else { even_share };
+            let share = sizes[index].min(least.max(left.saturating_sub(later.iter().sum())));
+            left -= share;
+            share
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn newest_screen_takes_all_it_needs_and_the_older_screens_share_the_rest() {
+        let cases: [(u32, &[u32], &[u32]); 7] = [
+            (600, &[], &[]),
+            (600, &[300], &[300]),
+            (600, &[300, 300], &[300, 300]),
+            (600, &[300, 300, 300], &[300, 150, 150]),
+            (600, &[300, 300, 90], &[300, 210, 90]),
+            (600, &[300, 90, 300], &[300, 90, 210]),
+            (300, &[300, 300, 300], &[300, 0, 0]),
+        ];
+
+        let shares = cases.map(|(budget, sizes, _)| shares_of_budget(budget, sizes));
+
+        assert_eq!(shares, cases.map(|(_, _, expected)| expected.to_vec()));
+    }
 }

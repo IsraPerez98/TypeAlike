@@ -266,7 +266,7 @@
 //! except in a place where the earlier writing has a text. Thus the warm time is then mostly the
 //! time of a first key.
 //!
-//! `--previous-app off` turns off "Use screen text from the previous app" in the settings, and
+//! `--previous-app off` turns off "Use screen text from recent apps" in the settings, and
 //! then the eval does not open the previous app of a case. It is `on` by default. With `on`, a
 //! case with a previous app stops the eval when its prompt has no screen of that app.
 //! `cases/previous_app.jsonl` has made-up chats in English and Spanish, each after a window of

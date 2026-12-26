@@ -715,7 +715,7 @@ fn about(context: &SetupContext<'_>) -> StepContent {
 }
 
 /// The step of what suggestions can use: the switches of the earlier writing, the copied text and
-/// the screen text, and the switch of the screen text of the previous app while the screen text and
+/// the screen text, and the switch of the screen text of the recent apps while the screen text and
 /// the earlier writing are on. Each switch tells what it gives, so the step has no body.
 fn sources(context: &SetupContext<'_>) -> StepContent {
     let translations = context.translations;

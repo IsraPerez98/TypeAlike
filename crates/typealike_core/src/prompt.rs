@@ -5,7 +5,7 @@
 //! changes least to the part that changes most.
 
 use std::collections::HashSet;
-use std::fmt;
+use std::{fmt, iter};
 
 use crate::desktop::{ScreenText, Surroundings};
 use crate::excerpt::{estimated_tokens, first_tokens, from_word, last_tokens, one_line};
@@ -32,6 +32,9 @@ const PLACE_LABEL: &str = "Where I am typing:";
 /// The label of the screen text of the app that the user used just before the app of the field,
 /// before the name of that app and its lines in quotes.
 const PREVIOUS_APP_LABEL: &str = "The screen of the app that I used just before:";
+/// The label of the screen text of each app that the user used before the app of the part above it,
+/// before the name of that app and its lines in quotes.
+const EARLIER_APP_LABEL: &str = "The screen of the app that I used before that:";
 /// The label of the earlier texts of the writer, which come on the lines after it, each with its
 /// age ([`age_frame`]).
 const EARLIER_WRITING_LABEL: &str = "My earlier writing:";
@@ -51,10 +54,11 @@ const AFTER_CARET_LABEL: &str = "The text that comes right after the part that I
 /// Each fixed label of the prompt, in the order of the prompt: the labels of the parts of the
 /// preface, then the [`TEXT_HEADING`]. Each one starts a frame line ([`Preface::frame_lines`]).
 #[cfg(test)]
-pub(crate) const LABELS: [&str; 10] = [
+pub(crate) const LABELS: [&str; 11] = [
     NOTES_LABEL,
     PLACE_LABEL,
     PREVIOUS_APP_LABEL,
+    EARLIER_APP_LABEL,
     EARLIER_WRITING_LABEL,
     CLIPBOARD_LABEL,
     BELOW_FIELD_LABEL,
@@ -162,9 +166,9 @@ pub(crate) struct ScreenPart<'text> {
     pub(crate) typed: &'text str,
 }
 
-/// The lines of the screen of the app that the user used just before the app of the field, which a
-/// preface shows after the place. `Debug` shows only the length of each text, so logs never hold
-/// the text on the screen.
+/// The lines of the screen of an app that the user used before the app of the field, which a preface
+/// shows after the place. `Debug` shows only the length of each text, so logs never hold the text
+/// on the screen.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct PreviousScreen {
     /// The name of that app, as the user knows it.
@@ -201,9 +205,10 @@ pub(crate) struct Preface {
     /// The name of the field when the place line shows it. Some apps give their placeholder as the
     /// name of the field, so a suggestion must not start an empty field as the name starts.
     pub(crate) field_name: Option<String>,
-    /// The screen of the previous app that the preface got. Each new preface of the session gets
-    /// it again, so that this part of the prompt stays the same for the whole session.
-    pub(crate) previous_screen: Option<PreviousScreen>,
+    /// The screens of the other apps that the preface got, the newest first. Each new preface of the
+    /// session gets them again, so that this part of the prompt stays the same for the whole
+    /// session.
+    pub(crate) previous_screens: Vec<PreviousScreen>,
     /// The last line above the field that the preface shows on its own.
     last_line_above: Option<String>,
     /// The lines above and below the field that the preface shows.
@@ -278,33 +283,34 @@ pub(crate) fn preface(
     clipboard: Option<&str>,
     screen: Option<ScreenPart<'_>>,
 ) -> String {
-    preface_with_screen_lines(writer, surroundings, clipboard, screen, None)
+    preface_with_screen_lines(writer, surroundings, clipboard, screen, Vec::new())
         .0
         .text
 }
 
 /// Returns what the model reads before the text, with its frame lines, and the lines above the
 /// field on the screen that it shows, in reading order. The preface has the [`FRAME`], the notes
-/// of the `writer` on one line, the place where the user types, the `previous_screen`, the earlier
-/// texts of the `writer` with their age, the `clipboard` text, the text below the field on the
-/// `screen`, the text above the field, its last line one more time and the text after the caret.
-/// The previous screen comes before the parts that change while the user types. The text above
-/// the field comes late, so the messages of a chat come just before the reply. The text after the
-/// caret comes last, next to the heading, so that the model writes text that leads into it. Each
-/// part that is empty is left out. The parts fill [`PREFACE_TOKENS`] in the order of their
-/// priority: the frame, the notes, the text after the caret, the place, the whole previous screen
-/// or none of it, the screen, the earlier texts and the clipboard.
+/// of the `writer` on one line, the place where the user types, the `previous_screens`, the newest
+/// first, the earlier texts of the `writer` with their age, the `clipboard` text, the text below
+/// the field on the `screen`, the text above the field, its last line one more time and the text
+/// after the caret. The previous screens come before the parts that change while the user types.
+/// The text above the field comes late, so the messages of a chat come just before the reply. The
+/// text after the caret comes last, next to the heading, so that the model writes text that leads
+/// into it. Each part that is empty is left out. The parts fill [`PREFACE_TOKENS`] in the order of
+/// their priority: the frame, the notes, the text after the caret, the place, the whole newest
+/// previous screen or none of it, the screen, the earlier texts and the clipboard. The other
+/// previous screens come on top of [`PREFACE_TOKENS`], so that they take no text from another part.
 pub(crate) fn preface_with_screen_lines(
     writer: &Writer<'_>,
     surroundings: &Surroundings,
     clipboard: Option<&str>,
     screen: Option<ScreenPart<'_>>,
-    previous_screen: Option<PreviousScreen>,
+    previous_screens: Vec<PreviousScreen>,
 ) -> (Preface, Vec<String>) {
-    let parts = budgeted_parts(writer, surroundings, clipboard, screen, previous_screen.as_ref());
+    let parts = budgeted_parts(writer, surroundings, clipboard, screen, &previous_screens);
     let screen_lines_above = parts.above.clone();
     let mut preface = preface_of(parts);
-    preface.previous_screen = previous_screen;
+    preface.previous_screens = previous_screens;
     (preface, screen_lines_above)
 }
 
@@ -321,7 +327,7 @@ struct PrefaceParts<'text> {
     field_name: Option<String>,
     name: Option<String>,
     place: Option<String>,
-    previous_screen: Option<String>,
+    previous_screens: Vec<String>,
     examples: Vec<(&'text str, Option<u64>)>,
     clipboard: Option<&'text str>,
     below: String,
@@ -356,7 +362,7 @@ fn budgeted_parts<'text>(
     surroundings: &'text Surroundings,
     clipboard: Option<&'text str>,
     screen: Option<ScreenPart<'_>>,
-    previous_screen: Option<&PreviousScreen>,
+    previous_screens: &[PreviousScreen],
 ) -> PrefaceParts<'text> {
     let mut budget = Budget(PREFACE_TOKENS);
     budget.spend(FRAME);
@@ -372,9 +378,16 @@ fn budgeted_parts<'text>(
         .as_ref()
         .map(|field_text| budget.take_start(field_text.after_caret.trim(), after_caret_tokens(surroundings)));
     let place = place_line(surroundings).map(|line| budget.take_start(&line, PREFACE_TOKENS).to_owned());
-    let previous_screen = previous_screen
-        .and_then(previous_line)
-        .filter(|line| budget.take_whole(line).is_some());
+    let mut previous_screens = previous_screens
+        .iter()
+        .filter_map(previous_line)
+        .collect::<Vec<_>>();
+    let has_room = previous_screens
+        .first()
+        .is_some_and(|newest| budget.take_whole(newest).is_some());
+    if !has_room {
+        previous_screens.clear();
+    }
     let placeholder = shown_label(
         surroundings,
         surroundings.field_labels.placeholder.as_deref(),
@@ -414,7 +427,7 @@ fn budgeted_parts<'text>(
         field_name,
         name,
         place,
-        previous_screen,
+        previous_screens,
         examples,
         clipboard,
         below,
@@ -478,8 +491,10 @@ fn preface_of(parts: PrefaceParts<'_>) -> Preface {
         )
         .chain(
             parts
-                .previous_screen
-                .map(|line| (PREVIOUS_APP_LABEL.to_owned(), line)),
+                .previous_screens
+                .into_iter()
+                .zip(iter::once(PREVIOUS_APP_LABEL).chain(iter::repeat(EARLIER_APP_LABEL)))
+                .map(|(line, label)| (label.to_owned(), line)),
         )
         .chain((!parts.examples.is_empty()).then(|| (EARLIER_WRITING_LABEL.to_owned(), String::new())))
         .chain(examples)
@@ -516,14 +531,14 @@ fn preface_of(parts: PrefaceParts<'_>) -> Preface {
         text,
         frame_lines,
         field_name: parts.field_name,
-        previous_screen: None,
+        previous_screens: Vec::new(),
         last_line_above,
         screen_lines,
         words_outside_examples,
     }
 }
 
-/// Returns the text after the [`PREVIOUS_APP_LABEL`]: the name of the app, then the lines of
+/// Returns the text after the label of the screen of an app: the name of the app, then the lines of
 /// `previous` in quotes, with the closing quote on its own line as after an earlier text. `None`
 /// when it has no lines.
 fn previous_line(previous: &PreviousScreen) -> Option<String> {

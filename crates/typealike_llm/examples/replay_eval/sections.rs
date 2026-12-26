@@ -6,6 +6,7 @@ use crate::rows::split_prompt;
 const NOTES_LABEL: &str = "Notes about me:";
 const PLACE_LABEL: &str = "Where I am typing:";
 const PREVIOUS_APP_LABEL: &str = "The screen of the app that I used just before:";
+const EARLIER_APP_LABEL: &str = "The screen of the app that I used before that:";
 const EARLIER_WRITING_LABEL: &str = "My earlier writing:";
 const CLIPBOARD_LABEL: &str = "Text on my clipboard:";
 const BELOW_FIELD_LABEL: &str = "Below the field on my screen:";
@@ -15,11 +16,12 @@ const AFTER_CARET_LABEL: &str = "The text that comes right after the part that I
 /// The labels of the sections of the preface, in the order of the prompt, as `prompt` of
 /// `typealike_core` writes them. The prompt module of core is private, so this copy must follow
 /// it. Each label starts a line, and its section goes up to the next label or to the end of the
-/// preface.
-const LABELS: [&str; 9] = [
+/// preface. [`EARLIER_APP_LABEL`] can start several lines, and one section holds them all.
+const LABELS: [&str; 10] = [
     NOTES_LABEL,
     PLACE_LABEL,
     PREVIOUS_APP_LABEL,
+    EARLIER_APP_LABEL,
     EARLIER_WRITING_LABEL,
     CLIPBOARD_LABEL,
     BELOW_FIELD_LABEL,
@@ -35,7 +37,7 @@ pub enum Variant {
     Full,
     /// Without the screen text: the lines below and above the field and the last line above it.
     Screen,
-    /// Without the screen of the previous app.
+    /// Without the screens of the other apps.
     PreviousApp,
     /// Without the earlier writing.
     Examples,
@@ -76,7 +78,7 @@ impl Variant {
         match self {
             Self::Full => &[],
             Self::Screen => &[BELOW_FIELD_LABEL, ABOVE_FIELD_LABEL, LAST_LINE_LABEL],
-            Self::PreviousApp => &[PREVIOUS_APP_LABEL],
+            Self::PreviousApp => &[PREVIOUS_APP_LABEL, EARLIER_APP_LABEL],
             Self::Examples => &[EARLIER_WRITING_LABEL],
             Self::Clipboard => &[CLIPBOARD_LABEL],
             Self::LastLine => &[LAST_LINE_LABEL],
@@ -151,8 +153,9 @@ mod tests {
     const FRAME: &str = "I type the text below on my computer.";
     const NOTES: &str = "\nNotes about me: “I fix boats.”\nMy name is Ines Qadir.";
     const PLACE: &str = "\nWhere I am typing: App: Chatter; Title: Dock crew";
-    const PREVIOUS_APP: &str =
-        "\nThe screen of the app that I used just before: Tidesheet\n“Slip 14: free\n”";
+    const PREVIOUS_APP: &str = "\nThe screen of the app that I used just before: Tidesheet\n“Slip 14: free\n”\
+        \nThe screen of the app that I used before that: Gullmap\n“Wind: 12 knots\n”\
+        \nThe screen of the app that I used before that: Terminal\n“3 passed\n”";
     const EXAMPLES: &str = "\nMy earlier writing:\n(today) “Boat is ready.\n”\n“See you at the slip.\n”";
     const CLIPBOARD: &str = "\nText on my clipboard: “Slip 14”";
     const BELOW: &str = "\nBelow the field on my screen:\nSend";

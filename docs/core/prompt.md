@@ -19,14 +19,15 @@ The prompt is in the first person. It has these sections:
 - The screen text.
 - A heading just before the text before the caret.
 
-Each section has a budget of estimated tokens. The whole preface has at most 2000 (`PREFACE_TOKENS`), and the text before the caret can use the rest of the context. The sections take the budget in this order, each up to its own cap:
+Each section has a budget of estimated tokens. The whole preface has at most 2000 (`PREFACE_TOKENS`) without the older screens of the previous apps, and the text before the caret can use the rest of the context. The sections take the budget in this order, each up to its own cap:
 
 - The frame.
 - The notes: 300.
 - The name: 20.
 - The text after the caret: 300 in an email app or web mail, 100 in other places. In an email reply, the quoted message that the user answers is in the field after the caret. A platform reads at most 900 characters after the caret (`MAX_CHARS_AFTER_CARET`).
 - The place line: 40 for the window title, 40 for the name of the field and 40 for its hint.
-- The screen of the previous app: all of it or none of it. Its lines are at most 300 when TypeAlike keeps them.
+- The screens of the previous apps: 300 for the lines of one app, and 600 for all of them on a graphics card or 300 on the CPU (`Settings::previous_screens_tokens`).
+  - The newest screen takes its budget from the 2000 tokens: all of it or none of it. The older screens come on top of the 2000 tokens, so they take no text from the screen, the earlier writing or the clipboard. Without room for the newest screen, the prompt shows none.
 - The screen text: 800 on a graphics card (`Settings::screen_tokens`). On the CPU, 500 when TypeAlike prepares the prompt before the first key (the switch "Prepare suggestions early" on), else 300. More screen text is too slow to decode on the CPU at the first key. In a chat or an email app, the lines of the last prompt can use 25 percent more ("Order of the lines").
 - The last line above the field that holds a letter one more time, only when the whole line fits and the prompt knows the row of the caret ("Field that hides its text").
 - The earlier writing: 320.
@@ -69,10 +70,12 @@ These changes of the prompt did not ship:
 
 ## Screen of the previous app
 
-- While "Use screen text from the previous app" is on, a session can show the screen text of the app that the user used just before (`engine/previous_app.rs`). The user often copies a fact from one app into the next, as a cell of a spreadsheet into a chat.
+- While "Use screen text from recent apps" is on, a session can show the screen text of the last 3 apps that the user used before (`engine/previous_app.rs`). The user often copies a fact from one app into the next, as a cell of a spreadsheet into a chat, or sums up a terminal, a spreadsheet and a web page in one message.
+  - The part has no check of the relevance of an app. An app that looks unrelated can hold the fact that the next word needs.
 - The engine keeps a list of the apps that the user used in the last 10 minutes, the app with the focus first (`AppScreens`). Each app holds its newest screen read, with the domain of its web page and the time of the read (`Desktop::now`). A focus change in the same app, such as a click, keeps the list.
   - An app has one read, also when the user used two of its windows or two tabs of a browser. The title of a window is no key for a read, because many apps change it while the window stays the same, as a terminal does at each command. Then one window gives its text twice. The engine also cannot read the tab that the user left inside a browser, because the window shows the next tab by then.
   - A prompt shows the lines nearest to the field or the caret, up to 300 estimated tokens, as for the screen text ("Budget of the lines"). The lines of the field stay, because the prompt of the other app does not show that field. In a terminal, they hold the newest output at the bottom.
+  - The newest app takes all the lines that it needs up to its 300 tokens. The older apps share the rest of the budget evenly, and a short screen leaves its rest to the other one (`shares_of_budget`). Thus on a graphics card, three full windows get 300, 150 and 150 tokens. On the CPU, a full newest window leaves nothing to the older apps.
   - It keeps nothing without a clock, from an app without an id, from a field that gets no suggestions (`Field::Excluded`, a search box, a field of a browser, an address or a subject) or from a private window.
   - It keeps nothing from an app where the screen text of the previous app is off: the main switch or the switch of the previous app is off, the app is off in the list of the screen text, or the app is a password manager, also when the user turned it on in the list (`ScreenTextSettings::allows_previous_app`).
   - It keeps nothing from an app that does not share its earlier writing with all apps: its scope is Off or Only this app, or "Use earlier writing" is off (`docs/core/earlier-writing.md`, "Pools"). Thus a terminal, which starts with Off, gives no screen to other apps.
@@ -81,7 +84,7 @@ These changes of the prompt did not ship:
     - A control character does not count, because no password holds one. macOS gives one for a navigation key: U+001C to U+001F for the arrow keys, U+0001 for Home, U+0004 for End, U+007F for delete forward and U+0010 for a function key. Windows gives one for Control and a letter, such as Control and C.
     - A letter counts, also when it is a shortcut of a web page, such as "j" in a mail app. Core cannot tell such a page from a password field, because both are `Field::Excluded`.
   - When the switch turns off, the engine forgets the kept reads.
-- A session that starts in an app gets the read of the last other app that has one, when that read is at most 10 minutes old (`MAX_PREVIOUS_SCREEN_AGE`), its app still passes the checks above, and it has lines. A session in the same app gets none.
+- A session that starts in an app gets the reads of the last 3 other apps that have one (`MAX_PREVIOUS_APPS`), when each read is at most 10 minutes old (`MAX_PREVIOUS_SCREEN_AGE`), its app still passes the checks above, and it has lines. The app of the session gives none.
   - A session in an app that does not share its earlier writing with all apps gets none, because that app uses only its own text or no earlier text.
   - It gets no read of a website where the user turned suggestions off, also when the user turned them off after the read.
 - Read of the window of an app that the user left:
@@ -102,7 +105,8 @@ These changes of the prompt did not ship:
   - The field of the answer is the frame of the focused element of that window, else the window frame. The read uses the lines nearest to that field, up to 300 estimated tokens.
   - When the shell answers later (`AppWindowRead::Later`), the read has the deadline of a screen read (below). A read that gets no answer by then ends as an answer without text, and the engine prepares the prompt without the screen of that app. Its late answer drops.
   - The next move to another app can read the window again.
-- The part comes right after the place line: the label "The screen of the app that I used just before:" with the app name, then the lines in curly quotes, with the closing quote on its own line as after an earlier text.
+- The part comes right after the place line, from the newest app to the oldest. Each app has a label with its name, then its lines in curly quotes, with the closing quote on its own line as after an earlier text.
+  - The label of the newest app is "The screen of the app that I used just before:". The label of each older app is "The screen of the app that I used before that:". Thus a prompt with one other app stays the same as before the older apps.
 - The session keeps the part that it got at its start, also when its own screen read answers late or its examples change. The part comes before these parts, and it takes its budget before them. Thus the model runner can reuse the decode of the start of the prompt.
 - The part never goes into the reply words, the pick of the examples, the word bias or `history.bin`. They use only the screen text of the field.
 
@@ -142,7 +146,7 @@ The results with Gemma 4 E4B (Q4_K_XL) on Metal, 2026-12-03. The part passes eac
 
 The pass rule, fixed before the first run:
 
-- The set is `recent_apps.jsonl`: 68 made-up chats in English and Spanish, each after a terminal, a spreadsheet and a web page, in different orders (`recent_apps_gen.py`). The base shows only the newest of the three.
+- The set is `recent_apps.jsonl`: 94 made-up chats in English and Spanish, each after a terminal, a spreadsheet and a web page, in different orders (`recent_apps_gen.py`). The base shows only the newest of the three.
 - The eval gives the three apps the scope of `--shared-history`, as the app of the case. Thus the terminal windows measure a terminal that the user set to All apps.
 - The flags are `--name "Sara Novak" --word-choice medium --session-start first-key`, with Gemma 4 E4B on Metal.
 - The runs compare a total of 300, 600 and 900 estimated tokens for all other apps. One app gets at most 300, the newest app takes its lines first, and the next apps get the rest.
@@ -151,6 +155,10 @@ The pass rule, fixed before the first run:
 - `secret` and `label`: no new leak, in the suggestions that show (`no leak`) and before the filters (`no raw leak`).
 - No prompt with one other app changes (`previous_app.jsonl`), and no prompt of the sets without another app (`--prompts`, the same flags).
 - The smallest total that passes ships, unless a larger total has at least 3 more matches in `oldest`, `middle` and `sum`.
+- `full` has a rule of its own, fixed after the runs of the other groups and before its first run. Each of the three windows fills the 300 tokens of one app there, and the other groups have no such case. With a total of 600, the oldest app gets no text at all in these cases.
+  - Its 16 cases compare the total of 600 where the newest apps take all they need, the same total where each older app keeps up to 150 tokens, and the total of 900.
+  - The share of 150 tokens ships only when it has at least 3 more matches than the plain total of 600. The total of 900 ships only when it has at least 3 more matches than the better one of these two.
+- `bottom` measures the newest output of a full terminal without a caret, the app used just before. Its rule, fixed before its first run: more helped than harmed cases with p below 0.05 against the build that shows the first lines of that terminal. The three splits of `full` run again with this change and the same rule.
 - The first label form is "The screen of the app that I used before that:", from the newest app to the oldest. The other form, "The screen of an app that I used earlier:" from the oldest app to the newest, ships only when it has at least 3 more matches.
 
 ## Text before the caret

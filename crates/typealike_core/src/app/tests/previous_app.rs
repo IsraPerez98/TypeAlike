@@ -7,7 +7,7 @@ use crate::desktop::{
 };
 use crate::engine::Reaction;
 use crate::history::HistoryEntry;
-use crate::inference::{InferenceRequest, Prompt};
+use crate::inference::{Backend, InferenceRequest, Prompt};
 use crate::key::{Key, Press};
 use crate::settings::{
     HistoryAccess, HistoryScope, PersonalizationSettings, PreviousAppText, PrivateWindowRule,
@@ -130,6 +130,32 @@ fn app_with(screen_text: ScreenTextSettings) -> App {
 
 fn app() -> App {
     app_with(ScreenTextSettings::default())
+}
+
+/// A screen of `line_count` lines of about 10 tokens, each with `word`, above the field.
+fn long_screen(word: &str, line_count: usize) -> ScreenText {
+    let text = format!("{word} total of the week: 4,200 units");
+    let line = document_screen().lines[0].clone();
+    ScreenText {
+        lines: (0..line_count)
+            .map(|index| ScreenLine {
+                text: format!("{text} {index}"),
+                frame: ScreenRect {
+                    top: 20 * i32::try_from(index).unwrap(),
+                    bottom: 20 * i32::try_from(index).unwrap() + 18,
+                    ..line.frame
+                },
+                ..line.clone()
+            })
+            .collect(),
+        field: ScreenRect {
+            left: 0,
+            top: 2000,
+            right: 500,
+            bottom: 2040,
+        },
+        ..document_screen()
+    }
 }
 
 /// Reads the screen of the settled field of `window`, gives the answer `text`, then moves the
@@ -592,4 +618,89 @@ fn previous_app_screen_stays_out_while_earlier_writing_is_off() {
     let prompt = chat_prompt_with(off);
 
     assert!(!prompt.contains(NORTH), "{prompt}");
+}
+
+const OTHER_APPS: [(&str, &str); 4] = [
+    ("com.example.first", "First"),
+    ("com.example.second", "Second"),
+    ("com.example.third", "Third"),
+    ("com.example.fourth", "Fourth"),
+];
+
+/// The prompt of the first key in the chat after the reads of the `screens` of the apps of
+/// [`OTHER_APPS`], in their order, in an app with `settings`.
+fn prompt_after_reads(settings: &Settings, screens: &[ScreenText]) -> String {
+    let mut app = App::new();
+    app.use_settings(settings);
+    for (&(app_id, app_name), screen) in OTHER_APPS.iter().zip(screens) {
+        read_and_leave(&mut app, &Window::of(app_id, app_name), screen.clone());
+    }
+    prompt_after_key(&mut app, &chat())
+}
+
+/// Returns the count of the lines of `prompt` that hold `word`.
+fn count_of_lines_with(prompt: &str, word: &str) -> usize {
+    prompt.lines().filter(|line| line.contains(word)).count()
+}
+
+fn settings_on(backend: Backend) -> Settings {
+    Settings {
+        backend,
+        ..settings_with(ScreenTextSettings::default())
+    }
+}
+
+#[test]
+fn session_shows_the_screens_of_the_last_three_apps_from_the_newest() {
+    let screens = ["alpha", "beta", "gamma", "delta"].map(|word| long_screen(word, 1));
+
+    let prompt = prompt_after_reads(&settings_on(Backend::Metal), &screens);
+
+    let blocks = "The screen of the app that I used just before: Fourth\n\
+        “delta total of the week: 4,200 units 0\n”\n\
+        The screen of the app that I used before that: Third\n\
+        “gamma total of the week: 4,200 units 0\n”\n\
+        The screen of the app that I used before that: Second\n\
+        “beta total of the week: 4,200 units 0\n”\n";
+    assert!(prompt.contains(blocks) && !prompt.contains("alpha"), "{prompt}");
+}
+
+#[test]
+fn return_to_an_app_makes_its_screen_the_newest() {
+    let mut app = app_with(ScreenTextSettings::default());
+    let [first, second] = [OTHER_APPS[0], OTHER_APPS[1]].map(|(id, name)| Window::of(id, name));
+    read_and_leave(&mut app, &first, long_screen("alpha", 1));
+    read_and_leave(&mut app, &second, long_screen("beta", 1));
+    read_and_leave(&mut app, &first, long_screen("gamma", 1));
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    let positions = ["gamma", "beta", "alpha"].map(|word| prompt.find(word));
+    assert!(positions[0] < positions[1] && positions[2].is_none(), "{prompt}");
+}
+
+#[test]
+fn app_without_lines_takes_no_place_of_another_app() {
+    let screens = [
+        long_screen("alpha", 1),
+        ScreenText::default(),
+        long_screen("beta", 1),
+        long_screen("gamma", 1),
+    ];
+
+    let prompt = prompt_after_reads(&settings_on(Backend::Metal), &screens);
+
+    assert!(prompt.contains("alpha"), "{prompt}");
+}
+
+#[test]
+fn older_apps_share_the_rest_of_the_lines_on_a_graphics_card_and_get_none_on_the_processor() {
+    let screens = ["alpha", "beta", "gamma"].map(|word| long_screen(word, 40));
+
+    let line_counts = [Backend::Metal, Backend::Cpu].map(|backend| {
+        let prompt = prompt_after_reads(&settings_on(backend), &screens);
+        ["gamma", "beta", "alpha"].map(|word| count_of_lines_with(&prompt, word))
+    });
+
+    assert_eq!(line_counts, [[23, 11, 11], [23, 0, 0]]);
 }

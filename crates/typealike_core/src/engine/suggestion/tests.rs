@@ -117,16 +117,19 @@ fn full_preface(name: &str) -> Preface {
         shown_above: &[],
         typed: "",
     };
-    let previous_screen = PreviousScreen {
-        app_name: Some("Numbers".to_owned()),
-        lines: "Table booked for 7 people".to_owned(),
-    };
+    let previous_screens =
+        [("Numbers", "Table booked for 7 people"), ("Pages", "Menu draft")].map(|(app_name, lines)| {
+            PreviousScreen {
+                app_name: Some(app_name.to_owned()),
+                lines: lines.to_owned(),
+            }
+        });
     preface_with_screen_lines(
         &writer,
         &surroundings,
         Some("1Z999"),
         Some(screen_part),
-        Some(previous_screen),
+        previous_screens.to_vec(),
     )
     .0
 }
@@ -248,7 +251,7 @@ fn preface_of_field_named(name: &str) -> Preface {
         },
         ..Surroundings::default()
     };
-    preface_with_screen_lines(&Writer::default(), &surroundings, None, None, None).0
+    preface_with_screen_lines(&Writer::default(), &surroundings, None, None, Vec::new()).0
 }
 
 #[test]
@@ -291,7 +294,7 @@ fn suggestion_that_starts_an_empty_field_as_its_caption_starts_shows() {
         },
         ..Surroundings::default()
     };
-    let preface = preface_with_screen_lines(&Writer::default(), &surroundings, None, None, None).0;
+    let preface = preface_with_screen_lines(&Writer::default(), &surroundings, None, None, Vec::new()).0;
 
     let hidden = is_bad_suggestion("eting notes for Monday", "Me", "", &preface);
 

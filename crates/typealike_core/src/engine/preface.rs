@@ -456,7 +456,7 @@ impl Engine {
                 shown_above: &self.screen_reads.shown_above,
                 typed,
             }),
-            self.previous_screen(surroundings, now),
+            self.previous_screens(surroundings, now),
         );
         if self.screen_reads.text().is_some() {
             self.screen_reads.shown_above = screen_lines_above;

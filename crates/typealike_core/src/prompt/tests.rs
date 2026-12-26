@@ -667,7 +667,7 @@ fn example_tells_how_many_days_ago_the_writer_wrote_it() {
 fn other_examples_are_no_news_and_other_words_around_the_field_are() {
     let preface_with = |example_text: &str, title: &str| {
         let surroundings = surroundings(None, Some(title));
-        preface_with_screen_lines(&examples(&[example_text]), &surroundings, None, None, None).0
+        preface_with_screen_lines(&examples(&[example_text]), &surroundings, None, None, Vec::new()).0
     };
     let older = preface_with("See you soon!", "Lake trip");
 
@@ -708,7 +708,14 @@ fn terminal_preface(lines: &[&str], caret_row: CaretRow) -> Preface {
         ..screen_of_terminal
     };
     let writer = Writer::default();
-    preface_with_screen_lines(&writer, &surroundings, None, Some(screen_part(&screen)), None).0
+    preface_with_screen_lines(
+        &writer,
+        &surroundings,
+        None,
+        Some(screen_part(&screen)),
+        Vec::new(),
+    )
+    .0
 }
 
 #[test]
@@ -998,7 +1005,7 @@ fn frame_lines_leave_out_screen_lines_that_end_with_a_colon_as_a_label_does() {
         &with_text_after("Best, Ana"),
         None,
         Some(screen_part(&screen)),
-        None,
+        Vec::new(),
     )
     .0
     .frame_lines;
@@ -1019,12 +1026,13 @@ fn frame_lines_leave_out_screen_lines_that_end_with_a_colon_as_a_label_does() {
 /// Returns the frame lines of the preface for the `writer`, the `surroundings` and the
 /// `clipboard` text.
 fn frame_lines(writer: &Writer<'_>, surroundings: &Surroundings, clipboard: Option<&str>) -> Vec<String> {
-    preface_with_screen_lines(writer, surroundings, clipboard, None, None)
+    preface_with_screen_lines(writer, surroundings, clipboard, None, Vec::new())
         .0
         .frame_lines
 }
 
-/// Returns a preface with each part at its cap, until the parts fill [`PREFACE_TOKENS`].
+/// Returns a preface with each part at its cap, until the parts fill [`PREFACE_TOKENS`], and with
+/// the screens of three other apps.
 fn full_preface() -> String {
     let notes = ascii_text('n', NOTES_TOKENS, 1);
     let name = ascii_text('m', NAME_TOKENS, 1);
@@ -1057,7 +1065,23 @@ fn full_preface() -> String {
         typed: "",
     };
     let clipboard = ascii_text('c', CLIPBOARD_TOKENS, 1);
-    preface(&writer, &surroundings, Some(&clipboard), Some(screen_part))
+    preface_with_screen_lines(
+        &writer,
+        &surroundings,
+        Some(&clipboard),
+        Some(screen_part),
+        full_previous_screens().to_vec(),
+    )
+    .0
+    .text
+}
+
+/// Returns the screens of three other apps, each at the cap of the lines of one app.
+fn full_previous_screens() -> [PreviousScreen; 3] {
+    ["Numbers", "Pages", "Terminal"].map(|app_name| PreviousScreen {
+        app_name: Some(app_name.to_owned()),
+        lines: ascii_text('s', TokenCount(300), 0),
+    })
 }
 
 #[test]
@@ -1073,4 +1097,27 @@ fn graphics_card_context_holds_a_full_preface_the_longest_text_and_the_longest_s
 
     let room = limits.context_tokens.0 - SuggestionLength::VeryLong.max_tokens().0;
     assert!(prompt_tokens.0 <= room, "{prompt_tokens:?} in {room}");
+}
+
+#[test]
+fn screens_of_earlier_apps_take_no_text_from_another_part() {
+    let earlier_text = "See you soon. ".repeat(100);
+    let writer = examples(&[&earlier_text]);
+    let place = surroundings_leaving(500);
+    let screens = full_previous_screens();
+    let preface_with = |count: usize| {
+        preface_with_screen_lines(&writer, &place, None, None, screens[..count].to_vec())
+            .0
+            .text
+    };
+
+    let with_three = preface_with(3);
+
+    let earlier_screens = ["Pages", "Terminal"]
+        .map(|app_name| {
+            let lines = &screens[0].lines;
+            format!("The screen of the app that I used before that: {app_name}\n“{lines}\n”\n")
+        })
+        .concat();
+    assert_eq!(with_three.replace(&earlier_screens, ""), preface_with(1));
 }

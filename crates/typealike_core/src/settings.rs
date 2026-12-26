@@ -297,6 +297,16 @@ impl Settings {
         }
     }
 
+    /// The most estimated tokens of the screens of all the other apps in a prompt. The CPU keeps
+    /// fewer, because each token of a new prompt takes about 6 ms there.
+    pub(crate) fn previous_screens_tokens(&self) -> TokenCount {
+        if self.backend == Backend::Cpu {
+            TokenCount(300)
+        } else {
+            TokenCount(600)
+        }
+    }
+
     /// The text before the caret that a session keeps. A GPU keeps more than twice the text of
     /// the CPU, so that a fact further back in a long text can reach the prompt. The CPU keeps
     /// less, because each token of a new prompt takes about 6 ms there.

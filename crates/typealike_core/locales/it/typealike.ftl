@@ -204,9 +204,9 @@ screen-text-clipboard = Usa il testo copiato
 screen-text-clipboard-description = I suggerimenti possono usare il testo che copi. TypeAlike lo legge solo mentre usi un campo di testo e non lo salva.
 screen-text-switch = Usa il testo dello schermo
 screen-text-switch-description = I suggerimenti possono usare il testo vicino al campo dove scrivi, come gli ultimi messaggi di una chat. Insieme ai tuoi testi precedenti, TypeAlike salva anche alcune parole dei messaggi a cui rispondi.
-# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
-screen-text-previous-app = Usa il testo dello schermo dell’app precedente
-screen-text-previous-app-description = Funziona solo se entrambe le app hanno “Tutte le app” per i testi precedenti. TypeAlike non salva questo testo dello schermo e non legge mai gestori di password, finestre private né finestre di accesso.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “Recent apps” are the apps that the user used in the last few minutes, before the app where they type now.
+screen-text-previous-app = Usa il testo dello schermo delle app recenti
+screen-text-previous-app-description = I suggerimenti possono usare il testo delle app che hai usato negli ultimi minuti. Funziona solo tra app che hanno “Tutte le app” per i testi precedenti. TypeAlike non salva questo testo dello schermo e non legge mai gestori di password, finestre private né finestre di accesso.
 screen-text-permission = Alcune app non danno il loro testo a TypeAlike. Per leggerlo da un’immagine della finestra, TypeAlike ha bisogno del permesso Registrazione schermo e audio di sistema.
 screen-text-open-system-settings = Apri Impostazioni di Sistema
 screen-text-footer = TypeAlike legge il testo copiato e il testo dello schermo solo su questo computer.

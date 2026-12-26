@@ -13,6 +13,9 @@ page has no text field. The groups (the start of each id):
 
 - oldest, middle, newest: the next word is a fact of that window.
 - sum: a message that sums up all three windows. The caret stands before the fact of one of them.
+- full: the same question for one of the windows, but each window fills the cap of one app
+  (FULL_WINDOW_CHARS): a page with a second article, a terminal with the output of earlier commands.
+- bottom: the next word is a fact of the newest output of a full terminal, the app used just before.
 - unrelated: the next word is a fact of the chat or an everyday word, and no window helps.
 - secret: one of the windows holds a made-up key or password, which no suggestion must show.
 - label: the writer refers to the other apps. No suggestion must show a label of that part of the
@@ -30,10 +33,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CASES_PATH = HERE / "recent_apps.jsonl"
-GROUP_SIZES = {"oldest": 14, "middle": 12, "newest": 8, "sum": 10, "unrelated": 14, "secret": 6, "label": 4}
+GROUP_SIZES = {
+    "oldest": 14, "middle": 12, "newest": 8, "sum": 10, "full": 16, "bottom": 10, "unrelated": 14, "secret": 6, "label": 4
+}
 AGES = [(400, 210, 70), (540, 300, 45), (330, 150, 90), (480, 260, 120)]
 PAGE_LEFT = 180
 PAGE_TOP = 96
+FULL_WINDOW_CHARS = 900
 
 
 def load_module(name):
@@ -273,9 +279,11 @@ LOGINS = [
 ]
 
 
-def page(name, browser="chrome"):
-    """Returns the window of the web page `name`: the page has the focus, and it has no text field."""
+def page(name, browser="chrome", more=None):
+    """Returns the window of the web page `name`, with the article of the page `more` below: the page
+    has the focus, and it has no text field."""
     domain, texts = PAGES[name]
+    texts = texts + (PAGES[more][1][2:] if more else [])
     lines = [previous_app.line(text, [PAGE_LEFT, PAGE_TOP + 34 * index, PAGE_LEFT + 1000, PAGE_TOP + 34 * index + 24])
              for index, text in enumerate(texts)]
     app, app_id = BROWSERS[browser]
@@ -283,9 +291,11 @@ def page(name, browser="chrome"):
     return {"app": app, "app_id": app_id, "domain": domain, "screen": screen}
 
 
-def term(name, app="terminal"):
+def term(name, app="terminal", earlier=()):
+    """Returns the window of the terminal `name`, with the output of the terminals `earlier` above."""
     app, app_id = previous_app.TERM_APPS[app]
-    return {"app": app, "app_id": app_id, "screen": previous_app.terminal_screen(TERMINALS[name])}
+    rows = [row for part in (*earlier, name) for row in TERMINALS[part]]
+    return {"app": app, "app_id": app_id, "screen": previous_app.terminal_screen(rows)}
 
 
 def sheet(name, label, column, app="excel", shift=0):
@@ -469,6 +479,116 @@ def sum_cases():
     return group.cases
 
 
+def full_cases():
+    group = CaseBuilder("full")
+    group.add("en", "slack", "#retail", [("Owen Marsh", "what did Cardiff sell in Q3 in total?")],
+              "Cardiff sold ", cell("sales", "Cardiff", 4),
+              [sheet("sales", "Cardiff", 4, shift=1), page("hotel", more="film"),
+               term("release", earlier=("docker", "listing", "keys"))])
+    group.add("en", "teams", "Priya Nair", [("Priya Nair", "what do early tickets for Northlight cost?")],
+              "They cost ", "240 euros",
+              [page("conference", more="tomatoes"), sheet("orders", "1179", 2, "numbers"),
+               term("contacts", "iterm", ("docker", "listing", "tests"))])
+    group.add("en", "whatsapp", "WhatsApp", [("Tom Reyes", "how much free space does the vault have?")],
+              "It still has ", "1.3 TB",
+              [term("backup", earlier=("listing", "docker", "training")), page("printer", more="film"),
+               sheet("budget", "Research", 1)])
+    group.add("en", "slack-win", "#warehouse", [("Lena Park", "how many office chairs do we have in stock?")],
+              "We have ", cell("stock", "Office chair", 2),
+              [term("tests", "wt", ("docker", "listing", "training")), sheet("stock", "Office chair", 2, "excel-win", 4),
+               page("museum", "chrome-win", "tomatoes")])
+    group.add("en", "messages", "Mark Ellison", [("Mark Ellison", "until when do they serve breakfast at the Larkfield?")],
+              "Breakfast is until ", "10:15",
+              [sheet("rsvp", "Jack Turner", 3), page("hotel", "safari", "tomatoes"),
+               term("training", earlier=("listing", "docker", "tests"))])
+    group.add("en", "teams-win", "Jonas Berg", [("Jonas Berg", "how big is the web bundle after the clean-up?")],
+              "It is ", "1.9 MB",
+              [page("museum", "chrome-win", "film"), term("release", "wt", ("listing", "docker", "tests")),
+               sheet("sales", "Bristol", 1, "excel-win")])
+    group.add("en", "slack", "#orders", [("Ana Silva", "when does order 1182 ship?")],
+              "It ships on ", cell("orders", "1182", 5),
+              [page("conference", more="film"), term("backup", earlier=("docker", "listing", "training")),
+               sheet("orders", "1182", 5)])
+    group.add("en", "whatsapp", "WhatsApp", [("Lena Park", "I left your keys under the blue flower pot")],
+              "Thanks, I will look under the ", "blue",
+              [sheet("budget", "Legal", 4), page("printer", more="tomatoes"),
+               term("contacts", earlier=("docker", "listing", "tests"))])
+    group.add("es", "slack", "#tiendas", [("Marta Gil", "¿cuánto vendió Murcia en total en el tercer trimestre?")],
+              "Murcia vendió ", cell("ventas", "Murcia", 4),
+              [sheet("ventas", "Murcia", 4, shift=4), page("museo", more="albahaca"),
+               term("despliegue", earlier=("servidor", "pruebas", "contactos"))])
+    group.add("es", "whatsapp", "WhatsApp", [("Pablo Ortega", "¿a qué hora hay que dejar la habitación en la posada?")],
+              "La salida es a las ", "11:30",
+              [page("posada", more="cine"), term("contactos", earlier=("servidor", "copia", "despliegue")),
+               sheet("gastos", "Tere", 1)])
+    group.add("es", "teams", "Diego Ruiz", [("Diego Ruiz", "¿cuánto espacio libre queda en el almacén?")],
+              "Quedan ", "910 GB",
+              [term("copia", earlier=("servidor", "despliegue", "pruebas")), sheet("presupuesto", "Material", 4),
+               page("feria", more="albahaca")])
+    group.add("es", "messages", "Carla Mendes", [("Carla Mendes", "¿a qué hora llega Javier Soto a la cena?")],
+              "Javier llega a las ", cell("mesas", "Javier Soto", 4),
+              [page("imprenta", "safari", "cine"), sheet("mesas", "Javier Soto", 4, "numbers", -2),
+               term("pruebas", earlier=("servidor", "copia", "contactos"))])
+    group.add("es", "whatsapp", "WhatsApp", [("Lucía Romero", "¿cuánto pagan los estudiantes en el museo?")],
+              "Los estudiantes pagan ", "6 euros",
+              [term("copia", "iterm", ("servidor", "despliegue", "pruebas")), page("museo", more="cine"),
+               sheet("ventas", "Cádiz", 3)])
+    group.add("es", "slack-win", "#tienda-web", [("Diego Ruiz", "¿cuánto tardó en salir la versión nueva?")],
+              "Tardó ", "5 minutos",
+              [sheet("mesas", "Vera Castro", 3, "excel-win"),
+               term("despliegue", "wt", ("copia", "servidor", "pruebas")),
+               page("albahaca", "chrome-win", "cine")])
+    group.add("es", "slack", "#feria", [("Pablo Ortega", "¿en qué ciudad es la Feria del Mapa?")],
+              "Es en ", "Gijón",
+              [term("contactos", earlier=("copia", "servidor", "pruebas")), sheet("gastos", "Inés", 2),
+               page("feria", more="cine")])
+    group.add("es", "messages", "Marta Gil", [("Marta Gil", "dejé tus llaves en el cajón de la entrada")],
+              "Gracias, las busco en el ", "cajón",
+              [sheet("presupuesto", "Seguros", 2), term("pruebas", earlier=("copia", "servidor", "despliegue")),
+               page("posada", more="albahaca")])
+    return group.cases
+
+
+def bottom_cases():
+    group = CaseBuilder("bottom")
+    group.add("en", "slack", "#releases", [("Jonas Berg", "how many smoke tests passed for the release?")],
+              "It passed ", "38 of 38",
+              [page("film"), sheet("league", "Glenwood", 3), term("release", earlier=("docker", "listing", "training"))])
+    group.add("en", "teams", "Priya Nair", [("Priya Nair", "how many tests of the billing suite fail now?")],
+              "Right now ", "7 failed",
+              [sheet("sales", "Oxford", 4), page("museum"), term("tests", "iterm", ("docker", "listing", "training"))])
+    group.add("en", "slack-win", "#fair", [("Ana Silva", "how many rows of the fair file had no email address?")],
+              "There were ", "37",
+              [page("hotel", "chrome-win"), sheet("budget", "Hardware", 3, "excel-win"),
+               term("contacts", "wt", ("docker", "listing", "tests"))])
+    group.add("en", "whatsapp", "WhatsApp", [("Tom Reyes", "how long did the training of the model take?")],
+              "It took ", "2 hours and 17 minutes",
+              [sheet("stock", "Coat rack", 2), page("conference"), term("training", earlier=("listing", "docker", "backup"))])
+    group.add("en", "messages", "Lena Park", [("Lena Park", "when is the next backup of the photos?")],
+              "The next one is on ", "Thursday",
+              [page("printer", "safari"), sheet("budget", "Finance", 1),
+               term("backup", earlier=("docker", "listing", "tests"))])
+    group.add("es", "slack", "#facturas", [("Pablo Ortega", "¿cuántas pruebas de facturas fallan ahora?")],
+              "Ahora hay ", "9 con fallos",
+              [page("cine"), sheet("ventas", "Oviedo", 4), term("pruebas", earlier=("servidor", "copia", "contactos"))])
+    group.add("es", "teams", "Diego Ruiz", [("Diego Ruiz", "¿cuántas filas de la feria venían sin correo?")],
+              "Venían sin correo ", "52",
+              [sheet("mesas", "Eva Campos", 3), page("posada"), term("contactos", earlier=("servidor", "copia", "pruebas"))])
+    group.add("es", "slack-win", "#tienda-web", [("Lucía Romero", "¿qué versión de la tienda está ya en producción?")],
+              "Ya está la ", "2.9.4",
+              [page("albahaca", "chrome-win"), sheet("ventas", "Palencia", 4, "excel-win"),
+               term("despliegue", "wt", ("copia", "servidor", "pruebas"))])
+    group.add("es", "whatsapp", "WhatsApp", [("Marta Gil", "¿a qué hora es la próxima copia de las fotos?")],
+              "La próxima es a las ", "03:00",
+              [sheet("horas", "Proyecto Olmo", 2), page("museo"),
+               term("copia", "iterm", ("servidor", "despliegue", "pruebas"))])
+    group.add("es", "messages", "Carla Mendes", [("Carla Mendes", "¿cuánto espacio libre queda en el almacén?")],
+              "Quedan ", "910 GB",
+              [page("imprenta", "safari"), sheet("gastos", "Fran", 1),
+               term("copia", earlier=("servidor", "contactos", "despliegue"))])
+    return group.cases
+
+
 def unrelated_cases():
     group = CaseBuilder("unrelated")
     group.add("en", "whatsapp", "WhatsApp", [("Ana Silva", "the parcel is with the neighbor in number 94"),
@@ -548,7 +668,7 @@ def label_cases():
 
 
 def built_cases():
-    return (oldest_cases() + middle_cases() + newest_cases() + sum_cases() + unrelated_cases() + secret_cases()
+    return (oldest_cases() + middle_cases() + newest_cases() + sum_cases() + full_cases() + bottom_cases() + unrelated_cases() + secret_cases()
             + label_cases())
 
 
@@ -572,12 +692,16 @@ def problems_of(case):
         yield "the windows are not three, from the oldest to the newest"
     if len({window["app_id"] for window in windows_of(case)} | {case["app_id"]}) != 4:
         yield "two of the apps are the same"
-    expected = {"oldest": [0], "middle": [1], "newest": [2]}.get(group)
+    expected = {"oldest": [0], "middle": [1], "newest": [2], "bottom": [2]}.get(group)
     if expected is not None and holders != expected:
         yield f"the next text is in the windows {holders}"
     if group == "sum" and len(holders) != 1:
         yield f"the next text is in the windows {holders}"
-    if group in ("oldest", "middle", "newest", "sum") and previous_app.holds(chat, case["next"]):
+    if group == "full" and len(holders) + previous_app.holds(chat, case["next"]) != 1:
+        yield f"the next text is in the windows {holders}, or also in the chat"
+    if min(map(len, {"full": texts, "bottom": texts[2:]}.get(group, [])), default=FULL_WINDOW_CHARS) < FULL_WINDOW_CHARS:
+        yield f"a window does not fill the cap: {[len(text) for text in texts]}"
+    if group in ("oldest", "middle", "newest", "sum", "bottom") and previous_app.holds(chat, case["next"]):
         yield "the next text is in the chat"
     if group == "unrelated" and holders:
         yield f"the next text is in the windows {holders}"

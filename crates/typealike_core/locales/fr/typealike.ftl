@@ -208,9 +208,9 @@ screen-text-clipboard = Utiliser le texte copié
 screen-text-clipboard-description = Les suggestions peuvent utiliser le texte que vous copiez. TypeAlike le lit seulement pendant que vous utilisez un champ de texte, et ne l’enregistre pas.
 screen-text-switch = Utiliser le texte de l’écran
 screen-text-switch-description = Les suggestions peuvent utiliser le texte près du champ où vous tapez, comme les derniers messages d’une discussion. Avec vos textes précédents, TypeAlike enregistre aussi quelques mots des messages auxquels vous répondez.
-# A switch below “Use screen text”. It shows only while “Use screen text” is on. “The previous app” is the app that the user used just before the app where they type now.
-screen-text-previous-app = Utiliser le texte de l’écran de l’app précédente
-screen-text-previous-app-description = Cela ne fonctionne que si les deux apps sont réglées sur « Toutes les apps » pour les textes précédents. TypeAlike n’enregistre pas ce texte et ne lit jamais les fenêtres de navigation privée, de connexion ni de gestionnaire de mots de passe.
+# A switch below “Use screen text”. It shows only while “Use screen text” is on. “Recent apps” are the apps that the user used in the last few minutes, before the app where they type now.
+screen-text-previous-app = Utiliser le texte de l’écran des apps récentes
+screen-text-previous-app-description = Les suggestions peuvent utiliser le texte des apps que vous avez utilisées ces dernières minutes. Cela ne fonctionne qu’entre les apps réglées sur « Toutes les apps » pour les textes précédents. TypeAlike n’enregistre pas ce texte et ne lit jamais les fenêtres de navigation privée, de connexion ni de gestionnaire de mots de passe.
 screen-text-permission = Certaines apps ne donnent pas leur texte à TypeAlike. Pour lire leur texte dans une image de la fenêtre, TypeAlike a besoin de l’autorisation Enregistrement de l’écran et des sons du système.
 screen-text-open-system-settings = Ouvrir Réglages Système
 screen-text-footer = TypeAlike lit le texte copié et le texte de l’écran uniquement sur cet ordinateur.

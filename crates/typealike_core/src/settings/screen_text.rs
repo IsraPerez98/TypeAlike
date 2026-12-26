@@ -59,7 +59,7 @@ pub struct ScreenTextSettings {
     pub access: ScreenTextAccess,
     /// The apps where the user typed, in alphabetical order of their names.
     pub apps: Vec<ScreenTextApp>,
-    /// Whether suggestions also use the screen text of the previous app. It counts only while
+    /// Whether suggestions also use the screen text of the recent apps. It counts only while
     /// [`access`](Self::access) allows the screen text ([`uses_previous_app`](Self::uses_previous_app)).
     pub previous_app: PreviousAppText,
 }
@@ -83,8 +83,8 @@ impl ScreenTextSettings {
             && entry.map_or_else(|| !is_password_manager(app_id), |app| app.is_on)
     }
 
-    /// Whether suggestions also use the screen text of the previous app: the main switch and the
-    /// switch of the previous app are on. While the main switch is off, the switch of the previous
+    /// Whether suggestions also use the screen text of the recent apps: the main switch and the
+    /// switch of the recent apps are on. While the main switch is off, the switch of the previous
     /// app counts as off and keeps its value.
     ///
     /// ```
@@ -102,7 +102,7 @@ impl ScreenTextSettings {
     }
 
     /// Whether suggestions in another app may use the screen text of the app with `app_id`: the
-    /// screen text of the previous app is on, the app is on in the list, and it is not a password
+    /// screen text of the recent apps is on, the app is on in the list, and it is not a password
     /// manager, also when the user turned it on in the list.
     ///
     /// ```

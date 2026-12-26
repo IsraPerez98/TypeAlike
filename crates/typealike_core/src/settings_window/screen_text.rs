@@ -23,7 +23,7 @@ pub enum ScreenTextAction {
         /// Whether the switch is on now.
         is_on: bool,
     },
-    /// Turned on or off the screen text of the previous app.
+    /// Turned on or off the screen text of the recent apps.
     SwitchPreviousApp(PreviousAppText),
     /// Asked for the permission that the OCR needs.
     AskForOcrPermission,
@@ -129,7 +129,7 @@ impl ScreenTextPane {
     }
 
     /// Returns the page that the pane shows now, with the texts of `translations`: the main
-    /// switch, the switch of the previous app while the main switch and `history` are on, a note
+    /// switch, the switch of the recent apps while the main switch and `history` are on, a note
     /// that tells how to give the permission when `ocr` needs it, and the link to the list of the
     /// apps.
     #[must_use]
@@ -170,7 +170,7 @@ impl ScreenTextPane {
 }
 
 /// Returns the switch of the screen text and, while it and `history` are on, the switch of the
-/// screen text of the previous app below it, with the texts of `translations`, for the pane and the
+/// screen text of the recent apps below it, with the texts of `translations`, for the pane and the
 /// setup. The screen of the previous app goes only between apps that share their earlier writing,
 /// so its switch does nothing while the earlier writing is off.
 pub(crate) fn screen_text_rows(
@@ -240,8 +240,8 @@ mod tests {
                         Row::Switch(Switch {
                             id: ControlId::new(PREVIOUS_APP),
                             icon: RowIcon::TwoWindows,
-                            label: "Use screen text from the previous app".to_owned(),
-                            description: "This works only if both apps have earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.".to_owned(),
+                            label: "Use screen text from recent apps".to_owned(),
+                            description: "Suggestions can use the text of the apps that you used in the last few minutes. This works only between apps with earlier writing set to “All apps”. TypeAlike does not save this screen text, and never reads password managers, private windows or sign-in windows.".to_owned(),
                             is_on: true,
                             note: None,
                         }),
