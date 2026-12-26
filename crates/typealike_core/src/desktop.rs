@@ -313,6 +313,9 @@ pub enum ReadArea {
     /// Only the focused field, for a field that shows its text only on the screen, such as a
     /// pane of a terminal: not the other panes of a split or the title of the window.
     Field,
+    /// Only the pane around this cell of a terminal that the app draws in its window without a
+    /// field, as [`ScreenPixels::pane_around`] finds it. Nothing when the pixels show no such pane.
+    PaneAround(ScreenRect),
 }
 
 /// Whether the platform can read the screen with OCR now.
@@ -534,6 +537,10 @@ pub struct Surroundings {
     /// Whether the focused field gives no caret and no text, and shows its text only on the
     /// screen, as the terminal of Ghostty and the window of Herdr do.
     pub shows_text_only_on_screen: bool,
+    /// Whether the focus is on a standard window that gives no caret and in which no text field has
+    /// the focus. The app can draw a terminal in it, as `RSCode` does, and most such windows, as a
+    /// list of files, hold none.
+    pub is_window_without_field: bool,
 }
 
 impl Surroundings {
@@ -566,6 +573,7 @@ impl fmt::Debug for Surroundings {
             .field("has_domain", &self.domain.is_some())
             .field("is_outside_web_pages", &self.is_outside_web_pages)
             .field("shows_text_only_on_screen", &self.shows_text_only_on_screen)
+            .field("is_window_without_field", &self.is_window_without_field)
             .field("field_text", &self.field_text)
             .field("is_caret_line_hidden", &self.is_caret_line_hidden)
             .field("is_search_field", &self.is_search_field)
@@ -769,6 +777,7 @@ mod tests {
             is_search_field: false,
             has_unreadable_text: false,
             shows_text_only_on_screen: false,
+            is_window_without_field: false,
         };
 
         let debug = format!("{surroundings:?}");

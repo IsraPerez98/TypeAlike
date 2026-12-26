@@ -39,7 +39,7 @@ use typealike_core::desktop::{
 use crate::accessibility::{self, ROLE_ATTRIBUTE, WEB_AREA_ROLE, WINDOW_ROLE};
 use crate::energy_saver;
 use crate::focus::{self, FocusedField, FrontWindow};
-use crate::geometry::{contains, intersection, moved_by, screen_rect};
+use crate::geometry::{contains, frame_of, intersection, moved_by, screen_rect};
 use recognizer::{HelperCommand, Recognizer};
 
 /// The height of the window above and below the field that the OCR reads, in points. Core keeps
@@ -528,6 +528,7 @@ pub(crate) fn area_frame(field: &FocusedField, area: ReadArea, window: Option<CG
         ReadArea::Window => None,
         ReadArea::Content => content_frame(field, window),
         ReadArea::Field => Some(field.frame),
+        ReadArea::PaneAround(cell) => Some(frame_of(cell)),
     }
 }
 

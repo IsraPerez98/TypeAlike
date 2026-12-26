@@ -4,7 +4,8 @@ use std::borrow::Cow;
 use std::time::Duration;
 
 use crate::desktop::{
-    Desktop, OcrRead, ScreenRead, ScreenReadId, ScreenSource, ScreenText, Surroundings, Timestamp,
+    Desktop, OcrRead, ReadArea, ScreenRead, ScreenReadId, ScreenSource, ScreenText, Surroundings, Timestamp,
+    TreeRead,
 };
 use crate::history;
 use crate::prompt::{self, Example, Preface, ScreenPart, Writer};
@@ -77,6 +78,18 @@ impl ScreenReads {
             Screen::Reading { source, .. } => Some(source),
             Screen::Unknown | Screen::Read(_) => None,
         }
+    }
+
+    /// Whether the read that runs reads the pane of a terminal that an app draws in its window.
+    pub(super) fn is_reading_pane(&self) -> bool {
+        self.reading_source().is_some_and(|source| {
+            let (ScreenSource::Accessibility(TreeRead { area }) | ScreenSource::Ocr(OcrRead { area })) =
+                source
+            else {
+                return false;
+            };
+            matches!(area, ReadArea::PaneAround(_))
+        })
     }
 
     /// Whether `read` is the newest read, which runs.
@@ -300,7 +313,7 @@ impl Engine {
             .is_some_and(|session| !session.has_screen_read);
         let has_text = self.screen_reads.text().is_some();
         let update = (is_waiting && has_text).then(|| {
-            let surroundings = read_surroundings(desktop);
+            let surroundings = self.as_session_sees(read_surroundings(desktop));
             (
                 self.build_preface(&surroundings, desktop),
                 self.reply_words(&surroundings),
@@ -368,7 +381,8 @@ impl Engine {
     /// Builds the preface of the session again with what surrounds the caret in `desktop`, and
     /// returns whether it changed.
     fn renew_preface(&mut self, desktop: &dyn Desktop) -> bool {
-        let preface = self.build_preface(&read_surroundings(desktop), desktop);
+        let surroundings = self.as_session_sees(read_surroundings(desktop));
+        let preface = self.build_preface(&surroundings, desktop);
         let Some(session) = &mut self.session else {
             return false;
         };

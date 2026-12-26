@@ -46,6 +46,7 @@ How `typealike_core` follows the typing of the user: the key rules, the session,
   - When the field text changes the text before the caret, core asks for the suggestion again, as after an autocorrect ("Read of the field when the input settles").
 - When suggestions are off in the place of that field, as in a private window, the session ends, and the earlier writing keeps none of its text.
 - A session in a field that shows text that the platform cannot read (`FieldTextAccess::Unreadable`) keeps its field.
+- A session in a window without a field can be in a terminal that the app draws there (`docs/core/ghost-text.md`, "Terminal that an app draws in its window"). When a later read shows a field with text, the session takes that field too, and it reads the screen again.
 - Some apps build the text of a field only after an assistive app reads the tree of its window. Word on macOS shows its document as an empty layout area until then.
   - Thus, when the input settles in a field that gives no text, in a place where suggestions are on, the controller asks the platform to wake the field text (`Shell::wake_field_text`, `App::should_wake_field_text`). A paused TypeAlike, an excluded field and a place where suggestions are off get no wake.
   - The next read of the field can then show the text, and the session takes that field.
@@ -116,7 +117,7 @@ How `typealike_core` follows the typing of the user: the key rules, the session,
   - The keys there still change the text of the session, but they get no request, no phrase and no earlier suggestion.
   - A key that ends the session keeps the pause, and a click or a focus change ends it.
   - The next key after the pause gets a suggestion again.
-- Escape while no ghost text shows only goes to the app.
+- Escape while no ghost text shows only goes to the app. In a window without a field, it also ends the session while no look found a terminal there.
 
 ## Tab
 

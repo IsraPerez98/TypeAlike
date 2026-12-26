@@ -1,0 +1,432 @@
+//! Tests of a terminal that an app draws in its window without a field: the mirror shows only
+//! after a block of the size of a cell moved with the typed characters.
+
+use super::harness::{Call, Harness, completed};
+use crate::controller::{CaretLook, CaretRead, Delivery, FocusChange};
+use crate::desktop::{
+    Confidence, CursorLook, FieldText, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenLine, ScreenRead,
+    ScreenReadId, ScreenRect, ScreenSource, ScreenText, Surroundings, Timestamp,
+};
+use crate::engine::{MirrorAnchor, MirrorAnchorKind};
+use crate::inference::InferenceRequest;
+use crate::key::Key;
+use crate::settings::{ScreenTextAccess, ScreenTextSettings, Settings};
+
+const WINDOW: ScreenRect = rect(200, 80, 1224, 848);
+const PANE: ScreenRect = rect(509, 601, 1219, 815);
+/// An icon of the title bar, a little smaller than a cell of the terminal.
+const ICON: ScreenRect = rect(1142, 94, 1148, 104);
+/// A gap between two key names in a list of commands, a little larger than a cell.
+const GAP: ScreenRect = rect(892, 128, 901, 143);
+const APP: &str = "com.example.codepad";
+/// The text of which the user types the start and the model completes the rest.
+const SUGGESTED: &str = "Deploy the staging server after lunch";
+const TERMINAL_LINE: &str = "The harbor report lists nineteen boats";
+
+const fn rect(left: i32, top: i32, right: i32, bottom: i32) -> ScreenRect {
+    ScreenRect {
+        left,
+        top,
+        right,
+        bottom,
+    }
+}
+
+/// The cursor after `chars` characters of the input line, in cells of 7 x 14 points.
+const fn cursor_after(chars: i32) -> ScreenRect {
+    let left = 802 + 7 * chars;
+    rect(left, 791, left + 7, 805)
+}
+
+fn codepad() -> Surroundings {
+    Surroundings {
+        app_id: Some(APP.to_owned()),
+        app_name: Some("Codepad".to_owned()),
+        is_window_without_field: true,
+        ..Surroundings::default()
+    }
+}
+
+fn harness_with(settings: Settings) -> Harness {
+    let mut harness = Harness::new(settings);
+    harness.shell.surroundings = codepad();
+    harness.shell.caret_look = CaretLook::Now(CaretRead::default());
+    harness.shell.ocr = OcrAvailability::Ready;
+    harness.shell.ocr_start = OcrStart::Immediate;
+    harness.shell.now = Some(Timestamp(1_795_100_400));
+    harness
+}
+
+fn harness() -> Harness {
+    harness_with(Settings::default())
+}
+
+/// The reads of the screen that the controller asked for since the last call.
+fn started_reads(harness: &mut Harness) -> Vec<(ScreenReadId, ScreenSource)> {
+    harness
+        .take_calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::ReadScreen(read, source) => Some((read, source)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn answer(harness: &mut Harness, read: ScreenReadId, text: Option<ScreenText>, blocks: &[ScreenRect]) {
+    let cursor = Some(CursorLook {
+        field: WINDOW,
+        blocks: blocks.to_vec(),
+    });
+    harness.controller.on_delivery(
+        Delivery::Screen(ScreenRead {
+            id: read,
+            text,
+            cursor,
+        }),
+        &mut harness.shell,
+    );
+}
+
+/// Types `character`, and completes the typed text to [`SUGGESTED`] when the key asks for a
+/// completion.
+fn type_with_answer(harness: &mut Harness, character: char) {
+    let requests = harness.requests().len();
+    harness.press(Key::Char(character));
+    let typed = harness.controller.app.text_before_caret();
+    let rest = SUGGESTED.strip_prefix(typed).unwrap_or_default();
+    if harness.requests().len() > requests {
+        harness.answer(completed(rest));
+    }
+}
+
+/// Types `character`, and answers the look that the key starts with `blocks`. Returns whether the
+/// key started a look.
+fn type_and_look(harness: &mut Harness, character: char, blocks: &[ScreenRect]) -> bool {
+    type_with_answer(harness, character);
+    let look = started_reads(harness)
+        .into_iter()
+        .find(|(_, source)| *source == ScreenSource::Cursor);
+    if let Some((read, _)) = look {
+        answer(harness, read, None, blocks);
+    }
+    look.is_some()
+}
+
+/// Types "De", with a cursor that moves with the second key.
+fn prove_the_terminal(harness: &mut Harness) {
+    type_and_look(harness, 'D', &[ICON, cursor_after(0)]);
+    type_and_look(harness, 'e', &[ICON, cursor_after(1)]);
+}
+
+/// The anchor of the mirror of the suggestion after the caret settled.
+fn settled_anchor(harness: &mut Harness) -> Option<MirrorAnchor> {
+    harness.settle_caret();
+    anchor(harness)
+}
+
+/// The anchor of the mirror of the ghost text that waits for its place or shows.
+fn anchor(harness: &Harness) -> Option<MirrorAnchor> {
+    let view = harness.shell.ghost_view.clone();
+    view.expect("a ghost text").mirror_anchor
+}
+
+const fn at(cursor: ScreenRect) -> MirrorAnchor {
+    MirrorAnchor {
+        frame: cursor,
+        kind: MirrorAnchorKind::Cursor,
+    }
+}
+
+#[test]
+fn ghost_shows_at_the_cursor_that_moved_with_the_typed_character() {
+    let mut harness = harness();
+
+    prove_the_terminal(&mut harness);
+
+    assert_eq!(settled_anchor(&mut harness), Some(at(cursor_after(1))));
+}
+
+#[test]
+fn ghost_that_waited_for_the_proof_shows_when_the_cursor_moves() {
+    let mut harness = harness();
+    type_and_look(&mut harness, 'D', &[ICON, cursor_after(0)]);
+    type_with_answer(&mut harness, 'e');
+    let (look, _) = started_reads(&mut harness)[0];
+    let anchor_before_the_proof = settled_anchor(&mut harness);
+
+    answer(&mut harness, look, None, &[ICON, cursor_after(1)]);
+
+    let anchor = harness
+        .shell
+        .ghost_view
+        .clone()
+        .and_then(|view| view.mirror_anchor);
+    assert_eq!(
+        [anchor_before_the_proof, anchor],
+        [None, Some(at(cursor_after(1)))]
+    );
+}
+
+#[test]
+fn blocks_that_do_not_move_with_the_typed_characters_give_no_place_for_a_ghost() {
+    let looks: [[&[ScreenRect]; 3]; 6] = [
+        [&[ICON], &[ICON], &[ICON]],
+        [&[cursor_after(0)], &[cursor_after(0)], &[cursor_after(0)]],
+        [&[ICON, GAP], &[ICON, GAP], &[ICON, GAP]],
+        [&[ICON], &[ICON, GAP], &[ICON, GAP]],
+        [&[cursor_after(9)], &[cursor_after(8)], &[cursor_after(7)]],
+        [&[cursor_after(0)], &[cursor_after(9)], &[cursor_after(18)]],
+    ];
+
+    let anchors = looks.map(|looks| {
+        let mut harness = harness();
+        for (character, blocks) in "Dep".chars().zip(looks) {
+            type_and_look(&mut harness, character, blocks);
+        }
+        settled_anchor(&mut harness)
+    });
+
+    assert_eq!(anchors, [None; 6]);
+}
+
+#[test]
+fn look_that_misses_the_cursor_does_not_stop_the_proof() {
+    let mut harness = harness();
+    type_and_look(&mut harness, 'D', &[ICON, cursor_after(0)]);
+    type_and_look(&mut harness, 'e', &[ICON]);
+
+    type_and_look(&mut harness, 'p', &[ICON, cursor_after(2)]);
+
+    assert_eq!(settled_anchor(&mut harness), Some(at(cursor_after(2))));
+}
+
+#[test]
+fn look_that_finds_only_the_icon_keeps_the_proven_cursor() {
+    let mut harness = harness();
+    let (read, _) = text_read_after_the_proof(&mut harness);
+    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
+    for character in "ploy the staging ser".chars() {
+        type_with_answer(&mut harness, character);
+    }
+    settled_anchor(&mut harness);
+    let (look, source) = started_reads(&mut harness)[0];
+
+    answer(&mut harness, look, None, &[ICON]);
+
+    let kept = MirrorAnchor {
+        frame: cursor_after(1),
+        kind: MirrorAnchorKind::Kept,
+    };
+    assert_eq!(
+        (source, settled_anchor(&mut harness)),
+        (ScreenSource::Cursor, Some(kept))
+    );
+}
+
+#[test]
+fn list_of_commands_over_a_proven_terminal_gets_no_ghost() {
+    let mut harness = harness();
+    prove_the_terminal(&mut harness);
+    harness.press(Key::Other);
+
+    type_and_look(&mut harness, 'D', &[ICON, GAP]);
+    type_and_look(&mut harness, 'e', &[ICON, GAP]);
+
+    assert_eq!(settled_anchor(&mut harness), None);
+}
+
+#[test]
+fn text_of_a_closed_list_of_commands_does_not_go_into_the_terminal_text() {
+    let mut harness = harness();
+    type_and_look(&mut harness, 'D', &[ICON, GAP]);
+    harness.press(Key::Escape);
+
+    prove_the_terminal(&mut harness);
+
+    assert_eq!(harness.controller.app.text_before_caret(), "De");
+}
+
+#[test]
+fn session_in_a_window_without_a_terminal_gets_four_looks() {
+    let mut harness = harness();
+    let text = "abcdefghijklmnopqrstuvwxyz";
+
+    let looks = text
+        .chars()
+        .enumerate()
+        .filter_map(|(index, character)| type_and_look(&mut harness, character, &[ICON]).then_some(index + 1))
+        .collect::<Vec<_>>();
+
+    assert_eq!(looks, [1, 2, 3, 4]);
+}
+
+#[test]
+fn window_gets_no_look_when_the_app_or_the_platform_allows_no_capture() {
+    let mut without_screen_text = harness_with(Settings {
+        screen_text: ScreenTextSettings {
+            access: ScreenTextAccess::Denied,
+            ..ScreenTextSettings::default()
+        },
+        ..Settings::default()
+    });
+    let mut without_permission = harness();
+    without_permission.shell.ocr = OcrAvailability::NotPermitted;
+
+    let looks = [&mut without_screen_text, &mut without_permission]
+        .map(|harness| type_and_look(harness, 'D', &[ICON, cursor_after(0)]));
+
+    assert_eq!(looks, [false; 2]);
+}
+
+#[test]
+fn icon_of_a_window_without_a_field_is_not_the_cursor_in_a_terminal_field_of_the_app() {
+    let mut harness = harness();
+    type_and_look(&mut harness, 'D', &[ICON]);
+    harness.shell.surroundings = Surroundings {
+        has_unreadable_text: true,
+        shows_text_only_on_screen: true,
+        is_window_without_field: false,
+        ..codepad()
+    };
+    harness.shell.caret_look = CaretLook::Now(CaretRead {
+        field: Some(WINDOW),
+        ..CaretRead::default()
+    });
+    harness.shell.focus_change = FocusChange::Changed;
+    type_with_answer(&mut harness, 'D');
+    let (read, _) = started_reads(&mut harness)[0];
+
+    answer(&mut harness, read, None, &[ICON, cursor_after(0)]);
+
+    let kind = settled_anchor(&mut harness).map(|anchor| anchor.kind);
+    assert_eq!(kind, Some(MirrorAnchorKind::FieldBottom));
+}
+
+fn pane_text() -> ScreenText {
+    let line = |text: &str, top: i32, right: i32| ScreenLine {
+        text: text.to_owned(),
+        frame: rect(529, top, right, top + 14),
+        confidence: Confidence::CERTAIN,
+    };
+    ScreenText {
+        lines: vec![line(TERMINAL_LINE, 763, 795), line("$ De", 791, 809)],
+        caret: None,
+        field: PANE,
+    }
+}
+
+/// Proves the terminal, and returns the read of its text that the proof starts.
+fn text_read_after_the_proof(harness: &mut Harness) -> (ScreenReadId, ScreenSource) {
+    type_and_look(harness, 'D', &[ICON, cursor_after(0)]);
+    harness.press(Key::Char('e'));
+    let (look, _) = started_reads(harness)[0];
+    answer(harness, look, None, &[ICON, cursor_after(1)]);
+    started_reads(harness)[0]
+}
+
+fn last_prompt(harness: &Harness) -> String {
+    match harness.last_request() {
+        Some(InferenceRequest::Complete { prompt, .. }) => prompt.0,
+        request => panic!("the key asks for a completion: {request:?}"),
+    }
+}
+
+#[test]
+fn proof_reads_the_text_of_the_pane_around_the_cursor() {
+    let mut harness = harness();
+
+    let (_, source) = text_read_after_the_proof(&mut harness);
+
+    assert_eq!(
+        source,
+        ScreenSource::Ocr(OcrRead {
+            area: ReadArea::PaneAround(cursor_after(1)),
+        })
+    );
+}
+
+#[test]
+fn prompt_of_a_drawn_terminal_holds_the_text_of_its_pane() {
+    let mut harness = harness();
+    let (read, _) = text_read_after_the_proof(&mut harness);
+
+    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
+
+    let prompt = last_prompt(&harness);
+    assert!(prompt.contains(TERMINAL_LINE), "{prompt}");
+}
+
+#[test]
+fn text_of_a_pane_whose_session_ended_goes_to_no_prompt() {
+    let mut harness = harness();
+    let (read, _) = text_read_after_the_proof(&mut harness);
+    harness.press(Key::Enter);
+
+    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
+    harness.press(Key::Char('g'));
+
+    let prompt = last_prompt(&harness);
+    assert!(!prompt.contains(TERMINAL_LINE), "{prompt}");
+}
+
+/// Moves the focus of `harness` to an empty field of another app, and settles the input there.
+fn move_to_another_app(harness: &mut Harness) {
+    harness.shell.surroundings = Surroundings {
+        app_id: Some("com.example.letters".to_owned()),
+        app_name: Some("Letters".to_owned()),
+        field_text: Some(FieldText::default()),
+        ..Surroundings::default()
+    };
+    harness.shell.focus_change = FocusChange::Changed;
+    harness.settle_input();
+    harness.shell.focus_change = FocusChange::Unchanged;
+}
+
+#[test]
+fn drawn_terminal_gives_no_text_to_another_app() {
+    let mut harness = harness();
+    let (read, _) = text_read_after_the_proof(&mut harness);
+    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
+    harness.take_calls();
+
+    move_to_another_app(&mut harness);
+    harness.press(Key::Char('H'));
+
+    let reads_the_window = harness
+        .take_calls()
+        .iter()
+        .any(|call| matches!(call, Call::ReadAppWindow(..)));
+    let prompt = last_prompt(&harness);
+    assert_eq!((reads_the_window, prompt.contains(TERMINAL_LINE)), (false, false));
+}
+
+#[test]
+fn text_field_that_shows_after_the_proof_takes_the_session() {
+    let mut harness = harness();
+    prove_the_terminal(&mut harness);
+    harness.shell.surroundings = Surroundings {
+        field_text: Some(FieldText {
+            before_caret: "Dear Owen, De".to_owned(),
+            after_caret: String::new(),
+        }),
+        is_window_without_field: false,
+        ..codepad()
+    };
+
+    harness.settle_input();
+
+    assert_eq!(harness.controller.app.text_before_caret(), "Dear Owen, De");
+}
+
+#[test]
+fn text_of_a_drawn_terminal_stays_out_of_the_earlier_writing() {
+    let mut harness = harness();
+    prove_the_terminal(&mut harness);
+    harness.type_text("ploy the boats of the harbor report");
+    harness.shell.focus_change = FocusChange::Changed;
+
+    harness.settle_input();
+
+    assert_eq!(harness.controller.kept_items().history_entries, 0);
+}

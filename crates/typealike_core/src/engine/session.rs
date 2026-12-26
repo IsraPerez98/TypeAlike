@@ -15,6 +15,10 @@ use super::shown_suggestions::ShownSuggestions;
 
 /// The facts of the field where a session types, which stay the same for the whole session. A
 /// session whose field held no text can take another field once ([`Session::take_field_of`]).
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag is a separate fact of the field"
+)]
 pub(super) struct SessionField {
     /// The app where the user types, if it has an id.
     pub(super) app: Option<ScreenTextApp>,
@@ -29,6 +33,8 @@ pub(super) struct SessionField {
     /// Whether the field hides the text on the line of the caret, so that text can follow the
     /// caret also when the field gives no text after the caret.
     is_caret_line_hidden: bool,
+    /// Whether the field is a window without a field, in which the app can draw a terminal.
+    pub(super) is_window_without_field: bool,
     /// The typing context of the window, if its title names one.
     pub(super) typing_context: Option<String>,
 }
@@ -46,6 +52,7 @@ impl SessionField {
             is_excluded: place::is_excluded_field(surroundings),
             is_private_window: private_window::is_private_window(surroundings),
             is_caret_line_hidden: surroundings.is_caret_line_hidden,
+            is_window_without_field: surroundings.is_window_without_field,
         }
     }
 }
@@ -92,9 +99,9 @@ impl SessionField {
 
     /// Whether the earlier writing may keep the text of the session. A field that the platform
     /// cannot find gives keys that can belong to any other place, such as a remote desktop, and the
-    /// terminal panel of an app can ask for a password that it does not show.
+    /// terminal of an app can ask for a password that it does not show.
     pub(super) fn can_keep_text(&self) -> bool {
-        self.holds_text() && !self.is_caret_line_hidden
+        self.holds_text() && !self.is_caret_line_hidden && !self.is_window_without_field
     }
 
     /// Whether the field is in a terminal app, or is the input box of a terminal panel, which
@@ -237,7 +244,7 @@ impl Session {
             has_untouched_request: false,
             example_step: 0,
             checked_word: String::new(),
-            cursor_looks: CursorLooks::default(),
+            cursor_looks: CursorLooks::in_place(surroundings),
             input_line: InputLineText::Open,
             typed_chars_at_screen_read: 0,
         };
@@ -347,6 +354,7 @@ impl Session {
     /// Notes that a read of the screen starts now.
     pub(super) fn start_screen_read(&mut self) {
         self.typed_chars_at_screen_read = self.typed_text().chars().count();
+        self.cursor_looks.note_start(self.typed_chars_at_screen_read);
     }
 
     /// The text before the caret that the newest read of the screen in the session can show: the
@@ -403,8 +411,9 @@ impl Session {
 
     /// Takes the facts and the text of the field of `surroundings` when that field shows text in
     /// the app of the session, for a session whose field held no text, as the grid of a
-    /// spreadsheet before the editor of the cell opens. Of the field text before the caret, only
-    /// the end that the session typed counts as typed. Returns whether the session took the field.
+    /// spreadsheet before the editor of the cell opens, and for a session in a drawn terminal,
+    /// which then reads the screen of that field. Of the field text before the caret, only the end
+    /// that the session typed counts as typed. Returns whether the session took the field.
     pub(super) fn take_field_of(&mut self, surroundings: &Surroundings) -> bool {
         let app_id = self.field.app.as_ref().map(|app| app.app_id.as_str());
         let Some(field_text) = surroundings
@@ -415,13 +424,14 @@ impl Session {
             return false;
         };
         let typed_chars = self
-            .text_before
+            .typed_text()
             .chars()
             .rev()
             .zip(field_text.before_caret.chars().rev())
             .take_while(|(typed, shown)| typed == shown)
             .count();
         self.field_chars = field_text.before_caret.chars().count() - typed_chars;
+        self.has_screen_read &= !self.field.is_drawn_terminal();
         self.field = SessionField::of(surroundings);
         self.text_after.clone_from(&field_text.after_caret);
         self.use_read_text(field_text.before_caret.clone());

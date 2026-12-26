@@ -5,10 +5,11 @@
 
 use std::collections::BTreeMap;
 
-use crate::desktop::{CursorLook, ScreenRead, ScreenReadId, ScreenRect, ScreenText};
+use crate::desktop::{CursorLook, ScreenRead, ScreenReadId, ScreenRect, ScreenText, Surroundings};
 use crate::screen::{self, NoInputLineText};
 
 use super::Engine;
+use super::drawn_terminal::{DrawnCursor, MAX_PROOF_LOOKS};
 use super::session::{FieldTextAccess, InputLineText, Session};
 
 /// The characters that the user can type after a look at the cursor before the next look, because
@@ -63,6 +64,11 @@ pub(super) struct CursorLooks {
     newest_blocks: Option<LookedBlocks>,
     /// The number of looks of the session.
     look_count: usize,
+    /// The characters that the user typed until the newest look started.
+    typed_at_start: usize,
+    /// The search for the cursor in a window without a field. `None` in a field that shows its text
+    /// only on the screen, which is a terminal also without a proof.
+    drawn: Option<DrawnCursor>,
 }
 
 /// The blocks that the look of a read found, how far the user typed at the look, and the cursor
@@ -99,7 +105,7 @@ pub(super) struct CellSize {
 }
 
 impl CellSize {
-    fn of(block: ScreenRect) -> Self {
+    pub(super) fn of(block: ScreenRect) -> Self {
         Self {
             width: block.right - block.left,
             height: block.bottom - block.top,
@@ -107,7 +113,7 @@ impl CellSize {
     }
 
     /// Whether `block` has the size of this cell, give or take [`CELL_SIZE_TOLERANCE`].
-    fn fits(self, block: ScreenRect) -> bool {
+    pub(super) fn fits(self, block: ScreenRect) -> bool {
         let size = Self::of(block);
         size.width.abs_diff(self.width) <= CELL_SIZE_TOLERANCE
             && size.height.abs_diff(self.height) <= CELL_SIZE_TOLERANCE
@@ -149,7 +155,7 @@ fn cursor_in_look(look: &CursorLook, cell: Option<CellSize>) -> Option<ScreenRec
 }
 
 /// The block of `blocks` when it has exactly one.
-fn only_block<'a>(mut blocks: impl Iterator<Item = &'a ScreenRect>) -> Option<ScreenRect> {
+pub(super) fn only_block<'a>(mut blocks: impl Iterator<Item = &'a ScreenRect>) -> Option<ScreenRect> {
     match (blocks.next(), blocks.next()) {
         (Some(&block), None) => Some(block),
         _ => None,
@@ -178,6 +184,19 @@ impl TypedSpot {
 }
 
 impl CursorLooks {
+    /// The looks of a session that starts in the place of `surroundings`.
+    pub(super) fn in_place(surroundings: &Surroundings) -> Self {
+        Self {
+            drawn: surroundings.is_window_without_field.then(DrawnCursor::default),
+            ..Self::default()
+        }
+    }
+
+    /// Notes that a look, or a read with a look, starts after `typed_chars` typed characters.
+    pub(super) fn note_start(&mut self, typed_chars: usize) {
+        self.typed_at_start = typed_chars;
+    }
+
     /// Keeps `look`, the look of `read` after the user typed up to `spot`, in an app whose cursor
     /// has the size of `cell`. A look that finds the cursor ([`CursorLooks::cursor_of`]) on another
     /// row moves the anchor to that cursor. On the row of the anchor, the anchor stays, so that the
@@ -223,8 +242,17 @@ impl CursorLooks {
     /// ([`cursor_in_look`]), else its only block that moved since the newest look of the session in
     /// a field with the same frame, when the user typed since that look. A block that keeps its
     /// frame, such as a mark of a sidebar or the cursor of another pane, is not the cursor. A block
-    /// that moves while the user types nothing, such as a spinner, is not the cursor either.
-    fn cursor_of(&self, look: &CursorLook, spot: TypedSpot, cell: Option<CellSize>) -> Option<ScreenRect> {
+    /// that moves while the user types nothing, such as a spinner, is not the cursor either. A
+    /// window without a field needs more proof ([`DrawnCursor::cursor_in`]).
+    fn cursor_of(
+        &mut self,
+        look: &CursorLook,
+        spot: TypedSpot,
+        cell: Option<CellSize>,
+    ) -> Option<ScreenRect> {
+        if let Some(drawn) = &mut self.drawn {
+            return drawn.cursor_in(look, self.typed_at_start.min(spot.chars)..=spot.chars);
+        }
         if let Some(block) = cursor_in_look(look, cell) {
             return Some(block);
         }
@@ -242,7 +270,14 @@ impl CursorLooks {
     /// The anchor of the mirror in `field`, the frame of the field now, when a look of the session
     /// found the cursor in a field with that frame.
     fn anchor(&self, field: ScreenRect) -> Option<MirrorAnchor> {
-        let found = self.found.filter(|found| found.field == field)?;
+        self.found.filter(|found| found.field == field)?;
+        self.newest_anchor()
+    }
+
+    /// The anchor of the mirror at the cursor that a look of the session found, in a field with any
+    /// frame.
+    pub(super) fn newest_anchor(&self) -> Option<MirrorAnchor> {
+        let found = self.found?;
         let kind = if self.is_newest_found {
             MirrorAnchorKind::Cursor
         } else {
@@ -264,20 +299,26 @@ impl CursorLooks {
     }
 
     /// Whether the session needs a new look after the user typed `typed`: no look runs, and the
-    /// user typed [`CursorLooks::chars_between_looks`] since the newest look.
+    /// user typed [`CursorLooks::chars_between_looks`] since the newest look. The first look of a
+    /// field that shows its text only on the screen comes with its read of the screen, and a window
+    /// without a field has no such read. That window gets no look after [`MAX_PROOF_LOOKS`] looks
+    /// without a cursor, because it can be a game or a canvas, where the user types for hours.
     fn is_due(&self, typed: &str) -> bool {
-        self.running.is_none()
-            && self
-                .typed_at_look
-                .is_some_and(|spot| spot.chars_to(TypedSpot::of(typed)) >= self.chars_between_looks())
+        let is_typed_far_enough = self.typed_at_look.map_or(self.drawn.is_some(), |spot| {
+            spot.chars_to(TypedSpot::of(typed)) >= self.chars_between_looks()
+        });
+        let has_no_terminal =
+            self.drawn.is_some() && self.found.is_none() && self.look_count >= MAX_PROOF_LOOKS;
+        self.running.is_none() && is_typed_far_enough && !has_no_terminal
     }
 
     /// The characters between two looks: one in the first [`MAX_LOOKS_WITHOUT_CURSOR`] looks of a
-    /// session whose looks found no cursor, because the next look finds a cursor that blinked off
-    /// or that moved among marks. Else [`MAX_CHARS_AFTER_LOOK`], because the typed line can wrap
-    /// onto the next row.
+    /// session whose looks found no cursor, and in a window without a field until a look finds it,
+    /// because the next look finds a cursor that blinked off or that moved among marks. Else
+    /// [`MAX_CHARS_AFTER_LOOK`], because the typed line can wrap onto the next row.
     fn chars_between_looks(&self) -> usize {
-        if self.found.is_none() && self.look_count < MAX_LOOKS_WITHOUT_CURSOR {
+        let is_searching = self.drawn.is_some() || self.look_count < MAX_LOOKS_WITHOUT_CURSOR;
+        if self.found.is_none() && is_searching {
             1
         } else {
             MAX_CHARS_AFTER_LOOK
@@ -329,12 +370,17 @@ fn take_input_line_text(
 impl Engine {
     /// The anchor of the mirror in `field`, the frame of the field now, when the field of the
     /// session shows its text only on the screen: the block cursor that a look of the session
-    /// found, else the bottom edge of the field. `None` in other fields.
-    pub(crate) fn mirror_anchor(&self, field: ScreenRect) -> Option<MirrorAnchor> {
+    /// found, else the bottom edge of the field. A terminal that the app draws in its window has no
+    /// field frame, so only the cursor is its anchor. `None` in other fields.
+    pub(crate) fn mirror_anchor(&self, field: Option<ScreenRect>) -> Option<MirrorAnchor> {
         let session = self
             .session
             .as_ref()
             .filter(|session| session.field.text == FieldTextAccess::OnlyOnScreen)?;
+        if session.field.is_drawn_terminal() {
+            return session.cursor_looks.newest_anchor();
+        }
+        let field = field?;
         let bottom_edge = MirrorAnchor {
             frame: ScreenRect {
                 top: field.bottom,
@@ -358,10 +404,17 @@ impl Engine {
     /// runs, because the platform answers only the newest of the reads that wait together. The
     /// read of the screen of the session also gives the session the text before the cursor on the
     /// input line ([`take_input_line_text`]). A look with exactly one block also gives its size to
-    /// the cell of the app ([`CursorCells`]), also without a session.
+    /// the cell of the app ([`CursorCells`]), also without a session, but not a look in a window
+    /// without a field, whose only block can be an icon. A session in such a window is in a
+    /// terminal from the first look that finds the cursor.
     pub(crate) fn on_cursor_look(&mut self, read: &ScreenRead) -> bool {
         let is_newest_read = self.screen_reads.is_newest_reading(read.id);
-        if is_newest_read || self.is_cursor_look(read.id) {
+        let is_in_window_without_field = self.screen_reads.is_reading_pane()
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.field.is_window_without_field);
+        if !is_in_window_without_field && (is_newest_read || self.is_cursor_look(read.id)) {
             self.learn_cursor_cell(read.cursor.as_ref());
         }
         let cell = self.cursor_cell();
@@ -381,6 +434,9 @@ impl Engine {
         let found_before = looks.found;
         let cursor = looks.keep(read.id, read.cursor.as_ref(), spot, cell);
         let is_moved = looks.found != found_before;
+        if cursor.is_some() && session.field.is_unproven_window() {
+            session.field.text = FieldTextAccess::OnlyOnScreen;
+        }
         if let Some(outcome) = take_input_line_text(session, read, cursor) {
             self.input_line_outcome = Some(outcome);
         }
@@ -397,8 +453,13 @@ impl Engine {
     /// ([`screen::in_field_pane`]). The pane is the column of the cursor that the session found in
     /// a field with the frame of the look, else of the cursor that the look shows by itself
     /// ([`cursor_in_look`]). That cursor is also the caret of the read, so the lines under its row
-    /// are below the field, also before the terminal shows the typed key.
+    /// are below the field, also before the terminal shows the typed key. A read of the pane of a
+    /// drawn terminal gives no text when the session in that terminal ended.
     pub(crate) fn in_field_pane(&self, mut read: ScreenRead) -> ScreenRead {
+        let is_pane_read = self.screen_reads.is_reading_pane();
+        if is_pane_read && self.drawn_terminal_cursor().is_none() {
+            read.text = None;
+        }
         let Some(look) = &read.cursor else {
             return read;
         };
@@ -407,7 +468,7 @@ impl Engine {
             .as_ref()
             .and_then(|session| session.cursor_looks.anchor(look.field))
             .map(|anchor| anchor.frame)
-            .or_else(|| cursor_in_look(look, self.cursor_cell()));
+            .or_else(|| cursor_in_look(look, self.cursor_cell()).filter(|_| !is_pane_read));
         read.text = read.text.map(|text| ScreenText {
             caret: text.caret.or(cursor),
             ..screen::in_field_pane(text, cursor)
@@ -438,12 +499,12 @@ impl Engine {
     }
 
     /// Whether the session needs a look at the cursor: its field shows its text only on the
-    /// screen, no read of the screen runs, and the user typed far enough since the newest look
-    /// ([`CursorLooks::chars_between_looks`]).
+    /// screen, or is a window that can hold a terminal, no read of the screen runs, and the user
+    /// typed far enough since the newest look ([`CursorLooks::chars_between_looks`]).
     pub(crate) fn is_cursor_look_due(&self) -> bool {
         !self.screen_reads.is_reading()
             && self.session.as_ref().is_some_and(|session| {
-                session.field.text == FieldTextAccess::OnlyOnScreen
+                (session.field.text == FieldTextAccess::OnlyOnScreen || session.field.is_unproven_window())
                     && session.cursor_looks.is_due(session.typed_text())
             })
     }
@@ -454,7 +515,10 @@ impl Engine {
             return None;
         }
         let read = self.screen_reads.next_id();
-        self.session.as_mut()?.cursor_looks.running = Some(read);
+        let session = self.session.as_mut()?;
+        let typed_chars = session.typed_text().chars().count();
+        session.cursor_looks.note_start(typed_chars);
+        session.cursor_looks.running = Some(read);
         Some(read)
     }
 }

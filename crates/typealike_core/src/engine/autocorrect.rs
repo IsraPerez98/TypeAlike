@@ -11,20 +11,20 @@ use super::{Engine, read_surroundings};
 const MAX_CHANGED_CHARS: usize = 2;
 
 impl Engine {
-    /// Reads the field of `desktop`. A session whose field held no text takes the field when it
-    /// shows text in the same app. Else the session takes the text before the caret when it shows
-    /// the text that the user typed since the last read, or that text with words that the app
-    /// changed after the user finished them. The session ends when the field shows only the newest
-    /// keys, because these keys went to another field. When the read changes the text before the
-    /// caret of a suggestion that runs or shows, and the user pressed no key after its request,
-    /// the suggestion is due again ([`suggest_when_due`](Self::suggest_when_due)). Returns whether
-    /// the session took the field.
+    /// Reads the field of `desktop`. A session whose field held no text, or in a terminal that the
+    /// app draws in its window, takes the field when it shows text in the same app. Else the
+    /// session takes the text before the caret when it shows the text that the user typed since the
+    /// last read, or that text with words that the app changed after the user finished them. The
+    /// session ends when the field shows only the newest keys, because these keys went to another
+    /// field. When the read changes the text before the caret of a suggestion that runs or shows,
+    /// and the user pressed no key after its request, the suggestion is due again
+    /// ([`suggest_when_due`](Self::suggest_when_due)). Returns whether the session took the field.
     pub(crate) fn follow_field(&mut self, desktop: &dyn Desktop) -> bool {
         let Some(session) = self.session.as_mut() else {
             return false;
         };
         let text_before = session.text_before.clone();
-        let has_taken_field = if session.field.holds_text() {
+        let has_taken_field = if session.field.holds_text() && !session.field.is_drawn_terminal() {
             self.follow_text_field(desktop);
             false
         } else {

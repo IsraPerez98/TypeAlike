@@ -351,6 +351,7 @@ impl FocusTracker {
             has_unreadable_text: shows_text_only_on_screen
                 || element.as_deref().is_some_and(has_unreadable_text),
             shows_text_only_on_screen,
+            is_window_without_field: false,
         };
         #[cfg(feature = "suggestion-log")]
         crate::suggestion_log::field(element.as_deref(), &surroundings, shows_text_only_on_screen);

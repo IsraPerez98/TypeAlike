@@ -219,6 +219,7 @@ impl Case {
                 is_search_field: false,
                 has_unreadable_text: self.has_unreadable_text || self.shows_text_only_on_screen,
                 shows_text_only_on_screen: self.shows_text_only_on_screen,
+                is_window_without_field: false,
             },
             clipboard: self.clipboard.clone(),
             now: self.now.map(Timestamp),

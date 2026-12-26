@@ -135,8 +135,8 @@ impl AppScreens {
 impl Engine {
     /// Keeps the lines of the newest screen read near the focused field of `desktop`, for a session
     /// in another app. It keeps none from an app that gives no screen to other apps
-    /// ([`Engine::gives_previous_screen`]), from a field that gets no suggestions or from a private
-    /// window.
+    /// ([`Engine::gives_previous_screen`]), from a field that gets no suggestions, from a private
+    /// window or from a terminal that the app draws in its window.
     pub(super) fn keep_app_screen(&mut self, desktop: &dyn Desktop) {
         let (Some(text), Some(read_at)) = (self.screen_reads.text(), desktop.now()) else {
             return;
@@ -146,6 +146,7 @@ impl Engine {
             return;
         };
         let is_hidden_place = desktop.field() == Field::Excluded
+            || surroundings.is_window_without_field
             || place::is_excluded_field(&surroundings)
             || private_window::is_private_window(&surroundings);
         if is_hidden_place || !self.gives_previous_screen(&app_id) {

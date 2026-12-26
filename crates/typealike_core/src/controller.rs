@@ -431,7 +431,10 @@ impl Controller {
             shell.record_passed_tab(ghost_at_key);
         }
         self.render_badge_after_caret_settles(shell);
-        let read = self.app.start_session_screen_read(&*shell);
+        let read = self
+            .app
+            .start_session_screen_read(&*shell)
+            .or_else(|| self.app.start_terminal_search(&*shell));
         self.do_settled_work(read, shell);
         disposition
     }
@@ -1648,9 +1651,17 @@ impl Controller {
     }
 
     /// Shows the shown ghost text again at the anchor of the mirror when `is_anchor_moved`. A ghost
-    /// text that waits for the caret shows there when the caret settles.
+    /// text that waits for the caret shows there when the caret settles. The first anchor in a
+    /// terminal that the app draws in its window also shows the ghost text that had no place, and
+    /// starts the read of its text.
     fn render_at_moved_anchor(&mut self, is_anchor_moved: bool, shell: &mut dyn Shell) {
-        if is_anchor_moved && shell.is_ghost_shown() && !self.caret_wait.is_timer_pending() {
+        if !is_anchor_moved {
+            return;
+        }
+        let read = self.app.read_drawn_terminal(&*shell);
+        self.do_settled_work(read, shell);
+        let has_place = shell.is_ghost_shown() || self.app.is_in_drawn_terminal();
+        if has_place && !self.caret_wait.is_timer_pending() {
             self.render_waiting_ghost(shell);
         }
     }

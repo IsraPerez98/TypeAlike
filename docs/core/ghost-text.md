@@ -120,6 +120,19 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
 - The typed word has the primary text color and a semibold font.
 - The ghost text has a lighter color with a contrast of at least 4.5:1.
 
+### Terminal that an app draws in its window
+
+- Some apps draw a terminal in a window without a field, as RSCode does (`Surroundings::is_window_without_field`, `engine/drawn_terminal.rs`). The platform cannot tell such a window from a list of files or a remote desktop. Thus the mirror needs a proof: a block cursor that moved with the typed characters.
+- The proof compares each look with the last 4 looks of the session (`DrawnCursor::cursor_in`). It needs exactly one new block, and an earlier look must have a block that is gone now. The two blocks have the same size and the same row, and the new block is as many cells to the right as the user typed characters.
+  - A look starts at a key that the app did not handle yet. Thus the block can be one cell behind the typed characters, or ahead by the keys that came before the answer.
+  - One block alone is no proof, and its size does not become the cell of the app. An icon of the title bar can have the shape of a cell.
+  - A look that misses the cursor does not end the proof, because the next look still finds the earlier block.
+- The looks start at the typed keys, without a ghost text on the screen: one at each of the first 4 characters (`MAX_PROOF_LOOKS`). When these looks give no proof, the session looks no more, because the window can be a game or a canvas. After the proof, one look comes after each 20 characters, as in a terminal app. A look is a capture of the window without OCR. It needs an OCR that is ready and an app whose screen text is on.
+- Before the proof, no ghost text shows, and the prompt has no text of the window. The model answers as before, so the ghost text shows at the cursor as soon as a look proves it. With slow typing, this is at the second or third character.
+- After the proof, the field counts as a field that shows its text only on the screen (`Engine::as_session_sees`). The cursor needs the size of the proven cell, or a new move. A look without it keeps the last cursor. The mirror never uses the bottom edge of the window.
+- The proof counts only for its session. Enter, a click, a shortcut and Tab end the session, so the list of commands that a shortcut opens over the terminal gets no ghost text. Neither does a password prompt, whose cursor does not move.
+- Escape also ends a session without a proof, because the keys before it can belong to a list that Escape closes.
+
 ### Placement
 
 - When text follows the caret on its line, the ghost text goes below the caret (`GhostPlacement::BelowCaret`), because at the caret it would cover that text.

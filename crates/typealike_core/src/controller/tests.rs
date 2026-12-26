@@ -7,6 +7,7 @@ mod badge_place;
 mod browsing;
 mod caret;
 mod caret_look;
+mod drawn_terminal;
 mod energy_saving;
 mod field_pause;
 mod field_room;

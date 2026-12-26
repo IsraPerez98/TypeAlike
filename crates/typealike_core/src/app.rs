@@ -22,7 +22,7 @@ use settled_reads::SettledReads;
 use crate::desktop::{
     AfterCaret, AppWindow, Desktop, EnergySaver, Field, FullScreenActivity, GameActivity, GpuMemory,
     LinesBelow, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenRead, ScreenReadId, ScreenRect,
-    ScreenSource, TreeRead,
+    ScreenSource, Surroundings, TreeRead,
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{
@@ -721,7 +721,7 @@ impl App {
     pub fn on_screen_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> Option<SettledWork> {
         let is_active = self.is_screen_read_active(desktop);
         let ocr = (self.is_ocr_due(&read, desktop) && self.ocr_warm_up.allows_reads()).then(|| OcrRead {
-            area: screen::read_area(&desktop.surroundings()),
+            area: self.read_area(&self.engine.as_session_sees(desktop.surroundings())),
         });
         if let Some(ocr) = ocr
             && let Some(ocr_read) = self.engine.start_ocr_after(read.id, read.text.clone(), ocr)
@@ -841,10 +841,10 @@ impl App {
     fn is_ocr_due(&self, read: &ScreenRead, desktop: &dyn Desktop) -> bool {
         self.is_screen_read_active(desktop)
             && desktop.ocr_availability() == OcrAvailability::Ready
-            && !read
-                .text
-                .as_ref()
-                .is_some_and(|text| screen::has_enough_words(text, &desktop.surroundings()))
+            && !read.text.as_ref().is_some_and(|text| {
+                let surroundings = self.engine.as_session_sees(desktop.surroundings());
+                screen::has_enough_words(text, &surroundings)
+            })
     }
 
     /// Handles a scroll, which moves the text on the screen: the session reads the screen again at
@@ -895,8 +895,8 @@ impl App {
     /// text only on the screen, as a terminal, so that field reads with the OCR at once when the
     /// OCR can read now: with no warm-up, or after its warm-up.
     fn screen_source(&self, desktop: &dyn Desktop) -> ScreenSource {
-        let surroundings = desktop.surroundings();
-        let area = screen::read_area(&surroundings);
+        let surroundings = self.engine.as_session_sees(desktop.surroundings());
+        let area = self.read_area(&surroundings);
         let is_ocr_first = surroundings.shows_text_only_on_screen
             && self.reads_ocr_at_once(desktop)
             && self.is_screen_read_active(desktop);
@@ -905,6 +905,14 @@ impl App {
         } else {
             ScreenSource::Accessibility(TreeRead { area })
         }
+    }
+
+    /// The area of a new read of the screen in the field of `surroundings`: the pane around the
+    /// cursor in a terminal that the app draws in its window, else [`screen::read_area`].
+    fn read_area(&self, surroundings: &Surroundings) -> ReadArea {
+        self.engine
+            .drawn_terminal_cursor()
+            .map_or_else(|| screen::read_area(surroundings), ReadArea::PaneAround)
     }
 
     /// Whether `desktop` can read the screen with OCR now, and without a wait for the load of its
@@ -961,7 +969,7 @@ impl App {
     }
 
     fn reads_screen_in(&self, desktop: &dyn Desktop) -> bool {
-        let surroundings = desktop.surroundings();
+        let surroundings = self.engine.as_session_sees(desktop.surroundings());
         surroundings.holds_text()
             && !place::is_excluded_field(&surroundings)
             && surroundings
@@ -1106,17 +1114,23 @@ impl App {
     /// the field.
     #[must_use]
     pub fn mirror_anchor(&self, field: Option<ScreenRect>) -> Option<MirrorAnchor> {
-        self.engine.mirror_anchor(field?)
+        self.engine.mirror_anchor(field)
     }
 
     /// Starts a look at the block cursor of the field of the session, a capture of its pixels
     /// without OCR, when its field shows its text only on the screen, `desktop` can capture it,
     /// and the user typed far enough since the newest look: the next key while no look of the
-    /// session found the cursor, else enough keys to wrap the typed line. The session looks again
-    /// only after the look of its read of the screen, which the screen text setting of its app
-    /// allows. Give the answer to [`App::on_cursor_look`].
+    /// session found the cursor, else enough keys to wrap the typed line. The screen text setting
+    /// of its app must allow it. Give the answer to [`App::on_cursor_look`].
     pub fn start_cursor_look(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
-        if !self.engine.is_cursor_look_due() || desktop.ocr_availability() != OcrAvailability::Ready {
+        let is_allowed = self
+            .engine
+            .session_app()
+            .is_some_and(|app| self.screen_text.allows(&app.app_id));
+        if !is_allowed
+            || !self.engine.is_cursor_look_due()
+            || desktop.ocr_availability() != OcrAvailability::Ready
+        {
             return None;
         }
         self.engine
@@ -1125,6 +1139,34 @@ impl App {
                 read,
                 source: ScreenSource::Cursor,
             })
+    }
+
+    /// Starts a look at the pixels of the window of the session at a key, when no text field has the
+    /// focus in that window and no look found a terminal in it yet. Only the first keys of a
+    /// session start one.
+    pub fn start_terminal_search(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        if !self.engine.is_in_unproven_window() {
+            return None;
+        }
+        self.start_cursor_look(desktop)
+    }
+
+    /// Whether the session is in a terminal that the app draws in its window without a field. No
+    /// ghost text shows there before a look finds the cursor.
+    #[must_use]
+    pub fn is_in_drawn_terminal(&self) -> bool {
+        self.engine.drawn_terminal_cursor().is_some()
+    }
+
+    /// Starts the read of the pane of the terminal that a look found in the window of the session,
+    /// unless the session has its screen text or waits for it. The other apps get no text of that
+    /// window from then on, until the focus leaves the app and comes back.
+    pub fn read_drawn_terminal(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        if !self.is_in_drawn_terminal() {
+            return None;
+        }
+        self.engine.hide_drawn_terminal_from_other_apps(desktop);
+        self.start_session_screen_read(desktop)
     }
 
     /// Whether `read` is the look at the cursor that runs, which has no text for the prompt.

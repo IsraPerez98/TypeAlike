@@ -2,6 +2,7 @@
 
 mod autocorrect;
 mod cursor_anchor;
+mod drawn_terminal;
 mod earlier_writing;
 mod ended_session;
 mod new_line;
@@ -243,6 +244,8 @@ impl Engine {
             }
             Key::Tab if !is_after_dead_key && desktop.is_ghost_shown() => self.accept(desktop),
             Key::Escape if !is_after_dead_key && desktop.is_ghost_shown() => self.pause_field(),
+            // The keys before Escape can belong to a list over the window, which Escape closes.
+            Key::Escape if self.is_in_unproven_window() => self.reset(),
             Key::Escape => self.reject(),
             Key::Dead => self.offer.reaction(),
             Key::Enter => self.wait_for_new_line(desktop, press),
