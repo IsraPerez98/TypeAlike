@@ -315,8 +315,9 @@ impl Engine {
         };
         session.reply_to = reply_to;
         let is_changed = preface != session.preface;
-        let waits =
-            is_changed && self.input_pace == InputPace::Typing && !preface.has_news_since(&session.preface);
+        let waits = is_changed
+            && self.input_pace == InputPace::Typing
+            && !preface.has_news_since(&session.preface, &session.text_before);
         if waits {
             session.newest_preface = NewestPreface::WaitsForSettle;
             return false;

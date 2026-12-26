@@ -8,8 +8,11 @@ Each case gives the screen of the focus (focus_screen) and the screen of the rea
 (screen). The writer then types a full reply. Run it with --timed-typing on, --name "Sara Novak",
 --word-choice medium, --length long and --sentence-stop off. The groups: status (only a count or the
 status of the contact changes), message (a long message arrives, and the reply needs it), short (a
-short message arrives, and the reply answers it) and agent (the footer of a terminal with a coding
-agent changes).
+short message arrives, and the reply answers it), agent (the footer of a terminal with a coding
+agent changes), lost (the last line above the field goes away: a chat read misses the newest message,
+or a terminal read finds no block cursor, so it does not know the row of the caret), back (a terminal
+read finds the block cursor that the read at the focus missed) and output (the agent writes a new
+short last line, and both reads find the cursor).
 
 The chats and their layout come from conversation_gen.py.
 """
@@ -107,6 +110,40 @@ AGENTS = [
 ]
 
 
+MORE_AGENTS = [
+    ("export", [
+        "> the csv export of the invoices breaks the accents, can you find out why",
+        "Read lib/export/invoices.py (96 lines)",
+        "Read tests/test_export.py (54 lines)",
+        "The export writes the file as latin-1, but the names of the customers are in utf-8.",
+        "The old accounting program could read only latin-1. The new one reads both.",
+        "Update lib/export/invoices.py (+3 -3)",
+        "Run pytest tests/test_export.py",
+        "12 passed",
+        "Do you want me to add a test with an accent in the name?",
+    ], "yes, add a test with an accent in the name and one with the euro sign"),
+    ("cache", [
+        "> la portada tarda mucho la primera vez, ¿qué pasa?",
+        "Read app/home/feed.ts (180 lines)",
+        "Read app/home/cache.ts (72 lines)",
+        "La portada pide las noticias, el clima y las fotos una después de la otra.",
+        "Cada pedido espera al anterior, y el clima tarda 900 ms.",
+        "Update app/home/feed.ts (+14 -21)",
+        "Ahora los tres pedidos salen al mismo tiempo, y la portada tarda 950 ms.",
+        "¿Guardo también el clima en la memoria por diez minutos?",
+    ], "sí, guarda el clima en la memoria por diez minutos y mide la portada de nuevo"),
+]
+
+NEW_OUTPUT = {
+    "checkout": "Lint: 2 warnings",
+    "migration": "Backup finished",
+    "export": "1 file changed",
+    "cache": "Listo en 4 s",
+}
+
+BLOCK_CURSOR = [266, 798, 275, 820]
+
+
 def chat_cases(chat):
     name, app_key, title, focus_lines, top_lines, field_name, messages, long_turn, short_turn = chat
 
@@ -125,27 +162,53 @@ def chat_cases(chat):
     ]
 
 
-def agent_screen(rows, footer):
+def lost_chat_case(chat):
+    name, app_key, title, _, top_lines, field_name, messages, _, (message, reply) = chat
+    first_word, rest = reply.split(" ", 1)
+    seen = conversation.chat_screen(app_key, messages + [message], top_lines, "")
+    text = message[2]
+    shown = {**seen, "lines": [line for line in seen["lines"] if not line["text"].startswith(text)]}
+    record = conversation.case_record(f"lost-{name}", app_key, title, f"{first_word} ", rest, shown, [], field_name=field_name, writer=conversation.STORE_NAME)
+    record["focus_screen"] = seen
+    return record
+
+
+def agent_screen(rows, footer, has_cursor=False):
     texts = [("shop-api, agent 1", 10)] + [(row, 60 + 22 * index) for index, row in enumerate(rows)]
     lines = [{"text": text, "frame": [240, top, 240 + 8 * len(text), top + 18]} for text, top in texts]
     lines += [{"text": "❯", "frame": [240, 800, 260, 818]}, {"text": footer, "frame": [240, 875, 240 + 8 * len(footer), 893]}]
-    return {"field": [0, 0, 1500, 900], "caret": None, "lines": lines}
+    screen = {"field": [0, 0, 1500, 900], "caret": None, "lines": lines}
+    return {**screen, "cursor": [BLOCK_CURSOR]} if has_cursor else screen
 
 
-def agent_case(agent):
+def agent_case(agent, group="agent", focus_screen=None, screen=None):
     name, rows, prompt = agent
     first_word, rest = prompt.split(" ", 1)
     return {
-        "id": f"agent-{name}", "app": "Herdr", "app_id": "dev.herdr.app", "window_title": "shop-api", "domain": None,
+        "id": f"{group}-{name}", "app": "Herdr", "app_id": "dev.herdr.app", "window_title": "shop-api", "domain": None,
         "before": f"{first_word} ", "after": "", "clipboard": None,
-        "screen": agent_screen(rows, "local • 3 agents running • branch main"),
-        "focus_screen": agent_screen(rows, "local • 2 agents running • branch main"),
+        "screen": screen or agent_screen(rows, "local • 3 agents running • branch main"),
+        "focus_screen": focus_screen or agent_screen(rows, "local • 2 agents running • branch main"),
         "has_unreadable_text": True, "shows_text_only_on_screen": True, "writer": conversation.STORE_NAME, "now": conversation.NOW, "history": [], "next": rest,
     }
 
 
+def cursor_cases(agent):
+    name, rows, _ = agent
+    footer = "local • 2 agents running • branch main"
+    with_cursor, without_cursor = agent_screen(rows, footer, has_cursor=True), agent_screen(rows, footer)
+    with_output = agent_screen([*rows, NEW_OUTPUT[name]], footer, has_cursor=True)
+    return [
+        agent_case(agent, "lost", focus_screen=with_cursor, screen=without_cursor),
+        agent_case(agent, "back", focus_screen=without_cursor, screen=with_cursor),
+        agent_case(agent, "output", focus_screen=with_cursor, screen=with_output),
+    ]
+
+
 def built_cases():
-    return [case for chat in CHATS for case in chat_cases(chat)] + [agent_case(agent) for agent in AGENTS]
+    cases = [case for chat in CHATS for case in chat_cases(chat)] + [agent_case(agent) for agent in AGENTS]
+    cases += [lost_chat_case(chat) for chat in CHATS]
+    return cases + [case for agent in AGENTS + MORE_AGENTS for case in cursor_cases(agent)]
 
 
 def words_of(screen):
@@ -173,7 +236,7 @@ def check():
         groups.setdefault(group, []).append(tokens)
         if (tokens <= SMALL_CHANGE_TOKENS) != (group != "message"):
             problems.append(f"{case['id']}: {tokens} new tokens")
-        if group != "agent" and case["focus_screen"] == case["screen"]:
+        if case["focus_screen"] == case["screen"]:
             problems.append(f"{case['id']}: the screen does not change")
     for group, tokens in groups.items():
         print(f"{group:8} {len(tokens):3} cases, new tokens {sorted(tokens)}")

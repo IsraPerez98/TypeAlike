@@ -220,6 +220,8 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - `cases/scrolled_gen.py` rewrites set, `--check` makes sure of reads per group.
 - `cases/screen_change.jsonl`: made-up chats + terminals where screen changes between focus and first key. Case field `focus_screen` holds screen of focus, `screen` holds read at first key.
   - Groups: `status` (only count or contact status changes), `message` (long message arrives, reply needs it), `short` (short message arrives), `agent` (terminal footer changes).
+  - Groups for last line above field: `lost` (first-key read misses newest chat message or terminal cursor), `back` (terminal cursor found again), `output` (new short last line in terminal).
+  - For which prompt session keeps, without timed typing: compare `--prompts` of both builds with `--session-start first-key`.
   - Run with `--timed-typing on --name "Sara Novak" --length long --sentence-stop off --word-choice medium` for change to when session takes new prompt. Run each build twice, second run shows noise. Compare groups from `--save`, not total.
   - `cases/screen_change_gen.py` rewrites set, `--check` makes sure of new words per group.
 - `cases/message_times.jsonl`: Telegram + WhatsApp chats of `conversation.jsonl` + `scrolled.jsonl`, where text recognition joins message time to end of its last line ("see you there 9:57"), as macOS does when small gap divides them.

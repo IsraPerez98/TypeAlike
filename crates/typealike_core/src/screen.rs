@@ -760,7 +760,7 @@ fn plain_text(line: &str) -> String {
 }
 
 /// Returns `line` without the signs at its start, such as the prompt mark of a terminal ("❯ ").
-fn without_prompt_mark(line: &str) -> &str {
+pub(crate) fn without_prompt_mark(line: &str) -> &str {
     line.trim_start_matches(|character: char| !character.is_alphanumeric())
 }
 

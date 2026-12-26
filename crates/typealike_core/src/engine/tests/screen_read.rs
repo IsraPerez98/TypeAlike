@@ -1002,6 +1002,34 @@ fn shell_after_cd_and_back() -> ScreenText {
     }
 }
 
+/// Returns `screen` with the caret on the row of its input line.
+fn with_caret(screen: ScreenText) -> ScreenText {
+    let input_line = screen.lines.last().expect("the screen has an input line").frame;
+    ScreenText {
+        caret: Some(ScreenRect {
+            left: input_line.right + 9,
+            right: input_line.right + 18,
+            ..input_line
+        }),
+        ..screen
+    }
+}
+
+#[test]
+fn read_that_loses_or_finds_the_row_of_the_caret_keeps_the_prompt_while_the_user_types() {
+    let reads = [
+        (with_caret(shell_after_ls()), shell_after_ls()),
+        (shell_after_ls(), with_caret(shell_after_ls())),
+    ];
+
+    let keeps = reads.map(|(first, second)| {
+        let (before, after) = prompts_around_a_read(&terminal(), first, second);
+        after == format!("{before}u")
+    });
+
+    assert_eq!(keeps, [true, true]);
+}
+
 #[test]
 fn short_command_after_the_prompt_mark_of_a_terminal_stays_in_the_prompt() {
     let prompt = prompt_after_one_read(&terminal(), shell_after_cd_and_back(), "cd src/ho");

@@ -206,6 +206,8 @@ pub(crate) struct Preface {
     pub(crate) previous_screen: Option<PreviousScreen>,
     /// The last line above the field that the preface shows on its own.
     last_line_above: Option<String>,
+    /// The lines above and below the field that the preface shows.
+    screen_lines: Vec<String>,
     /// The words of the parts of the preface without the earlier texts, in lowercase.
     words_outside_examples: HashSet<String>,
 }
@@ -223,16 +225,43 @@ impl Preface {
             .find_map(|line| line.strip_prefix(NAME_LINE_START)?.strip_suffix('.'))
     }
 
-    /// Whether the preface tells the model more than `older` does: another last line above the
-    /// field, as after a new message, or more than [`FEW_NEW_TOKENS`] of new words. The words of
-    /// the earlier texts do not count.
-    pub(crate) fn has_news_since(&self, older: &Self) -> bool {
+    /// Whether the preface tells the model more than `older` does, where the user typed `typed`
+    /// before the caret: a new last line above the field ([`Self::has_new_last_line_since`]), or
+    /// more than [`FEW_NEW_TOKENS`] of new words. The words of the earlier texts do not count.
+    pub(crate) fn has_news_since(&self, older: &Self, typed: &str) -> bool {
         let new_tokens = self
             .words_outside_examples
             .difference(&older.words_outside_examples)
             .map(|word| estimated_tokens(word).0)
             .sum::<u32>();
-        self.last_line_above != older.last_line_above || new_tokens > FEW_NEW_TOKENS.0
+        self.has_new_last_line_since(older, typed) || new_tokens > FEW_NEW_TOKENS.0
+    }
+
+    /// Whether the last line above the field is new, as after a new message: it is not the last line
+    /// of `older`, and `older` shows its text fewer times. Thus a last line that goes away or comes
+    /// back is not new, but a new message with the text of an older message is. A line is also new
+    /// when `older` has the typed line of a terminal in its place.
+    fn has_new_last_line_since(&self, older: &Self, typed: &str) -> bool {
+        self.last_line_above.as_ref().is_some_and(|line| {
+            older.last_line_above.as_ref() != Some(line)
+                && (self.times_on_screen(line) > older.times_on_screen(line)
+                    || older.shows_as_last_line(typed))
+        })
+    }
+
+    /// Whether the last line above the field is a part of `typed`, without its prompt mark.
+    fn shows_as_last_line(&self, typed: &str) -> bool {
+        self.last_line_above
+            .as_ref()
+            .is_some_and(|line| one_line(typed).contains(screen::without_prompt_mark(line)))
+    }
+
+    /// The number of the lines of the screen part that hold the text of `line`.
+    fn times_on_screen(&self, line: &str) -> usize {
+        self.screen_lines
+            .iter()
+            .filter(|shown| shown.as_str() == line)
+            .count()
     }
 }
 
@@ -415,6 +444,13 @@ fn after_caret_tokens(surroundings: &Surroundings) -> TokenCount {
 fn preface_of(parts: PrefaceParts<'_>) -> Preface {
     let words_outside_examples = parts.words_outside_examples();
     let last_line_above = parts.last_line_above.clone();
+    let screen_lines = parts
+        .above
+        .iter()
+        .map(String::as_str)
+        .chain(parts.below.lines())
+        .map(str::to_owned)
+        .collect();
     let quoted = |label: &str, text: &str| (format!("{label} "), format!("“{text}”"));
     // A closing quote of the screen text before the heading makes the model close the typed text.
     let under = |label: &str, text: &str| (label.to_owned(), format!("\n{text}"));
@@ -477,6 +513,7 @@ fn preface_of(parts: PrefaceParts<'_>) -> Preface {
         field_name: parts.field_name,
         previous_screen: None,
         last_line_above,
+        screen_lines,
         words_outside_examples,
     }
 }

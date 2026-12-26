@@ -675,9 +675,109 @@ fn other_examples_are_no_news_and_other_words_around_the_field_are() {
         preface_with("The invoice of the lodge arrives on Friday.", "Lake trip"),
         preface_with("See you soon!", "Invoice of the lodge near the mountains"),
     ]
-    .map(|newer| newer.has_news_since(&older));
+    .map(|newer| newer.has_news_since(&older, ""));
 
     assert_eq!(has_news, [false, true]);
+}
+
+/// Whether a read of a terminal tells the row of the caret below its lines.
+#[derive(Clone, Copy)]
+enum CaretRow {
+    Known,
+    Unknown,
+}
+
+/// Returns the preface in a terminal whose screen shows `lines` from top to bottom.
+fn terminal_preface(lines: &[&str], caret_row: CaretRow) -> Preface {
+    let (surroundings, screen_of_terminal) = terminal();
+    let rows = (0..)
+        .zip(lines)
+        .map(|(row, &text)| (text, 300 + 20 * row))
+        .collect::<Vec<_>>();
+    let screen = ScreenText {
+        lines: screen(&rows).lines,
+        caret: match caret_row {
+            CaretRow::Known => Some(ScreenRect {
+                left: 20,
+                top: 700,
+                right: 30,
+                bottom: 720,
+            }),
+            CaretRow::Unknown => None,
+        },
+        ..screen_of_terminal
+    };
+    let writer = Writer::default();
+    preface_with_screen_lines(&writer, &surroundings, None, Some(screen_part(&screen)), None).0
+}
+
+#[test]
+fn last_line_above_the_field_is_news_only_when_the_older_preface_did_not_show_it() {
+    const BUILD: &str = "Build finished";
+    const QUESTION: &str = "Run the tests?";
+    const ANSWER: &str = "Yes please";
+    let known = |lines: &[&str]| terminal_preface(lines, CaretRow::Known);
+    let unknown = |lines: &[&str]| terminal_preface(lines, CaretRow::Unknown);
+    let changes = [
+        (
+            "the last line goes away",
+            known(&[BUILD, QUESTION]),
+            unknown(&[BUILD, QUESTION]),
+        ),
+        (
+            "the last line comes back",
+            unknown(&[BUILD, QUESTION]),
+            known(&[BUILD, QUESTION]),
+        ),
+        (
+            "a new line comes",
+            known(&[BUILD, QUESTION]),
+            known(&[BUILD, QUESTION, ANSWER]),
+        ),
+        (
+            "a new line comes while the row of the caret comes back",
+            unknown(&[BUILD, QUESTION]),
+            known(&[BUILD, QUESTION, ANSWER]),
+        ),
+        (
+            "the new line goes away",
+            known(&[BUILD, QUESTION, ANSWER]),
+            known(&[BUILD, QUESTION]),
+        ),
+        (
+            "a new line repeats the text of an older line",
+            known(&[ANSWER, QUESTION]),
+            known(&[ANSWER, QUESTION, ANSWER]),
+        ),
+        ("the first line comes", known(&[]), known(&[ANSWER])),
+    ];
+
+    let news = changes
+        .each_ref()
+        .map(|(name, older, newer)| (*name, newer.has_news_since(older, "")));
+
+    assert_eq!(
+        news,
+        [
+            ("the last line goes away", false),
+            ("the last line comes back", false),
+            ("a new line comes", true),
+            ("a new line comes while the row of the caret comes back", true),
+            ("the new line goes away", false),
+            ("a new line repeats the text of an older line", true),
+            ("the first line comes", true),
+        ]
+    );
+}
+
+#[test]
+fn line_above_the_typed_line_is_news_when_the_older_preface_took_the_typed_line_for_the_last_line() {
+    let older = terminal_preface(&["Run the tests?", "❯ yes, only the"], CaretRow::Known);
+    let newer = terminal_preface(&["Run the tests?"], CaretRow::Known);
+
+    let news = ["yes, only the new", "run all"].map(|typed| newer.has_news_since(&older, typed));
+
+    assert_eq!(news, [true, false]);
 }
 
 #[test]
