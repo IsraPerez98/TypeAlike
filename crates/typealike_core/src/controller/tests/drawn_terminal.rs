@@ -4,13 +4,15 @@
 use super::harness::{Call, Harness, completed};
 use crate::controller::{CaretLook, CaretRead, Delivery, FocusChange};
 use crate::desktop::{
-    Confidence, CursorLook, FieldText, OcrAvailability, OcrRead, OcrStart, ReadArea, ScreenLine, ScreenRead,
-    ScreenReadId, ScreenRect, ScreenSource, ScreenText, Surroundings, Timestamp,
+    Confidence, CursorLook, EnergySaver, Field, FieldText, FullScreenActivity, GameActivity, OcrAvailability,
+    OcrRead, OcrStart, ReadArea, ScreenLine, ScreenRead, ScreenReadId, ScreenRect, ScreenSource, ScreenText,
+    Surroundings, Timestamp,
 };
 use crate::engine::{MirrorAnchor, MirrorAnchorKind};
 use crate::inference::InferenceRequest;
 use crate::key::Key;
-use crate::settings::{ScreenTextAccess, ScreenTextSettings, Settings};
+use crate::settings::{ScreenTextAccess, ScreenTextSettings, Settings, SuggestionPlaces};
+use crate::test_support::suggestion_app;
 
 const WINDOW: ScreenRect = rect(200, 80, 1224, 848);
 const PANE: ScreenRect = rect(509, 601, 1219, 815);
@@ -262,7 +264,7 @@ fn session_in_a_window_without_a_terminal_gets_four_looks() {
 }
 
 #[test]
-fn window_gets_no_look_when_the_app_or_the_platform_allows_no_capture() {
+fn window_gets_no_look_when_the_settings_or_the_platform_allow_none() {
     let mut without_screen_text = harness_with(Settings {
         screen_text: ScreenTextSettings {
             access: ScreenTextAccess::Denied,
@@ -270,13 +272,44 @@ fn window_gets_no_look_when_the_app_or_the_platform_allows_no_capture() {
         },
         ..Settings::default()
     });
+    let mut without_suggestions = harness_with(Settings {
+        suggestion_places: SuggestionPlaces {
+            apps: vec![suggestion_app(APP, "Codepad", false)],
+            ..SuggestionPlaces::default()
+        },
+        ..Settings::default()
+    });
     let mut without_permission = harness();
     without_permission.shell.ocr = OcrAvailability::NotPermitted;
 
-    let looks = [&mut without_screen_text, &mut without_permission]
-        .map(|harness| type_and_look(harness, 'D', &[ICON, cursor_after(0)]));
+    let looks = [
+        &mut without_screen_text,
+        &mut without_suggestions,
+        &mut without_permission,
+    ]
+    .map(|harness| type_and_look(harness, 'D', &[ICON, cursor_after(0)]));
 
-    assert_eq!(looks, [false; 2]);
+    assert_eq!(looks, [false; 3]);
+}
+
+#[test]
+fn window_gets_no_look_where_no_suggestion_shows() {
+    let changes: [fn(&mut Harness); 6] = [
+        |harness| harness.toggle_pause(),
+        |harness| harness.change_energy_saver(EnergySaver::On),
+        |harness| harness.change_game(GameActivity::InFront),
+        |harness| harness.change_full_screen(FullScreenActivity::InFront),
+        |harness| harness.shell.field = Field::Excluded,
+        |harness| harness.shell.surroundings.is_search_field = true,
+    ];
+
+    let looks = changes.map(|change| {
+        let mut harness = harness();
+        change(&mut harness);
+        type_and_look(&mut harness, 'D', &[ICON, cursor_after(0)])
+    });
+
+    assert_eq!(looks, [false; 6]);
 }
 
 #[test]
@@ -383,22 +416,38 @@ fn move_to_another_app(harness: &mut Harness) {
     harness.shell.focus_change = FocusChange::Unchanged;
 }
 
+/// Whether the first key in another app reads the window of the drawn terminal, and whether its
+/// prompt holds the text of that terminal.
+fn text_for_another_app(harness: &mut Harness) -> (bool, bool) {
+    harness.take_calls();
+    move_to_another_app(harness);
+    harness.press(Key::Char('H'));
+    let reads_the_window = harness
+        .take_calls()
+        .iter()
+        .any(|call| matches!(call, Call::ReadAppWindow(..)));
+    (reads_the_window, last_prompt(harness).contains(TERMINAL_LINE))
+}
+
 #[test]
 fn drawn_terminal_gives_no_text_to_another_app() {
     let mut harness = harness();
     let (read, _) = text_read_after_the_proof(&mut harness);
     answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
-    harness.take_calls();
+    harness.settle_input();
 
-    move_to_another_app(&mut harness);
-    harness.press(Key::Char('H'));
+    assert_eq!(text_for_another_app(&mut harness), (false, false));
+}
 
-    let reads_the_window = harness
-        .take_calls()
-        .iter()
-        .any(|call| matches!(call, Call::ReadAppWindow(..)));
-    let prompt = last_prompt(&harness);
-    assert_eq!((reads_the_window, prompt.contains(TERMINAL_LINE)), (false, false));
+#[test]
+fn drawn_terminal_gives_no_text_to_another_app_when_its_window_is_unknown_at_the_answer() {
+    let mut harness = harness();
+    let (read, _) = text_read_after_the_proof(&mut harness);
+    harness.shell.surroundings.is_window_without_field = false;
+
+    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
+
+    assert_eq!(text_for_another_app(&mut harness), (false, false));
 }
 
 #[test]

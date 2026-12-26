@@ -302,7 +302,7 @@ impl CursorLooks {
     /// user typed [`CursorLooks::chars_between_looks`] since the newest look. The first look of a
     /// field that shows its text only on the screen comes with its read of the screen, and a window
     /// without a field has no such read. That window gets no look after [`MAX_PROOF_LOOKS`] looks
-    /// without a cursor, because it can be a game or a canvas, where the user types for hours.
+    /// without a cursor, because it can be a game or a list of files, which never gets a cursor.
     fn is_due(&self, typed: &str) -> bool {
         let is_typed_far_enough = self.typed_at_look.map_or(self.drawn.is_some(), |spot| {
             spot.chars_to(TypedSpot::of(typed)) >= self.chars_between_looks()
@@ -499,12 +499,15 @@ impl Engine {
     }
 
     /// Whether the session needs a look at the cursor: its field shows its text only on the
-    /// screen, or is a window that can hold a terminal, no read of the screen runs, and the user
-    /// typed far enough since the newest look ([`CursorLooks::chars_between_looks`]).
+    /// screen, or is a window that can hold a terminal, it gets suggestions, no read of the screen
+    /// runs, and the user typed far enough since the newest look
+    /// ([`CursorLooks::chars_between_looks`]).
     pub(crate) fn is_cursor_look_due(&self) -> bool {
         !self.screen_reads.is_reading()
             && self.session.as_ref().is_some_and(|session| {
-                (session.field.text == FieldTextAccess::OnlyOnScreen || session.field.is_unproven_window())
+                !session.field.is_excluded
+                    && (session.field.text == FieldTextAccess::OnlyOnScreen
+                        || session.field.is_unproven_window())
                     && session.cursor_looks.is_due(session.typed_text())
             })
     }
