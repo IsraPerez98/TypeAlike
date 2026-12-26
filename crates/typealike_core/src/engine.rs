@@ -397,12 +397,17 @@ impl Engine {
     }
 
     /// Whether a suggestion runs or shows, and the user pressed no key after its request.
-    pub(crate) fn has_untouched_offer(&self) -> bool {
+    fn has_untouched_offer(&self) -> bool {
         self.has_offer()
             && self
                 .session
                 .as_ref()
                 .is_some_and(|session| session.has_untouched_request)
+    }
+
+    /// Whether a suggestion runs or shows, and the last key accepted no part of it.
+    pub(crate) fn has_unaccepted_offer(&self) -> bool {
+        self.has_untouched_offer() || (self.has_offer() && self.last_key != Some(Key::Tab))
     }
 
     /// The app of the session, if a session runs in an app with an id.

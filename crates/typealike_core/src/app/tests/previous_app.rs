@@ -16,7 +16,7 @@ use crate::settings::{
     SuggestionPlaces, SuggestionSite, WriterName,
 };
 use crate::suggestion_log::SuggestionLog;
-use crate::test_support::history_app;
+use crate::test_support::{completion, history_app};
 
 const DOCUMENT_APP: &str = "com.apple.iWork.Pages";
 const CHAT_APP: &str = "com.tinyspeck.slackmacgap";
@@ -836,15 +836,23 @@ fn recent_app_shows_after_a_pause_when_the_user_typed_its_topic_and_then_stays()
     );
 }
 
-/// The prompt of the suggestion that `app` asks for when the input settles after the user typed
-/// `text` in an empty chat. `None` when the settle asks for no suggestion.
-fn suggestion_prompt_after_pause(app: &mut App, text: &'static str) -> Option<String> {
+/// The prompt of the suggestion that comes again when the input settles in a field with `text`,
+/// after the user typed `typed`, saw the suggestion "harbor opens", and pressed `keys`. `None` when
+/// the shown suggestion stays.
+fn suggestion_prompt_after_pause(typed: &str, keys: &[Key], text: &'static str) -> Option<String> {
+    let mut app = app_after_three_topics();
     app.use_settings(&Settings {
         prompt_preparation: PromptPreparation::OnFocus,
         ..settings_on(Backend::Metal)
     });
-    for character in text.chars() {
+    for character in typed.chars() {
+        app.on_completion(completion(""));
         app.on_key(Key::Char(character), Press::First, &empty_chat());
+    }
+    let shown = app.on_completion(completion("harbor opens"));
+    assert!(matches!(shown, Reaction::Show(_)), "{shown:?}");
+    for &key in keys {
+        app.on_key(key, Press::First, &empty_chat());
     }
     let settled = Window {
         typed: text,
@@ -857,20 +865,21 @@ fn suggestion_prompt_after_pause(app: &mut App, text: &'static str) -> Option<St
 }
 
 #[test]
-fn suggestion_that_shows_comes_again_with_the_text_of_an_app_that_the_user_named() {
-    let prompt = suggestion_prompt_after_pause(&mut app_after_three_topics(), "So the harbor ");
+fn shown_suggestion_comes_again_when_the_user_named_an_app_and_did_not_accept_it() {
+    let along = "harbor".chars().map(Key::Char).collect::<Vec<_>>();
+    let cases: [(&str, &[Key], &'static str); 4] = [
+        ("Our harbor ", &[], "Our harbor "),
+        ("So the ", &along, "So the harbor"),
+        ("So the ", &[Key::Tab], "So the harbor "),
+        ("The bakery ", &[], "The bakery "),
+    ];
 
-    assert_eq!(
-        prompt.map(|prompt| topics_in(&prompt)),
-        Some([false, true, false])
-    );
-}
+    let topics = cases.map(|(typed, keys, text)| {
+        suggestion_prompt_after_pause(typed, keys, text).map(|prompt| topics_in(&prompt))
+    });
 
-#[test]
-fn suggestion_that_shows_stays_after_a_pause_when_the_text_names_no_app() {
-    let prompt = suggestion_prompt_after_pause(&mut app_after_three_topics(), "So the bakery ");
-
-    assert_eq!(prompt, None);
+    let harbor = Some([false, true, false]);
+    assert_eq!(topics, [harbor, harbor, None, None]);
 }
 
 #[test]

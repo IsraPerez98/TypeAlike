@@ -633,9 +633,10 @@ impl App {
     /// ends without its text when the place of that field is off. A session that a shortcut ended
     /// keeps only the text that the field still holds. After a key that the OS repeated while the
     /// user held it, it then returns the suggestion for the text of the session. It also does so
-    /// when the read of the field changed the text of a suggestion that runs or shows, or the user
-    /// named a recent app whose screen the prompt then shows, and the user pressed no key after its
-    /// request.
+    /// when the read of the field changed the text of a suggestion that runs or shows, and the user
+    /// pressed no key after its request. When the user named a recent app whose screen the prompt
+    /// then shows, it returns the request for the suggestion again, unless the last key accepted a
+    /// part of it.
     /// In a text field that gets suggestions, of an app where the screen text is on, it then starts
     /// a read of the screen, unless the session has its final screen text or waits for a read.
     /// Else, without a session, it prepares the prompt of the focused field of `desktop` with
@@ -683,7 +684,7 @@ impl App {
         if let Some(reaction) = self.engine.suggest_when_due() {
             return Some(SettledWork::Suggest(reaction));
         }
-        if names_another_app && has_new_preface && self.engine.has_untouched_offer() {
+        if names_another_app && has_new_preface && self.engine.has_unaccepted_offer() {
             return Some(SettledWork::Suggest(self.engine.request_again()));
         }
         let needs_wait = !has_waited && self.settled_reads.needs_wait();
