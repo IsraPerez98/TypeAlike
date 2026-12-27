@@ -238,13 +238,10 @@ pub enum NoScreenReason {
     WebsiteOff,
     /// The app does not share its earlier writing with all apps.
     HistoryScope,
-    /// The app is a terminal, and the text of terminals does not go to other apps.
-    TerminalTextOff,
     /// The user typed a secret in the app, so the engine dropped its screen.
     TypedSecret,
-    /// The window of the app was a private window, or a terminal panel whose text does not go to
-    /// other apps.
-    HiddenWindow,
+    /// The window of the app was a private window.
+    PrivateWindow,
     /// The read of the window of the app did not answer before the session started.
     ReadNotAnswered,
     /// The read of the window of the app gave no text.

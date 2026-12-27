@@ -5,7 +5,7 @@
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
-use crate::desktop::{CursorLook, Desktop, ScreenRect, Surroundings};
+use crate::desktop::{CursorLook, ScreenRect, Surroundings};
 use crate::log_facts::{LogFact, TerminalSearch, TerminalSearchEnd};
 
 use super::Engine;
@@ -185,15 +185,6 @@ impl Engine {
             shows_text_only_on_screen: surroundings.shows_text_only_on_screen || is_drawn_terminal,
             has_unreadable_text: surroundings.has_unreadable_text || is_drawn_terminal,
             ..surroundings
-        }
-    }
-
-    /// Notes that the app of the session draws a terminal in its window, for the rule that decides
-    /// whether another app gets the text of that window.
-    pub(crate) fn note_drawn_terminal(&mut self, desktop: &dyn Desktop) {
-        let app_id = desktop.surroundings().app_id;
-        if let Some(app_id) = app_id.filter(|_| self.drawn_terminal_cursor().is_some()) {
-            self.app_screens.note_drawn_terminal(app_id);
         }
     }
 }

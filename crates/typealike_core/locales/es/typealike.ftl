@@ -206,10 +206,7 @@ screen-text-switch = Usar el texto de la pantalla
 screen-text-switch-description = Las sugerencias pueden usar el texto cerca del campo donde escribes, como los últimos mensajes de un chat. Junto con tu escritura anterior, TypeAlike también guarda algunas palabras de los mensajes que respondes.
 # A switch below “Use screen text”. It shows only while “Use screen text” is on. “Recent apps” are the apps that the user used in the last few minutes, before the app where they type now.
 screen-text-previous-app = Usar el texto de la pantalla de las apps recientes
-screen-text-previous-app-description = Las sugerencias pueden usar el texto de las apps que usaste en los últimos minutos. Funciona entre apps que tienen la escritura anterior en «Todas las apps». TypeAlike no guarda este texto de la pantalla y nunca lee gestores de contraseñas, ventanas privadas ni ventanas de inicio de sesión.
-# A switch below “Use screen text from recent apps”. It shows only while that switch is on. A “terminal” is a window or a panel for typed commands, such as the Terminal app or the terminal of a code editor.
-screen-text-recent-terminals = Usar el texto del terminal en otras apps
-screen-text-recent-terminals-description = Las sugerencias en otras apps pueden usar el texto que un terminal mostró en los últimos minutos, como los resultados de unas pruebas. Esto incluye el terminal de un editor de código y las apps de terminal con la escritura anterior desactivada. Un terminal puede mostrar contraseñas y claves secretas, y las sugerencias pueden entonces contenerlas.
+screen-text-previous-app-description = Las sugerencias pueden usar el texto de las apps que usaste en los últimos minutos. Solo funciona entre apps que tienen la escritura anterior en «Todas las apps». TypeAlike no guarda este texto de la pantalla y nunca lee gestores de contraseñas, ventanas privadas ni ventanas de inicio de sesión.
 screen-text-permission = Algunas apps no dan su texto a TypeAlike. Para leerlo de una imagen de la ventana, TypeAlike necesita el permiso de Grabación de pantalla y del audio del sistema.
 screen-text-open-system-settings = Abrir Ajustes del Sistema
 screen-text-footer = TypeAlike lee el texto copiado y el texto de la pantalla solo en este equipo.

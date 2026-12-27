@@ -70,10 +70,6 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 
 - The Copied and screen text pane (`ScreenTextPane`) has "Use copied text", "Use screen text" (`ScreenTextAccess`), on macOS the note about the permission of the OCR while the switch is on and the permission is missing, and the link "Change settings for each app".
 - "Use screen text from recent apps" (`PreviousAppText`, on by default) follows "Use screen text". It shows only while "Use screen text" and "Use earlier writing" are on (`screen_text_rows`). The screens of the recent apps go only between apps with "All apps" (`docs/core/prompt.md`), so the switch does nothing while the earlier writing is off.
-- "Use terminal text in other apps" (`RecentTerminalText`, off by default) follows "Use screen text from recent apps". It shows only while that switch shows and is on, and not in the setup.
-  - It is off by default because a terminal can show passwords and keys, and a suggestion in another app can then contain them.
-  - Off: a terminal app gives its screen to other apps only when its earlier writing is set to "All apps". A terminal inside another app gives none after TypeAlike knows it (`docs/core/prompt.md`, "Screen of the previous app").
-  - On: each terminal gives its screen to other apps, also a terminal app whose earlier writing is off. TypeAlike still saves no text that the user types there.
   - While it does not show, it counts as off, but the settings file keeps its value. When the user turns "Use screen text" on again, the switch shows its saved value.
   - A settings file without the switch turns it on.
   - The prompt part that it adds is in `docs/core/prompt.md`.

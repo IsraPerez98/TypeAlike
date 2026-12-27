@@ -250,10 +250,8 @@ impl Engine {
         self.screen_tokens = settings.screen_tokens();
         self.max_previous_apps = settings.max_previous_apps();
         self.previous_screens_tokens = settings.previous_screens_tokens();
-        let stops_terminals =
-            self.screen_text.uses_recent_terminals() && !settings.screen_text.uses_recent_terminals();
         self.screen_text = settings.screen_text.clone();
-        if stops_terminals || !self.screen_text.uses_previous_app() {
+        if !self.screen_text.uses_previous_app() {
             self.app_screens.forget();
         }
         self.suggestion_places = settings.suggestion_places.clone();

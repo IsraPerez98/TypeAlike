@@ -1,9 +1,7 @@
 //! Converts the screen text settings to and from the format of the settings file.
 
 use serde::{Deserialize, Serialize};
-use typealike_core::settings::{
-    PreviousAppText, RecentTerminalText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings,
-};
+use typealike_core::settings::{PreviousAppText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings};
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -11,7 +9,6 @@ pub(super) struct StoredScreenText {
     access: StoredScreenTextAccess,
     apps: Vec<StoredScreenTextApp>,
     previous_app: StoredPreviousAppText,
-    recent_terminals: StoredRecentTerminalText,
 }
 
 impl Default for StoredScreenText {
@@ -30,13 +27,6 @@ enum StoredScreenTextAccess {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum StoredPreviousAppText {
-    Off,
-    On,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum StoredRecentTerminalText {
     Off,
     On,
 }
@@ -70,15 +60,10 @@ impl From<ScreenTextSettings> for StoredScreenText {
             PreviousAppText::Off => StoredPreviousAppText::Off,
             PreviousAppText::On => StoredPreviousAppText::On,
         };
-        let recent_terminals = match settings.recent_terminals {
-            RecentTerminalText::Off => StoredRecentTerminalText::Off,
-            RecentTerminalText::On => StoredRecentTerminalText::On,
-        };
         Self {
             access,
             apps,
             previous_app,
-            recent_terminals,
         }
     }
 }
@@ -103,15 +88,10 @@ impl From<StoredScreenText> for ScreenTextSettings {
             StoredPreviousAppText::Off => PreviousAppText::Off,
             StoredPreviousAppText::On => PreviousAppText::On,
         };
-        let recent_terminals = match stored.recent_terminals {
-            StoredRecentTerminalText::Off => RecentTerminalText::Off,
-            StoredRecentTerminalText::On => RecentTerminalText::On,
-        };
         Self {
             access,
             apps,
             previous_app,
-            recent_terminals,
         }
     }
 }

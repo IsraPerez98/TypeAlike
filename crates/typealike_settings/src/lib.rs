@@ -121,10 +121,9 @@ mod tests {
     use typealike_core::settings::{
         ClipboardAccess, EnergySaverRule, EnergySavingSettings, FullScreenRule, GameRule, GpuMemoryRule,
         HistoryAccess, HistoryApp, HistoryScope, IdleTimeout, KeptTexts, PersonalizationSettings,
-        PreviousAppText, PrivateWindowRule, PromptPreparation, RecentTerminalText, ReplyWords,
-        ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Setup, SpellingSettings, SuggestionDisplay,
-        SuggestionLength, SuggestionPlaces, SuggestionSite, TypoFix, TypoRule, Updates, WordChoice,
-        WriterName, WriterNotes,
+        PreviousAppText, PrivateWindowRule, PromptPreparation, ReplyWords, ScreenTextAccess, ScreenTextApp,
+        ScreenTextSettings, Setup, SpellingSettings, SuggestionDisplay, SuggestionLength, SuggestionPlaces,
+        SuggestionSite, TypoFix, TypoRule, Updates, WordChoice, WriterName, WriterNotes,
     };
 
     fn model_file() -> ModelFile {
@@ -168,7 +167,6 @@ mod tests {
                     is_on: false,
                 }],
                 previous_app: PreviousAppText::Off,
-                recent_terminals: RecentTerminalText::On,
             },
             personalization: PersonalizationSettings {
                 history: HistoryAccess::Off,

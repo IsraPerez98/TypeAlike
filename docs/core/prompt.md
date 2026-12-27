@@ -43,8 +43,8 @@ While the suggestion log is on, core gives a fact for each new preface of a sess
 - `other_apps` has the other apps that the user used in the last minutes ("Screen of the previous app"), as the start of the session found them. Each app has its `rank` in the order of use, and 1 is the app that the user used last.
   - `in_prompt` has each app whose screen the session got: the estimated `tokens` of its lines, the age of its read, and whether the budget of the other apps left out lines (`is_cut`).
   - `left_out` has each app whose screen the session did not get, with one reason (`NoScreenReason`). Thus an empty part of the prompt tells its cause:
-    - `SessionScope`, `HistoryScope`, `ScreenTextOff`, `WebsiteOff` and `TerminalTextOff` are settings: of the app of the session, of the earlier writing of the other app, of its screen text, of its website and of the terminals.
-    - `HiddenWindow` (a private window, or a terminal panel) and `TypedSecret` are places that TypeAlike does not read.
+    - `SessionScope`, `HistoryScope`, `ScreenTextOff` and `WebsiteOff` are settings: of the app of the session, of the earlier writing of the other app, of its screen text and of its website.
+    - `PrivateWindow` and `TypedSecret` are places that TypeAlike does not read.
     - `NoRead`, `ReadNotAnswered` and `ReadWithoutText` are apps without a read: TypeAlike asked for none, the answer did not come before the session, or it had no text. `NoRead` is also a screen that TypeAlike did not keep, such as the screen around a search box.
     - `TooOld` and `NoLines` are reads that a prompt cannot show.
     - `MoreAppsThanLimit` and `NoRoom` are apps that the limit or the budget left out.
@@ -102,13 +102,8 @@ These changes of the prompt did not ship:
   - A cut part of a screen has at least 50 tokens (`MIN_PART_TOKENS`). When the even share is smaller, the newer one of the two apps takes the rest, or none does. Else the prompt shows a label and a fragment of one line.
   - It keeps nothing without a clock, from an app without an id, from a field that gets no suggestions (`Field::Excluded`, a search box, a field of a browser, an address or a subject) or from a private window.
   - It keeps nothing from an app where the screen text of the previous app is off: the main switch or the switch of the previous app is off, the app is off in the list of the screen text, or the app is a password manager, also when the user turned it on in the list (`ScreenTextSettings::allows_previous_app`).
-  - It keeps nothing from an app that does not share its earlier writing with all apps: its scope is Off or Only this app, or "Use earlier writing" is off (`docs/core/earlier-writing.md`, "Pools"). A terminal app starts with Off. It gives its screen only while "Use terminal text in other apps" is on (`Engine::uses_recent_terminals`), or when the user sets it to All apps.
-  - It keeps nothing from a terminal inside another app while "Use terminal text in other apps" is off: a terminal that the app draws in its window, as RSCode does, and a terminal panel of web content, as VS Code has (`Surroundings::is_caret_line_hidden`).
-    - The next app then also gets no read of that window. For a terminal panel, the last settle in the app decides.
-    - From the first proof of a drawn terminal until TypeAlike quits, no window of that app gives its screen to other apps (`AppScreens::note_drawn_terminal`). A later visit can show the same terminal while the user only reads there, and then no look proves it.
-    - A drawn terminal in which the user typed nothing has no proof. Thus a read of its window can still give its lines to the next app.
-    - When the user turns the switch off, the engine forgets the reads of all recent apps.
-    - A read with the focus in the editor can still hold the lines of a terminal beside it, because core cannot tell these lines from the other lines of the window.
+  - It keeps nothing from an app that does not share its earlier writing with all apps: its scope is Off or Only this app, or "Use earlier writing" is off (`docs/core/earlier-writing.md`, "Pools"). A terminal app starts with Off, so it gives its screen only when the user sets it to All apps.
+    - A terminal inside another app follows the setting of that app: a terminal that the app draws in its window, as RSCode does, and a terminal panel of web content, as VS Code has. These apps start with All apps, so the prompt of the next app can have the text of such a terminal, also a password that it shows.
   - When the user types a character that is not a space in a field that gets no suggestions, such as a password field of a sign-in window, the engine forgets the kept read of that app.
     - A control character does not count, because no password holds one. macOS gives one for a navigation key: U+001C to U+001F for the arrow keys, U+0001 for Home, U+0004 for End, U+007F for delete forward and U+0010 for a function key. Windows gives one for Control and a letter, such as Control and C.
     - A letter counts, also when it is a shortcut of a web page, such as "j" in a mail app. Core cannot tell such a page from a password field, because both are `Field::Excluded`.
@@ -140,9 +135,9 @@ These changes of the prompt did not ship:
 - The part never goes into the reply words, the pick of the examples, the word bias or `history.bin`. They use only the screen text of the field.
 - A known limit: the read of the accessibility tree leaves out the text of the focused field. When the tree gives enough other words, no OCR runs, and the next app does not get the text of that field. In a document app, the tree gives few words, so the OCR reads the document. The same holds for a document that the user leaves before the first warm-up of the OCR ends.
 - Checked live on 2026-12-26 on macOS with made-up text, in TextEdit, Ghostty, Chrome with a local page, RSCode and Obsidian:
-  - After a document, a terminal and a web page, the prompt of a note had the text of all three, the newest first. A sentence with a fact of the document and one with a fact of the page got the right number.
+  - After a document, a terminal and a web page, the prompt of a note got the text of each one after the note named its topic. A sentence about the document and one about the terminal got the right number after a short pause.
   - Arrow keys on the web page kept its text.
-  - The text of a terminal in RSCode was in the prompt of the note with "Use terminal text in other apps" on, and not with the switch off.
+  - The text of a terminal in RSCode was in the prompt of the note.
   - Four rounds through a document, a terminal, a web page and a note, with one typed sentence in each round, cost about the same as in the build that shows only the newest app. The windows were short (at most 83 tokens of each, and 434 tokens for the longest prompt). "Measure of the screens of several apps" has the cost of full windows. The OCR ran 24 times against 23, and the peak footprint was 595 MB against 592 MB. The model prepared 26 prompts in both builds, in 5.1 s against 4.3 s. The median time from a key to its ghost text stayed at 48 ms. That build showed each recent app always, so the rule of the topic words costs less.
 
 ### Measure of the screen of the previous app

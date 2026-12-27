@@ -25,18 +25,6 @@ pub enum PreviousAppText {
     On,
 }
 
-/// Whether the screen text of a terminal counts as the text of a recent app. A terminal can show
-/// passwords and keys, so the user must turn it on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum RecentTerminalText {
-    /// A terminal gives its screen text to other apps only when its earlier writing is shared with
-    /// all apps. A terminal inside another app gives none.
-    #[default]
-    Off,
-    /// Each terminal gives its screen text to other apps, also a terminal inside another app.
-    On,
-}
-
 /// An app of the Copied and screen text pane, and whether TypeAlike reads the screen text in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreenTextApp {
@@ -74,9 +62,6 @@ pub struct ScreenTextSettings {
     /// Whether suggestions also use the screen text of the recent apps. It counts only while
     /// [`access`](Self::access) allows the screen text ([`uses_previous_app`](Self::uses_previous_app)).
     pub previous_app: PreviousAppText,
-    /// Whether the recent apps include each terminal. It counts only while the screen text of the
-    /// recent apps is on ([`uses_recent_terminals`](Self::uses_recent_terminals)).
-    pub recent_terminals: RecentTerminalText,
 }
 
 impl ScreenTextSettings {
@@ -139,24 +124,6 @@ impl ScreenTextSettings {
     #[must_use]
     pub fn allows_previous_app(&self, app_id: &str) -> bool {
         self.uses_previous_app() && self.allows(app_id) && !is_password_manager(app_id)
-    }
-
-    /// Whether each terminal gives its screen text to other apps: the screen text of the recent apps
-    /// and the switch of the terminals are on.
-    ///
-    /// ```
-    /// use typealike_core::settings::{PreviousAppText, RecentTerminalText, ScreenTextSettings};
-    ///
-    /// let on = ScreenTextSettings { recent_terminals: RecentTerminalText::On, ..ScreenTextSettings::default() };
-    /// let no_recent_apps = ScreenTextSettings { previous_app: PreviousAppText::Off, ..on.clone() };
-    ///
-    /// assert!(on.uses_recent_terminals());
-    /// assert!(!no_recent_apps.uses_recent_terminals());
-    /// assert!(!ScreenTextSettings::default().uses_recent_terminals());
-    /// ```
-    #[must_use]
-    pub fn uses_recent_terminals(&self) -> bool {
-        self.uses_previous_app() && self.recent_terminals == RecentTerminalText::On
     }
 
     /// Adds `app` to the list in its alphabetical place, unless the list has an app with its id.
@@ -271,8 +238,8 @@ mod tests {
         let uses = cases.map(|(access, previous_app, _)| {
             ScreenTextSettings {
                 access,
+                apps: Vec::new(),
                 previous_app,
-                ..ScreenTextSettings::default()
             }
             .uses_previous_app()
         });

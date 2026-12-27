@@ -12,9 +12,11 @@ use crate::engine::{MirrorAnchor, MirrorAnchorKind};
 use crate::inference::InferenceRequest;
 use crate::key::Key;
 use crate::log_facts::{LogFact, TerminalSearch, TerminalSearchEnd};
-use crate::settings::{RecentTerminalText, ScreenTextAccess, ScreenTextSettings, Settings, SuggestionPlaces};
+use crate::settings::{
+    HistoryScope, PersonalizationSettings, ScreenTextAccess, ScreenTextSettings, Settings, SuggestionPlaces,
+};
 use crate::suggestion_log::SuggestionLog;
-use crate::test_support::suggestion_app;
+use crate::test_support::{history_app, suggestion_app};
 
 const WINDOW: ScreenRect = rect(200, 80, 1224, 848);
 const PANE: ScreenRect = rect(509, 601, 1219, 815);
@@ -458,27 +460,24 @@ fn text_for_another_app(harness: &mut Harness) -> (bool, bool) {
 }
 
 #[test]
-fn drawn_terminal_gives_no_text_to_another_app() {
-    let mut harness = harness();
-    let (read, _) = text_read_after_the_proof(&mut harness);
-    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
-    harness.settle_input();
+fn drawn_terminal_gives_its_text_only_while_its_app_shares_its_earlier_writing_with_all_apps() {
+    let scopes = [HistoryScope::Off, HistoryScope::ThisApp, HistoryScope::AllApps];
 
-    assert_eq!(text_for_another_app(&mut harness), (false, false));
-}
+    let texts = scopes.map(|scope| {
+        let mut harness = harness_with(Settings {
+            personalization: PersonalizationSettings {
+                apps: vec![history_app(APP, "Codepad", scope)],
+                ..PersonalizationSettings::default()
+            },
+            ..Settings::default()
+        });
+        let (read, _) = text_read_after_the_proof(&mut harness);
+        answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
+        harness.settle_input();
+        text_for_another_app(&mut harness)
+    });
 
-#[test]
-fn drawn_terminal_gives_no_text_after_a_later_visit_in_which_the_user_only_reads() {
-    let mut harness = harness();
-    let (read, _) = text_read_after_the_proof(&mut harness);
-    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
-    harness.settle_input();
-    let terminal = harness.shell.surroundings.clone();
-    move_to_another_app(&mut harness);
-    harness.shell.surroundings = terminal;
-    move_focus(&mut harness);
-
-    assert_eq!(text_for_another_app(&mut harness), (false, false));
+    assert_eq!(texts, [(false, false), (false, false), (false, true)]);
 }
 
 #[test]
@@ -489,33 +488,6 @@ fn window_without_a_field_that_showed_no_terminal_is_read_in_another_app() {
     let (reads_the_window, _) = text_for_another_app(&mut harness);
 
     assert!(reads_the_window);
-}
-
-#[test]
-fn drawn_terminal_gives_its_text_to_another_app_while_the_switch_of_the_terminals_is_on() {
-    let mut harness = harness_with(Settings {
-        screen_text: ScreenTextSettings {
-            recent_terminals: RecentTerminalText::On,
-            ..ScreenTextSettings::default()
-        },
-        ..Settings::default()
-    });
-    let (read, _) = text_read_after_the_proof(&mut harness);
-    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
-    harness.settle_input();
-
-    assert_eq!(text_for_another_app(&mut harness), (false, true));
-}
-
-#[test]
-fn drawn_terminal_gives_no_text_to_another_app_when_its_window_is_unknown_at_the_answer() {
-    let mut harness = harness();
-    let (read, _) = text_read_after_the_proof(&mut harness);
-    harness.shell.surroundings.is_window_without_field = false;
-
-    answer(&mut harness, read, Some(pane_text()), &[ICON, cursor_after(1)]);
-
-    assert_eq!(text_for_another_app(&mut harness), (false, false));
 }
 
 #[test]

@@ -12,8 +12,8 @@ use crate::key::{Key, Press};
 use crate::log_facts::{LogFact, NewPreface, NoScreenReason, PrefaceCause, PromptPart};
 use crate::settings::{
     HistoryAccess, HistoryScope, PersonalizationSettings, PreviousAppText, PrivateWindowRule,
-    PromptPreparation, RecentTerminalText, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings,
-    SuggestionPlaces, SuggestionSite, WriterName,
+    PromptPreparation, ScreenTextAccess, ScreenTextApp, ScreenTextSettings, Settings, SuggestionPlaces,
+    SuggestionSite, WriterName,
 };
 use crate::suggestion_log::SuggestionLog;
 use crate::test_support::{completion, history_app};
@@ -1022,7 +1022,6 @@ fn suggestion_log_names_the_setting_that_keeps_the_screen_of_an_app_out() {
         left_out_with(&page, website_off),
         left_out_with(&document(), scope_of(DOCUMENT_APP, "Pages")),
         left_out_with(&document(), scope_of(CHAT_APP, "Slack")),
-        left_out_with(&Window::of("com.apple.Terminal", "Terminal"), default_settings()),
     ];
 
     assert_eq!(
@@ -1032,7 +1031,6 @@ fn suggestion_log_names_the_setting_that_keeps_the_screen_of_an_app_out() {
             NoScreenReason::WebsiteOff,
             NoScreenReason::HistoryScope,
             NoScreenReason::SessionScope,
-            NoScreenReason::TerminalTextOff,
         ]
         .map(|reason| [(1, reason)])
     );
@@ -1063,7 +1061,7 @@ fn suggestion_log_tells_that_an_app_without_a_read_was_left_too_soon_was_private
         reasons,
         [
             NoScreenReason::NoRead,
-            NoScreenReason::HiddenWindow,
+            NoScreenReason::PrivateWindow,
             NoScreenReason::TypedSecret,
         ]
         .map(|reason| [(1, reason)])
@@ -1145,67 +1143,46 @@ fn suggestion_log_names_the_apps_that_the_processor_has_no_place_for() {
     );
 }
 
+/// The settings where the earlier writing of the app of `window` has `scope`.
+fn settings_with_scope(window: &Window, scope: HistoryScope) -> Settings {
+    Settings {
+        personalization: with_scope(window.app_id, window.app_name, scope),
+        ..settings_with(ScreenTextSettings::default())
+    }
+}
+
 #[test]
-fn terminal_shows_in_the_next_app_only_while_the_user_allows_it() {
+fn terminal_shows_in_the_next_app_only_while_its_app_shares_its_earlier_writing_with_all_apps() {
     let terminal_app = Window::of("com.apple.Terminal", "Terminal");
     let panel_of_an_editor = Window {
         is_terminal_panel: true,
         ..document()
     };
-    let cases = [
-        (&terminal_app, RecentTerminalText::Off, HistoryAccess::On, false),
-        (&terminal_app, RecentTerminalText::On, HistoryAccess::On, true),
-        (&terminal_app, RecentTerminalText::On, HistoryAccess::Off, false),
-        (
-            &panel_of_an_editor,
-            RecentTerminalText::Off,
-            HistoryAccess::On,
-            false,
-        ),
-        (
-            &panel_of_an_editor,
-            RecentTerminalText::On,
-            HistoryAccess::On,
-            true,
-        ),
-    ];
+    let scopes = [HistoryScope::Off, HistoryScope::ThisApp, HistoryScope::AllApps];
 
-    let shown = cases.map(|(terminal, recent_terminals, history, _)| {
-        let mut app = App::new();
-        app.use_settings(&Settings {
-            personalization: PersonalizationSettings {
-                history,
-                ..PersonalizationSettings::default()
-            },
-            ..settings_with(ScreenTextSettings {
-                recent_terminals,
-                ..ScreenTextSettings::default()
-            })
-        });
-        read_and_leave(&mut app, terminal, long_screen("alpha", 1));
-        prompt_after_key(&mut app, &chat()).contains("alpha")
+    let shown = [&terminal_app, &panel_of_an_editor].map(|terminal| {
+        scopes.map(|scope| {
+            let mut app = App::new();
+            app.use_settings(&settings_with_scope(terminal, scope));
+            read_and_leave(&mut app, terminal, long_screen("alpha", 1));
+            prompt_after_key(&mut app, &chat()).contains("alpha")
+        })
     });
 
-    assert_eq!(shown, cases.map(|(.., is_shown)| is_shown));
+    assert_eq!(shown, [[false, false, true]; 2]);
 }
 
 #[test]
-fn terminal_text_stays_out_after_the_user_turns_its_switch_off() {
-    let settings_of = |recent_terminals| {
-        settings_with(ScreenTextSettings {
-            recent_terminals,
-            ..ScreenTextSettings::default()
-        })
-    };
+fn terminal_text_stays_out_after_the_user_turns_the_earlier_writing_of_its_app_off() {
     let panel_of_an_editor = Window {
         is_terminal_panel: true,
         ..document()
     };
     let mut app = App::new();
-    app.use_settings(&settings_of(RecentTerminalText::On));
+    app.use_settings(&settings_with_scope(&panel_of_an_editor, HistoryScope::AllApps));
     read_and_leave(&mut app, &panel_of_an_editor, long_screen("alpha", 1));
 
-    app.use_settings(&settings_of(RecentTerminalText::Off));
+    app.use_settings(&settings_with_scope(&panel_of_an_editor, HistoryScope::Off));
 
     let prompt = prompt_after_key(&mut app, &chat());
     assert!(!prompt.contains("alpha"), "{prompt}");

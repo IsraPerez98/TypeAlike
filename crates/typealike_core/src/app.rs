@@ -1211,13 +1211,11 @@ impl App {
     }
 
     /// Starts the read of the pane of the terminal that a look found in the window of the session,
-    /// unless the session has its screen text or waits for it. From then on, the other apps get text
-    /// of that app only while the user shares the text of terminals.
+    /// unless the session has its screen text or waits for it.
     pub fn read_drawn_terminal(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
         if !self.is_in_drawn_terminal() {
             return None;
         }
-        self.engine.note_drawn_terminal(desktop);
         self.start_session_screen_read(desktop)
     }
 
