@@ -55,6 +55,8 @@ enum ReaderRequest {
     Read(ScreenRequest),
     /// Starts the helper process of the OCR, which warms up Vision.
     WarmUpOcr,
+    /// Ends the helper process of the OCR.
+    UnloadOcr,
 }
 
 /// A read that core asked for.
@@ -106,6 +108,12 @@ impl ScreenTextReader {
         self.send_request(ReaderRequest::WarmUpOcr);
     }
 
+    /// Ends the helper process of the OCR after the reads that core asked for before. The next read
+    /// that needs the OCR starts a new one.
+    pub(crate) fn unload_ocr(&self) {
+        self.send_request(ReaderRequest::UnloadOcr);
+    }
+
     fn send(&self, read: ScreenReadId, target: ReadTarget) {
         self.send_request(ReaderRequest::Read(ScreenRequest {
             read,
@@ -123,16 +131,20 @@ impl ScreenTextReader {
 
 /// Answers the reads until the reader drops. Of the reads that wait together, only the newest
 /// read of the focused field and the newest read of a window of another app get an answer
-/// ([`newest_of_each_target`]). A warm-up of the OCR runs before them. The queue block never
-/// returns, so each read drains its own autorelease pool.
+/// ([`newest_of_each_target`]). A warm-up of the OCR runs before them. An unload of the OCR runs
+/// after them, unless a later request needs the OCR. The queue block never returns, so each read
+/// drains its own autorelease pool.
 fn answer_reads(requests: &mpsc::Receiver<ReaderRequest>, deliver: &DeliverySink, clock: &OperationClock) {
     let mut ocr = Ocr::new(Arc::clone(deliver));
     while let Ok(oldest) = requests.recv() {
         let mut reads = Vec::new();
+        let mut is_unload_last = false;
         for request in iter::once(oldest).chain(requests.try_iter()) {
+            is_unload_last = matches!(request, ReaderRequest::UnloadOcr);
             match request {
                 ReaderRequest::Read(read) => reads.push(read),
                 ReaderRequest::WarmUpOcr => autoreleasepool(|_| ocr.warm_up()),
+                ReaderRequest::UnloadOcr => {}
             }
         }
         for request in newest_of_each_target(reads.into_iter()) {
@@ -150,6 +162,9 @@ fn answer_reads(requests: &mpsc::Receiver<ReaderRequest>, deliver: &DeliverySink
                 })
             });
             deliver(Delivery::Screen(answer));
+        }
+        if is_unload_last {
+            ocr.unload();
         }
     }
 }

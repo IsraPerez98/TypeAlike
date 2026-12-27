@@ -79,6 +79,16 @@ impl Recognizer {
         }
     }
 
+    /// Ends the helper to free its memory, if one runs. The next recognition starts a new one.
+    pub(super) fn unload(&mut self) {
+        let Some(helper) = self.helper.take() else {
+            return;
+        };
+        self.late = None;
+        self.recovery.unloaded();
+        tracing::info!(process = helper.process.id(), "unloaded the OCR helper");
+    }
+
     /// Recognizes the lines of `image`, which shows `size` points of the screen, in a recognition
     /// that starts at `now`.
     pub(super) fn recognize(
@@ -635,6 +645,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn unload_ends_the_helper_and_the_next_recognition_starts_a_new_one() {
+        let (mut recognizer, starts) = quiet_recognizer_of(vec![answering_without_lines()]);
+        let image = test_image();
+        let start = Instant::now();
+        let before = recognizer.recognize(&image, CGSize::ZERO, start);
+        let helper = helper_process(&recognizer);
+
+        recognizer.unload();
+        recognizer.unload();
+        let is_ended = !is_running(helper);
+        let after = recognizer.recognize(&image, CGSize::ZERO, start + seconds(1));
+
+        assert_eq!(
+            (before, is_ended, after, starts.load(Ordering::SeqCst)),
+            (Ok(Vec::new()), true, Ok(Vec::new()), 2)
+        );
+    }
+
+    #[test]
+    fn unload_ends_a_helper_whose_recognition_ran_past_its_deadline() {
+        let (mut recognizer, _) = quiet_recognizer_of(vec![ready_then_hangs(), answering_without_lines()]);
+        let image = test_image();
+        let start = Instant::now();
+        let late = recognizer.recognize(&image, CGSize::ZERO, start).err();
+
+        recognizer.unload();
+        let next = recognizer.recognize(&image, CGSize::ZERO, start + seconds(3));
+
+        assert_eq!(
+            (late, next),
+            (Some(RecognitionStop::PastDeadline), Ok(Vec::new()))
+        );
+    }
+
     /// A recognizer whose helper is the program in `OCR_HELPER_PROGRAM`, a build of TypeAlike.
     fn real_recognizer() -> Recognizer {
         let program = std::env::var_os("OCR_HELPER_PROGRAM").expect("OCR_HELPER_PROGRAM names the program");
@@ -655,6 +700,22 @@ mod tests {
 
         let texts = lines.map(|lines| lines.into_iter().map(|line| line.text).collect::<Vec<_>>());
         assert_eq!(texts, Ok(vec!["HI".to_owned()]));
+    }
+
+    #[test]
+    #[ignore = "starts a build of TypeAlike as the helper, which runs Vision"]
+    fn real_helper_reads_again_after_an_unload() {
+        let mut recognizer = real_recognizer();
+        let mut read = || {
+            let lines = recognizer.recognize(&test_image(), CGSize::new(120.0, 40.0), Instant::now());
+            let texts = lines.map(|lines| lines.into_iter().map(|line| line.text).collect::<Vec<_>>());
+            recognizer.unload();
+            texts
+        };
+
+        let texts = [read(), read()];
+
+        assert_eq!(texts, [Ok(vec!["HI".to_owned()]), Ok(vec!["HI".to_owned()])]);
     }
 
     /// The most points between the center of a drawn line and the center of its recognized frame.

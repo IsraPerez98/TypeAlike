@@ -289,6 +289,11 @@ pub trait Shell: Desktop {
     /// nothing. The default does nothing, for an OCR that reads at once.
     fn warm_up_ocr(&mut self) {}
 
+    /// Frees the memory of the OCR. The controller calls it when a stop unloads the suggestion
+    /// model, also when the OCR is not in memory. The next read that needs the OCR loads it again.
+    /// The default does nothing, for an OCR that keeps no model in memory.
+    fn unload_ocr(&mut self) {}
+
     /// Reads the tree of the focused window, so that an app that builds the text of its fields only
     /// for an assistive app that reads the tree, as Word on macOS does, builds it. The controller
     /// calls it when the input settles in a field without text. The default does nothing, for an OS

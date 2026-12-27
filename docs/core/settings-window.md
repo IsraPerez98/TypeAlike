@@ -109,6 +109,7 @@ The settings model, the panes, the badge menu, the setup and the UI languages (`
 - The idle timeout (`Timer::Idle`) starts when TypeAlike starts (`Controller::on_launch`). Thus a model that loads at the start unloads also when no key or click comes.
 - Each key or click starts the idle timeout again.
 - When it runs out, the session ends and the suggestion model unloads.
+- Each stop that unloads the suggestion model, not only the idle timeout, also frees the memory of the OCR (`Shell::unload_ocr`, `docs/macos.md`).
 - During the setup, the timeout unloads no model when no model is selected, and a running download continues. When the first download ends, the model loads as usual, and the idle timeout starts again.
 - The next request for a suggestion first loads the model again (`App::end_stops_before_request`), and the runner completes the request after the load.
 - The preparation of the prompt when the input settles (`PromptPreparation::OnFocus`) is also a request. Thus after the idle timeout, the model loads again when the input settles in a field, before the first key. This is by design: the first suggestion then comes sooner.

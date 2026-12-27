@@ -81,6 +81,7 @@ pub(super) enum Call {
     ReadScreen(ScreenReadId, ScreenSource),
     ReadAppWindow(ScreenReadId, AppWindow),
     WarmUpOcr,
+    UnloadOcr,
     AskForPermission(Permission),
     OpenWebPage(String),
     Quit,
@@ -275,6 +276,10 @@ impl Shell for FakeShell {
 
     fn warm_up_ocr(&mut self) {
         self.calls.push(Call::WarmUpOcr);
+    }
+
+    fn unload_ocr(&mut self) {
+        self.calls.push(Call::UnloadOcr);
     }
 
     fn wake_field_text(&mut self) {

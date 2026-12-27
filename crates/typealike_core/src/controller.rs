@@ -1539,14 +1539,18 @@ impl Controller {
     }
 
     /// Uses the stop reason of the app after it changed: the ghost text hides while a stop
-    /// applies, the suggestion model loads or unloads, and the tray, the badge and the panes show
-    /// the new state. A game or an app in full screen first waits for its delay before the unload.
+    /// applies, the suggestion model loads or unloads, the OCR unloads with it, and the tray, the
+    /// badge and the panes show the new state. A game or an app in full screen first waits for its
+    /// delay before the unload.
     fn on_stop_change(&mut self, shell: &mut dyn Shell) {
         if self.app.stop_reason().is_some() || self.app.unload_wait().is_some() {
             self.tab_hold.end(shell);
             self.hide_ghost(shell);
         }
         self.submit_model_request();
+        if self.app.stop_reason().is_some() {
+            shell.unload_ocr();
+        }
         self.follow_unload_wait(shell);
         shell.render_tray(&self.app.tray_view(&self.translations));
         self.render_waiting_ghost(shell);

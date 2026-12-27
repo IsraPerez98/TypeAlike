@@ -897,6 +897,10 @@ impl Shell for AppKitShell {
         self.screen_text.warm_up_ocr();
     }
 
+    fn unload_ocr(&mut self) {
+        self.screen_text.unload_ocr();
+    }
+
     fn ask_for_permission(&mut self, permission: Permission) {
         permissions::ask(permission);
     }

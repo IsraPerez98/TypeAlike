@@ -5,7 +5,7 @@ use std::time::Duration;
 use super::harness::{Call, Harness, completed, model_file, suggestion_settings};
 use crate::app::INPUT_SETTLE_DELAY;
 use crate::controller::Timer;
-use crate::desktop::EnergySaver;
+use crate::desktop::{EnergySaver, GameActivity};
 use crate::inference::{Backend, InferenceRequest};
 use crate::key::Key;
 use crate::settings::{
@@ -395,4 +395,39 @@ fn settled_input_after_the_idle_timeout_loads_the_model_before_its_preparation()
         ),
         (Some(&load_request()), true, 2)
     );
+}
+
+/// Whether `stop` unloads the OCR.
+fn unloads_ocr(stop: impl FnOnce(&mut Harness)) -> bool {
+    let mut harness = Harness::new(suggestion_settings());
+    harness.take_calls();
+    stop(&mut harness);
+    harness.take_calls().contains(&Call::UnloadOcr)
+}
+
+#[test]
+fn stop_unloads_the_ocr_only_when_it_unloads_the_suggestion_model() {
+    let is_unloaded = [
+        unloads_ocr(Harness::run_out_idle_timeout),
+        unloads_ocr(Harness::toggle_pause),
+        unloads_ocr(|harness| harness.change_energy_saver(EnergySaver::On)),
+        unloads_ocr(|harness| {
+            harness.change_game(GameActivity::InFront);
+            harness.run_out_unload_delay();
+        }),
+        unloads_ocr(|harness| harness.change_game(GameActivity::InFront)),
+    ];
+
+    assert_eq!(is_unloaded, [true, true, true, true, false]);
+}
+
+#[test]
+fn end_of_a_stop_unloads_no_ocr() {
+    let mut harness = Harness::new(suggestion_settings());
+    harness.toggle_pause();
+    harness.take_calls();
+
+    harness.toggle_pause();
+
+    assert!(!harness.take_calls().contains(&Call::UnloadOcr));
 }

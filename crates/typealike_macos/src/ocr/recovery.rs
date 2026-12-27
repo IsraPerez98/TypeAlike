@@ -40,6 +40,8 @@ pub(super) enum StartReason {
     Failing,
     /// The helper stopped by itself, or did not start.
     Stopped,
+    /// The recognizer ended the helper to free its memory.
+    Unloaded,
 }
 
 /// The state of the helper, and the starts since the last answer of Vision.
@@ -116,6 +118,15 @@ impl Recovery {
     /// Notes that the helper stopped by itself, or did not start.
     pub(super) fn helper_stopped(&mut self) {
         self.state = State::Down(StartReason::Stopped);
+    }
+
+    /// Notes that the recognizer ended the helper to free its memory. The next recognition starts a
+    /// new one at once.
+    pub(super) fn unloaded(&mut self) {
+        *self = Self {
+            state: State::Down(StartReason::Unloaded),
+            ..Self::new()
+        };
     }
 
     fn start(&mut self, now: Instant, reason: StartReason) -> RecoveryAction {
@@ -226,6 +237,17 @@ mod tests {
                 RecoveryAction::StartHelper(StartReason::Stopped)
             ]
         );
+    }
+
+    #[test]
+    fn unloaded_helper_starts_again_at_the_next_recognition_without_a_backoff() {
+        let start = Instant::now();
+        let mut recovery = started_at(start);
+        recovery.unloaded();
+
+        let action = recovery.next_action(start + seconds(1));
+
+        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Unloaded));
     }
 
     #[test]

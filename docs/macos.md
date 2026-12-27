@@ -115,10 +115,13 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The first helper of a new build was ready after about 32 s, the first load of the model. A later helper was ready after 0.10 s.
   - A request of 21.3 MB (3024 x 1764 pixels, BGRA) got its answer in 0.09 to 0.24 s.
   - The footprint of the helper was 51 MB after the warm-up and 109 MB after the first large request. The process of TypeAlike no longer loads the model of Vision.
-- The helper keeps running after the idle timeout unloads the suggestion model (`docs/core/settings-window.md`, "Idle timeout"), because macOS already frees most of its memory by then. Measured on 2026-12-26 on an Apple M5 with a release build and made-up captures of 3024 x 1764 pixels with 40 drawn lines, while other programs ran:
-  - The rule before the measurement: stop the helper only when it holds 80 MB or more while idle, and no start of 20 takes more than 3 s.
-  - The footprint was 126 to 150 MB during 36 reads in two runs. After the last read of one run, it fell to 106 MB in the first minute, 83 MB after 80 s and 59 MB after 160 s, and it stayed there up to 16 min. In the other run, it was 117 MB after 2 min and 49 MB after 4 min. The shortest idle timeout is 15 min.
-  - 20 starts took 0.23 to 0.34 s up to the first answer. The first read after 16 min without a read took 0.50 s in the same helper.
+- When a stop unloads the suggestion model, TypeAlike also ends the helper to free its memory (`Shell::unload_ocr`): the idle timeout, a pause, the energy saver, a game or an app in full screen after its delay, and a full graphics card (`docs/core/settings-window.md`).
+  - The reads that core asked for before the stop come first. When a later read already waits, the helper stays.
+  - The next read that needs Vision starts a new helper at once, without the wait after a failure. This read takes longer by the start of the helper. Core starts no new warm-up.
+  - macOS sometimes loads the accurate model again for a later start of the same build, which takes about 25 s. Then the first read ends at its deadline of 4 s without lines of Vision, and the next reads get none until the load ends.
+  - Measured on 2026-12-26 on an Apple M5 with a release build and made-up captures of 3024 x 1764 pixels with 40 drawn lines, while other programs ran:
+    - The footprint was 126 to 150 MB during 36 reads in two runs. After the last read of one run, it fell to 106 MB in the first minute, 83 MB after 80 s and 59 MB after 160 s, and it stayed there up to 16 min. In the other run, it was 117 MB after 2 min and 49 MB after 4 min. The shortest idle timeout is 15 min.
+    - 20 starts took 0.23 to 0.34 s up to the first answer. The first read after 16 min without a read took 0.50 s in the same helper.
 - Vision makes each other recognition of the process wait for the load of the accurate model. Measured on 2026-11-28 on an Apple M5 with a test program and made-up captures:
   - The first accurate load of a new program took 23.7 to 27.9 s. A rebuilt test program at the same path paid it again in one run, but not in a run on 2026-12-03. Thus each new build and each update of TypeAlike likely pays it once. During it, a fast read on another queue waited 27.5 s. `ANECompilerService` used 20 to 24 s of CPU for that load, and the program 3.2 s.
   - In a later process, the warm-up image took 77 to 80 ms (median of 5 processes, quiet computer), and 247 ms with `taskpolicy -b`. This is the time without OCR after the first answer that needs one, also for a capture of a Herdr window of 1512 x 882 pt.
@@ -419,7 +422,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - `read the window of the previous app`: the id and the source of each read of the window of the app that the user left, with `waited_ms`, `duration_ms`, and the counts of its `lines` and `words`. It holds no text. The `ran OCR` record of its OCR has the span `app window read`.
   - `screen read got no answer`: core ended a read of the screen at its deadline, with the `source` of the read (`docs/core/prompt.md`, "Screen reads").
   - `warmed up OCR`: the time from the start of a helper to its first answer (`duration_ms`), the lines of its warm-up of the accurate level, and `is_ready`, whether the helper told that it is ready. Each helper writes one.
-  - `started the OCR helper`: TypeAlike started a helper, with the `reason` (`First`, `Hung`, `Failing` or `Stopped`, "Screen text") and `is_started`, which is false when the start failed.
+  - `started the OCR helper`: TypeAlike started a helper, with the `reason` (`First`, `Hung`, `Failing`, `Stopped` or `Unloaded`, "Screen text") and `is_started`, which is false when the start failed.
   - `the OCR helper stopped`: the helper stopped by itself, with its `status` when TypeAlike knows it, as `exit status: 1` or `signal: 11`.
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret, with its wrapped lines and its placement. Each record comes after the draw:
     - `drawn` tells where the text shows: `Overlay`, `Mirror` (also the card below the caret), or `Nothing` when the field gave no caret and no frame.

@@ -182,6 +182,11 @@ impl Ocr {
         self.recognizer.warm_up(Instant::now());
     }
 
+    /// Ends the helper to free its memory. The next OCR starts a new one.
+    pub(crate) fn unload(&mut self) {
+        self.recognizer.unload();
+    }
+
     /// Reads the text near the focused field of the app of `process` from a capture of the area
     /// of `ocr` in its window. `None` for a password field, or when the
     /// capture or the OCR fails.
