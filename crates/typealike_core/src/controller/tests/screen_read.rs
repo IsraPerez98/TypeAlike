@@ -193,6 +193,54 @@ fn answer_after_the_end_of_the_ocr_warm_up_reads_the_screen_with_ocr() {
     );
 }
 
+/// A harness as after [`harness_after_the_warm_up_start`] with the end of the warm-up, and the OCR
+/// read of its next key.
+fn harness_with_an_ocr_read() -> (Harness, ScreenReadId) {
+    let mut harness = harness_after_the_warm_up_start(&[Delivery::OcrWarmUpEnded]);
+    let tree_read =
+        key_read(&mut harness, Key::Char('i')).expect("the key after the warm-up reads the screen");
+    answer_without_lines(&mut harness, tree_read);
+    let ocr_read = harness
+        .take_calls()
+        .into_iter()
+        .find_map(|call| match call {
+            Call::ReadScreen(read, ScreenSource::Ocr(_)) => Some(read),
+            _ => None,
+        })
+        .expect("the answer without lines starts an OCR");
+    (harness, ocr_read)
+}
+
+fn end_ocr_warm_up(harness: &mut Harness) {
+    harness
+        .controller
+        .on_delivery(Delivery::OcrWarmUpEnded, &mut harness.shell);
+}
+
+#[test]
+fn key_after_a_later_ocr_warm_up_reads_the_screen_again_when_the_ocr_answered_before_its_end() {
+    let (mut harness, ocr_read) = harness_with_an_ocr_read();
+    answer_without_lines(&mut harness, ocr_read);
+    let read_during_the_warm_up = key_read(&mut harness, Key::Char('!'));
+
+    end_ocr_warm_up(&mut harness);
+    let read_after_the_warm_up = key_read(&mut harness, Key::Char('?'));
+
+    assert_eq!(read_during_the_warm_up, None);
+    assert!(read_after_the_warm_up.is_some());
+}
+
+#[test]
+fn key_after_a_later_ocr_warm_up_reads_nothing_when_the_ocr_answered_after_its_end() {
+    let (mut harness, ocr_read) = harness_with_an_ocr_read();
+
+    end_ocr_warm_up(&mut harness);
+    answer_without_lines(&mut harness, ocr_read);
+    let read = key_read(&mut harness, Key::Char('!'));
+
+    assert_eq!(read, None);
+}
+
 #[test]
 fn key_after_a_scroll_reads_the_screen_again() {
     let mut harness = Harness::new(Settings::default());

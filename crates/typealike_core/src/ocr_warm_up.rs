@@ -30,13 +30,8 @@ impl OcrWarmUp {
         is_due
     }
 
-    /// Ends the warm-up, and tells whether a running warm-up ended now.
-    pub(crate) fn end(&mut self) -> bool {
-        let was_running = *self == Self::Running;
-        if was_running {
-            *self = Self::Ended;
-        }
-        was_running
+    pub(crate) fn end(&mut self) {
+        *self = Self::Ended;
     }
 }
 
@@ -67,16 +62,5 @@ mod tests {
         warm_up.end();
 
         assert_eq!([starts[0], starts[1], warm_up.start()], [true, false, false]);
-    }
-
-    #[test]
-    fn only_the_end_of_a_running_warm_up_counts_as_its_end() {
-        let mut warm_up = OcrWarmUp::default();
-        let without_start = warm_up.end();
-        warm_up.start();
-
-        let ends = [warm_up.end(), warm_up.end()];
-
-        assert_eq!([without_start, ends[0], ends[1]], [false, true, false]);
     }
 }

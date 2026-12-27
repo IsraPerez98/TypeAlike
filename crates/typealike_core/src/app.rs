@@ -848,12 +848,13 @@ impl App {
         Some(SettledWork::ReadAppWindow { read, window })
     }
 
-    /// Ends the warm-up of the OCR, with its success or its failure. When a warm-up ran, the
-    /// session reads the screen again at its next key, because it read no OCR during the warm-up.
+    /// Ends the warm-up of the OCR, with its success or its failure. The session reads the screen
+    /// again at its next key, because it got no lines of the OCR during the warm-up. An OCR that
+    /// the platform loads again also ends a warm-up, before it answers the read that waits for it.
+    /// Thus only a read that ended without lines before that end comes again.
     pub fn on_ocr_warm_up_end(&mut self) {
-        if self.ocr_warm_up.end() {
-            self.engine.read_screen_again();
-        }
+        self.ocr_warm_up.end();
+        self.engine.read_screen_again();
     }
 
     /// Starts the warm-up of the OCR when `read` is the first answer after which an OCR is due, on
