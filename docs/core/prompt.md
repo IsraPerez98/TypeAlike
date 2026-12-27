@@ -26,7 +26,7 @@ Each section has a budget of estimated tokens. The whole preface has at most 200
 - The name: 20.
 - The text after the caret: 300 in an email app or web mail, 100 in other places. In an email reply, the quoted message that the user answers is in the field after the caret. A platform reads at most 900 characters after the caret (`MAX_CHARS_AFTER_CARET`).
 - The place line: 40 for the window title, 40 for the name of the field and 40 for its hint.
-- The screens of the previous apps: 300 for the lines of one app, and 600 for all of them on a graphics card (`Settings::previous_screens_tokens`). On the CPU, a prompt shows only the newest app, with at most 300 tokens.
+- The screens of the previous apps: 300 for the lines of one app, and 600 for all of them on a graphics card (`Settings::previous_screens_tokens`). On the CPU, only the app that the user used last can show, with at most 300 tokens.
   - The newest screen takes its budget from the 2000 tokens: all of it or none of it. The older screens come on top of the 2000 tokens, so they take no text from the screen, the earlier writing or the clipboard. Without room for the newest screen, the prompt shows none.
 - The screen text: 800 on a graphics card (`Settings::screen_tokens`). On the CPU, 500 when TypeAlike prepares the prompt before the first key (the switch "Prepare suggestions early" on), else 300. More screen text is too slow to decode on the CPU at the first key. In a chat or an email app, the lines of the last prompt can use 25 percent more ("Order of the lines").
 - The last line above the field that holds a letter one more time, only when the whole line fits and the prompt knows the row of the caret ("Field that hides its text").
@@ -242,7 +242,15 @@ The pass rules, fixed before the runs of each form:
 - With eight short windows of other topics (emails, minutes, notes, articles), three apps that always show harmed 14 cases, helped 5 and gave 3 new leaks.
 - `recent_apps.jsonl` with the rule, against only the newest app without the rule: `oldest`, `middle` and `sum` have 24 matches of 36 (24 helped, 0 harmed), and `full` has 13 of 16 (10 helped, 1 harmed). With three apps always, they had 29 and 14.
 - `previous_app.jsonl` with the rule: the groups with a fact in the window have 23 of the 25 matches from before. In all 60 cases, 3 matches went away and no leak came.
-- An app that joins after a pause delays no ghost text. With the timed typing (50 cases of `oldest`, `middle`, `sum` and `unrelated`, two runs of each build), a ghost text came before the next key at 1633 and 1634 of 1819 keys, against 1625 with only the newest app. It was right at 1113 and 1114 keys, against 822.
+- Timed typing (`--timed-typing on`) counts the keys that have the right ghost text before the next key. Each number is one run, and the runs that repeated differ by at most 1 key:
+
+| Cases | Keys | Right, newest app always | Right, with the rule | In time, newest app always | In time, with the rule |
+|---|---|---|---|---|---|
+| `chat` and `replies` after an unrelated window (86) | 2881 | 1762 | 1808 | 2678 | 2706 |
+| `oldest`, `middle`, `sum` and `unrelated` of `recent_apps.jsonl` (50) | 1819 | 822 | 1115 | 1625 | 1617 |
+| `use-*` of `previous_app.jsonl`, the fact is in the newest app (28) | 517 | 356 | 327 | 487 | 480 |
+
+- The rule thus costs right keys when only the newest app holds the fact, because the app joins after its word and a pause. It wins right keys in usual writing (32 cases better and 17 worse, p = 0.044) and when an older app holds the fact.
 - The words of the last 3 lines keep 60 of the 64 older windows of `recent_apps.jsonl` that hold a fact, and let 40 of the 652 unrelated windows of the five sets pass. The words of the whole screen keep 61 and let 101 pass. In `recent_apps.jsonl`, where all windows are about the same kind of work, the words of the whole screen let 88 of 118 windows without the fact pass.
 
 ## Text before the caret
