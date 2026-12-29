@@ -40,11 +40,13 @@ pub(crate) const WEB_AREA_ROLE: &str = "AXWebArea";
 const DOM_CLASS_LIST_ATTRIBUTE: &str = "AXDOMClassList";
 const CHILDREN_ATTRIBUTE: &str = "AXChildren";
 const QUERY_TIMEOUT_SECONDS: f32 = 0.1;
-/// The roles of the controls that take no typed text. Chromium gives some of them text, as if they
-/// were fields. A cell is not one, because it can be the cell of a spreadsheet.
-const CONTROL_ROLES: [&str; 11] = [
+/// The roles of the controls that take no typed text, and of a number field (`AXIncrementor`), which
+/// takes only a number. Chromium gives some of them text, as if they were fields. A cell is not one,
+/// because it can be the cell of a spreadsheet.
+const CONTROL_ROLES: [&str; 12] = [
     "AXButton",
     "AXCheckBox",
+    "AXIncrementor",
     "AXLink",
     "AXMenuButton",
     "AXMenuItem",
@@ -56,10 +58,10 @@ const CONTROL_ROLES: [&str; 11] = [
     "AXSlider",
 ];
 /// The roles of the elements that take no typed text when they give no text range: a list, as
-/// the icons of Finder, a heading and a stepper. Chromium gives a text range to such an element
-/// that gives text, as a list in an editor. A heading with a text range also needs a settable
-/// value (`RANGE_WITHOUT_EDIT_ROLES` in `focus/surroundings.rs`).
-const TEXT_RANGE_CONTROL_ROLES: [&str; 3] = ["AXHeading", "AXIncrementor", "AXList"];
+/// the icons of Finder, and a heading. Chromium gives a text range to such an element that gives
+/// text, as a list in an editor. A heading with a text range also needs a settable value
+/// (`RANGE_WITHOUT_EDIT_ROLES` in `focus/surroundings.rs`).
+const TEXT_RANGE_CONTROL_ROLES: [&str; 2] = ["AXHeading", "AXList"];
 
 /// Returns whether TypeAlike may use Accessibility, without a prompt.
 pub(crate) fn is_trusted() -> bool {
@@ -102,16 +104,17 @@ pub(crate) fn is_search_field(element: &AXUIElement) -> bool {
     copy_string(element, SUBROLE_ATTRIBUTE).is_some_and(|subrole| subrole == SEARCH_FIELD_SUBROLE)
 }
 
-/// Whether `element` is a control that takes no typed text, as a button, a link or a list of files.
+/// Whether `element` is a control that takes no typed text or only a number, as a button, a link, a
+/// list of files or a number field.
 pub(crate) fn is_control_element(element: &AXUIElement) -> bool {
     is_control(copy_string(element, ROLE_ATTRIBUTE).as_deref(), || {
         selected_range(element).is_some()
     })
 }
 
-/// Whether an element with `role` takes no typed text: a role of [`CONTROL_ROLES`], or a role of
+/// Whether an element with `role` is a control: a role of [`CONTROL_ROLES`], or a role of
 /// [`TEXT_RANGE_CONTROL_ROLES`] without a text range. The read of `has_text_range` runs only for
-/// these roles.
+/// the second list.
 fn is_control(role: Option<&str>, has_text_range: impl FnOnce() -> bool) -> bool {
     role.is_some_and(|role| {
         CONTROL_ROLES.contains(&role) || (TEXT_RANGE_CONTROL_ROLES.contains(&role) && !has_text_range())
@@ -389,16 +392,17 @@ mod tests {
     }
 
     #[test]
-    fn slider_outline_button_row_and_progress_indicator_take_no_typed_text() {
+    fn slider_number_field_outline_button_row_and_progress_indicator_are_controls_with_a_text_range() {
         let roles = [
             "AXSlider",
+            "AXIncrementor",
             "AXOutline",
             "AXButton",
             "AXRow",
             "AXProgressIndicator",
         ];
 
-        assert_eq!(roles.map(|role| is_control(Some(role), || true)), [true; 5]);
+        assert_eq!(roles.map(|role| is_control(Some(role), || true)), [true; 6]);
     }
 
     #[test]
@@ -409,17 +413,17 @@ mod tests {
     }
 
     #[test]
-    fn list_heading_and_stepper_without_a_text_range_take_no_typed_text() {
-        let roles = ["AXList", "AXHeading", "AXIncrementor"];
+    fn list_and_heading_without_a_text_range_take_no_typed_text() {
+        let roles = ["AXList", "AXHeading"];
 
-        assert_eq!(roles.map(|role| is_control(Some(role), || false)), [true; 3]);
+        assert_eq!(roles.map(|role| is_control(Some(role), || false)), [true; 2]);
     }
 
     #[test]
-    fn list_heading_and_stepper_with_a_text_range_can_take_typed_text() {
-        let roles = ["AXList", "AXHeading", "AXIncrementor"];
+    fn list_and_heading_with_a_text_range_can_take_typed_text() {
+        let roles = ["AXList", "AXHeading"];
 
-        assert_eq!(roles.map(|role| is_control(Some(role), || true)), [false; 3]);
+        assert_eq!(roles.map(|role| is_control(Some(role), || true)), [false; 2]);
     }
 
     #[test]

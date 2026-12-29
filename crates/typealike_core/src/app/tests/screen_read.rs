@@ -186,15 +186,11 @@ fn session_in_a_field_that_shows_its_text_only_on_the_screen_reads_at_the_first_
 }
 
 #[test]
-fn settled_password_field_reads_no_screen() {
-    let mut app = App::new();
+fn settled_password_field_and_control_read_no_screen() {
+    let works = [Field::Excluded, Field::Control]
+        .map(|field| App::new().on_input_settled(&TextField { field, ..MAIL }));
 
-    let work = app.on_input_settled(&TextField {
-        field: Field::Excluded,
-        ..MAIL
-    });
-
-    assert_eq!(work, None);
+    assert_eq!(works, [None, None]);
 }
 
 #[test]

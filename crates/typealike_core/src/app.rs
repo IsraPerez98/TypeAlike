@@ -670,8 +670,8 @@ impl App {
     /// The work of [`on_input_settled`](Self::on_input_settled) for the focused field of `desktop`,
     /// where the read of the screen already `has_waited` or not.
     fn settled_field_work(&mut self, has_waited: bool, desktop: &dyn Desktop) -> Option<SettledWork> {
-        let is_excluded = desktop.field() == Field::Excluded;
-        if !self.offers_suggestions() || is_excluded || !self.allows_suggestions_in(desktop) {
+        let is_open = desktop.field() == Field::Open;
+        if !self.offers_suggestions() || !is_open || !self.allows_suggestions_in(desktop) {
             return None;
         }
         self.engine.follow_key_ended_session(desktop);
@@ -1007,7 +1007,7 @@ impl App {
     pub fn should_wake_field_text(&self, desktop: &dyn Desktop) -> bool {
         let surroundings = desktop.surroundings();
         self.offers_suggestions()
-            && desktop.field() != Field::Excluded
+            && desktop.field() == Field::Open
             && !surroundings.holds_text()
             && FieldPlace::of(&surroundings).is_on_in(&self.suggestion_places)
     }
@@ -1069,8 +1069,10 @@ impl App {
         self.settled_reads.restart();
         let field = desktop.field();
         self.is_in_open_field = field == Field::Open;
-        if field == Field::Excluded {
-            if matches!(key, Key::Char(character) if !character.is_whitespace() && !character.is_control()) {
+        if !self.is_in_open_field {
+            let is_typed_letter =
+                matches!(key, Key::Char(character) if !character.is_whitespace() && !character.is_control());
+            if field == Field::Excluded && is_typed_letter {
                 self.engine.forget_app_screen(desktop);
             }
             self.idle_field_place = None;

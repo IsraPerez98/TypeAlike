@@ -587,6 +587,9 @@ impl fmt::Debug for Surroundings {
 pub enum Field {
     /// An ordinary text field.
     Open,
+    /// A control that takes no text or only a number, as a button or a number field. It gets no
+    /// suggestions, and a character typed there is no part of a password.
+    Control,
     /// A field TypeAlike stays out of: passwords, its own windows, apps it cannot type into.
     Excluded,
 }

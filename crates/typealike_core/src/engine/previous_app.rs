@@ -232,7 +232,7 @@ impl Engine {
             return;
         };
         let is_drawn_terminal = self.drawn_terminal_cursor().is_some();
-        let is_hidden_place = desktop.field() == Field::Excluded
+        let is_hidden_place = desktop.field() != Field::Open
             || (surroundings.is_window_without_field && !is_drawn_terminal)
             || place::is_excluded_field(&surroundings)
             || app.is_private_window;

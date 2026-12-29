@@ -311,20 +311,18 @@ impl FocusTracker {
     }
 
     /// Classifies the focused control right now: excluded for ineligible apps, for a control that
-    /// can hide its text, for a control that takes no typed text, for a text range that the user
-    /// cannot edit, and for an element without text that holds a password field.
+    /// can hide its text, for a text range that the user cannot edit, and for an element without
+    /// text that holds a password field. A control for a control that takes no typed text or only a
+    /// number.
     pub(crate) fn field(&self) -> Field {
-        if self.is_frontmost_eligible()
-            && !can_focused_element_hide_text(&self.system_wide)
-            && !self.focused().is_some_and(|focused| {
-                can_element_hide_text(&focused.element)
-                    || is_control_element(&focused.element)
-                    || holds_no_typed_text(focused)
-            })
-        {
-            Field::Open
-        } else {
-            Field::Excluded
+        if !self.is_frontmost_eligible() || can_focused_element_hide_text(&self.system_wide) {
+            return Field::Excluded;
+        }
+        match self.focused() {
+            Some(focused) if can_element_hide_text(&focused.element) => Field::Excluded,
+            Some(focused) if is_control_element(&focused.element) => Field::Control,
+            Some(focused) if holds_no_typed_text(focused) => Field::Excluded,
+            _ => Field::Open,
         }
     }
 

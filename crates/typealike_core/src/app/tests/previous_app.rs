@@ -372,6 +372,10 @@ fn screen_read_that_answers_in_a_field_without_suggestions_never_shows_in_anothe
             ..document()
         },
         Window {
+            field: Field::Control,
+            ..document()
+        },
+        Window {
             is_search_field: true,
             ..document()
         },
@@ -394,7 +398,7 @@ fn screen_read_that_answers_in_a_field_without_suggestions_never_shows_in_anothe
         prompt_after_key(&mut app, &chat())
     });
 
-    assert_eq!(prompts.map(|prompt| prompt.contains(NORTH)), [false; 2]);
+    assert_eq!(prompts.map(|prompt| prompt.contains(NORTH)), [false; 3]);
 }
 
 #[test]
@@ -422,6 +426,22 @@ fn space_in_a_field_without_suggestions_keeps_the_screen_of_the_app() {
     let mut app = app();
     read_and_leave(&mut app, &document(), document_screen());
     app.on_key(Key::Char(' '), Press::First, &excluded);
+    app.on_context_lost();
+
+    let prompt = prompt_after_key(&mut app, &chat());
+
+    assert!(prompt.contains(BLOCK), "{prompt}");
+}
+
+#[test]
+fn digit_typed_in_a_number_field_keeps_the_screen_of_the_app() {
+    let number_field = Window {
+        field: Field::Control,
+        ..document()
+    };
+    let mut app = app();
+    read_and_leave(&mut app, &document(), document_screen());
+    app.on_key(Key::Char('7'), Press::First, &number_field);
     app.on_context_lost();
 
     let prompt = prompt_after_key(&mut app, &chat());

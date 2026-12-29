@@ -119,22 +119,24 @@ fn key_that_a_partial_completion_added_keeps_the_request_when_suggestions_show_c
 }
 
 #[test]
-fn excluded_field_gets_no_suggestion() {
-    let mut app = App::new();
+fn excluded_field_and_control_get_no_suggestion() {
+    let reactions = [Field::Excluded, Field::Control].map(|field| {
+        let mut app = App::new();
+        app.on_key(Key::Char('B'), Press::First, &FakeDesktop(field))
+    });
 
-    let reaction = app.on_key(Key::Char('B'), Press::First, &FakeDesktop(Field::Excluded));
-
-    assert_eq!(reaction, Reaction::Hide);
+    assert_eq!(reactions, [Reaction::Hide, Reaction::Hide]);
 }
 
 #[test]
-fn excluded_field_forgets_typed_context() {
-    let mut app = app_showing("est");
-    app.on_key(Key::Char('x'), Press::First, &FakeDesktop(Field::Excluded));
+fn excluded_field_and_control_forget_typed_context() {
+    let reactions = [Field::Excluded, Field::Control].map(|field| {
+        let mut app = app_showing("est");
+        app.on_key(Key::Char('x'), Press::First, &FakeDesktop(field));
+        type_key(&mut app, 'r')
+    });
 
-    let reaction = type_key(&mut app, 'r');
-
-    assert_eq!(reaction, request("r"));
+    assert_eq!(reactions, [request("r"), request("r")]);
 }
 
 #[test]

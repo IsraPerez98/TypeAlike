@@ -269,13 +269,15 @@ fn settled_input_in_an_app_where_suggestions_are_off_does_not_wake_the_field_tex
 }
 
 #[test]
-fn settled_input_in_an_excluded_field_does_not_wake_the_field_text() {
-    let mut harness = Harness::new(Settings::default());
-    harness.shell.field = Field::Excluded;
+fn settled_input_in_an_excluded_field_or_a_control_does_not_wake_the_field_text() {
+    let wakes = [Field::Excluded, Field::Control].map(|field| {
+        let mut harness = Harness::new(Settings::default());
+        harness.shell.field = field;
+        harness.settle_input();
+        harness.shell.field_text_wakes
+    });
 
-    harness.settle_input();
-
-    assert_eq!(harness.shell.field_text_wakes, 0);
+    assert_eq!(wakes, [0, 0]);
 }
 
 #[test]
