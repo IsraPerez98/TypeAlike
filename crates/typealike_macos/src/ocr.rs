@@ -2,6 +2,7 @@
 //! text: `ScreenCaptureKit` captures a band of the window around the focused field, and Vision
 //! recognizes the text in it. This needs the Screen & System Audio Recording permission.
 
+mod cursor_cover;
 mod frame;
 mod helper;
 mod recognizer;
@@ -40,6 +41,7 @@ use crate::accessibility::{self, ROLE_ATTRIBUTE, WEB_AREA_ROLE, WINDOW_ROLE};
 use crate::energy_saver;
 use crate::focus::{self, FocusedField, FrontWindow};
 use crate::geometry::{contains, frame_of, intersection, moved_by, screen_rect};
+use cursor_cover::CapturePixels;
 use recognizer::{HelperCommand, Recognizer};
 
 /// The height of the window above and below the field that the OCR reads, in points. Core keeps
@@ -216,6 +218,10 @@ impl Ocr {
         }
         let typing_area = (!field.is_drawn()).then_some(field.frame);
         let text = capture.and_then(|capture| {
+            let capture = match &cursor {
+                Some(look) => capture.with_covered_cursors(&look.blocks),
+                None => capture,
+            };
             let (capture, field_frame) = match ocr.area {
                 ReadArea::PaneAround(_) if !field.is_window_without_field => return None,
                 ReadArea::PaneAround(cell) => {
@@ -307,6 +313,66 @@ impl Ocr {
 }
 
 impl Capture {
+    /// The capture with each solid block of `blocks`, the block cursors that it shows, painted over
+    /// ([`CapturePixels::cover_solid_block`]), so that Vision reads only the text beside it. The
+    /// capture itself when no block is solid.
+    fn with_covered_cursors(self, blocks: &[ScreenRect]) -> Self {
+        match self.image_with_covered_cursors(blocks) {
+            Some(image) => Self { image, ..self },
+            None => self,
+        }
+    }
+
+    fn image_with_covered_cursors(&self, blocks: &[ScreenRect]) -> Option<CFRetained<CGImage>> {
+        if blocks.is_empty() {
+            return None;
+        }
+        let image = &*self.image;
+        let mut bytes = CGDataProvider::data(CGImage::data_provider(Some(image)).as_deref())?.to_vec();
+        let mut pixels = CapturePixels {
+            bytes: &mut bytes,
+            layout: PixelLayout::of(image),
+        };
+        let edge = to_pixels(1.0, self.scale);
+        let painted = blocks
+            .iter()
+            .filter(|&&block| pixels.cover_solid_block(&self.sampled_pixels(block), edge))
+            .count();
+        if painted == 0 {
+            return None;
+        }
+        let provider = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(&bytes)))?;
+        // SAFETY: the provider holds the bytes of `image` with the layout of `image`, and the decode
+        // array can be null.
+        unsafe {
+            CGImage::new(
+                CGImage::width(Some(image)),
+                CGImage::height(Some(image)),
+                CGImage::bits_per_component(Some(image)),
+                CGImage::bits_per_pixel(Some(image)),
+                CGImage::bytes_per_row(Some(image)),
+                CGImage::color_space(Some(image)).as_deref(),
+                CGImage::bitmap_info(Some(image)),
+                Some(&provider),
+                ptr::null(),
+                false,
+                CGColorRenderingIntent::RenderingIntentDefault,
+            )
+        }
+    }
+
+    /// The pixels from the first to the last pixel that [`field_pixels`] takes of `block`.
+    fn sampled_pixels(&self, block: ScreenRect) -> PixelRect {
+        let column = |point: i32| to_pixels(f64::from(point) - self.band.origin.x, self.scale);
+        let row = |point: i32| to_pixels(f64::from(point) - self.band.origin.y, self.scale);
+        PixelRect {
+            left: column(block.left),
+            top: row(block.top),
+            right: column(block.right - 1) + 1,
+            bottom: row(block.bottom - 1) + 1,
+        }
+    }
+
     /// The part of the capture that shows the pane around `cell` ([`ScreenPixels::pane_around`]),
     /// or `None` when it shows no such pane.
     fn pane_around(&self, cell: ScreenRect) -> Option<Self> {
@@ -860,12 +926,7 @@ fn to_pixels(points: f64, scale: f64) -> usize {
 fn pixels_hash(capture: &Capture, typing_area: Option<CGRect>) -> Option<u64> {
     let image = &*capture.image;
     let data = CGDataProvider::data(CGImage::data_provider(Some(image)).as_deref())?;
-    let layout = PixelLayout {
-        width: CGImage::width(Some(image)),
-        height: CGImage::height(Some(image)),
-        bytes_per_row: CGImage::bytes_per_row(Some(image)),
-        bytes_per_pixel: CGImage::bits_per_pixel(Some(image)) / 8,
-    };
+    let layout = PixelLayout::of(image);
     let mask = PixelRect::of_typing_area(typing_area, capture.band.origin, capture.scale);
     // SAFETY: `data` is a copy of the pixels that nothing changes.
     let pixels = unsafe { data.as_bytes_unchecked() };
@@ -880,8 +941,19 @@ struct PixelLayout {
     bytes_per_pixel: usize,
 }
 
+impl PixelLayout {
+    fn of(image: &CGImage) -> Self {
+        Self {
+            width: CGImage::width(Some(image)),
+            height: CGImage::height(Some(image)),
+            bytes_per_row: CGImage::bytes_per_row(Some(image)),
+            bytes_per_pixel: CGImage::bits_per_pixel(Some(image)) / 8,
+        }
+    }
+}
+
 /// The columns `left..right` of the rows `top..bottom` of an image.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 struct PixelRect {
     left: usize,
     top: usize,
@@ -975,12 +1047,7 @@ impl ChannelOffsets {
 fn field_pixels(image: &CGImage, band: CGRect, scale: f64, field: CGRect) -> Option<ScreenPixels> {
     let area = screen_rect(intersection(field, band)?);
     let data = CGDataProvider::data(CGImage::data_provider(Some(image)).as_deref())?;
-    let layout = PixelLayout {
-        width: CGImage::width(Some(image)),
-        height: CGImage::height(Some(image)),
-        bytes_per_row: CGImage::bytes_per_row(Some(image)),
-        bytes_per_pixel: CGImage::bits_per_pixel(Some(image)) / 8,
-    };
+    let layout = PixelLayout::of(image);
     let offsets = ChannelOffsets::of(
         CGImage::alpha_info(Some(image)),
         CGImage::byte_order_info(Some(image)),
@@ -1449,14 +1516,20 @@ mod tests {
     /// 40 x 30 points at its bottom right corner has the gray `pane`, and the rest has `outside`.
     /// The pixel at the bottom right corner of the pane has the gray `corner`.
     fn capture_with_a_pane(outside: u8, pane: u8, corner: u8) -> Capture {
+        capture_with(|column, row| match (column, row) {
+            (119, 79) => corner,
+            (40.., 20..) => pane,
+            _ => outside,
+        })
+    }
+
+    /// A capture with 2 pixels for each point of a window of 60 x 40 points at (100, 50), where the
+    /// pixel at a column and a row has the gray of `gray_at`.
+    fn capture_with(gray_at: impl Fn(usize, usize) -> u8) -> Capture {
         let (width, height) = (120, 80);
         let bytes = (0..height)
             .flat_map(|row| (0..width).map(move |column| (column, row)))
-            .flat_map(|position| match position {
-                (119, 79) => [corner; 4],
-                (40.., 20..) => [pane; 4],
-                _ => [outside; 4],
-            })
+            .flat_map(|(column, row)| [gray_at(column, row); 4])
             .collect::<Vec<u8>>();
         let provider = CGDataProvider::with_cf_data(Some(&CFData::from_bytes(&bytes))).expect("a provider");
         let color_space = CGColorSpace::new_device_rgb().expect("a color space");
@@ -1482,6 +1555,47 @@ mod tests {
             band: frame(100.0, 50.0, 60.0, 40.0),
             scale: 2.0,
         }
+    }
+
+    /// The gray of a pixel of a dark terminal with a solid block cursor of 7.5 x 16 points at
+    /// (110, 60).
+    fn gray_of_a_solid_cursor(column: usize, row: usize) -> u8 {
+        match (column, row) {
+            (20..35, 20..52) => 220,
+            _ => 30,
+        }
+    }
+
+    fn cursor_blocks_of(capture: &Capture) -> Vec<ScreenRect> {
+        field_pixels(&capture.image, capture.band, capture.scale, capture.band)
+            .expect("the pixels of the capture")
+            .cursor_blocks()
+    }
+
+    #[test]
+    fn covered_capture_shows_no_solid_block_cursor() {
+        let capture = capture_with(gray_of_a_solid_cursor);
+        let blocks = cursor_blocks_of(&capture);
+
+        let covered = capture.with_covered_cursors(&blocks);
+
+        let blank = capture_with(|_, _| 30);
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(pixels_hash(&covered, None), pixels_hash(&blank, None));
+    }
+
+    #[test]
+    fn block_cursor_on_a_letter_stays_in_the_covered_capture() {
+        let capture = capture_with(|column, row| match (column, row) {
+            (26..29, 30..44) => 30,
+            _ => gray_of_a_solid_cursor(column, row),
+        });
+        let blocks = cursor_blocks_of(&capture);
+
+        let covered = capture.with_covered_cursors(&blocks);
+
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(cursor_blocks_of(&covered), blocks);
     }
 
     const CELL_IN_THE_PANE: ScreenRect = ScreenRect {

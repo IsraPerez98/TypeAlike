@@ -56,9 +56,9 @@ const CUT_MARK: &str = "…";
 /// terminal writes a key back, the cursor is one space after the prompt mark.
 const MAX_TYPED_LINE_GAP_IN_CELLS: i32 = 2;
 /// The least space between the end of the typed line of a terminal and its block cursor that is a
-/// space after the text, in percent of a cell. The last letter of a line ends before the end of
-/// its cell, a narrow sign such as a period about half a cell before it.
-const MIN_END_SPACE_PERCENT_OF_CELL: i32 = 75;
+/// space after the text, in percent of a cell. The frame of a line without a space at its end stops
+/// at most about a third of a cell before the cursor, also after a narrow sign such as a period.
+const MIN_END_SPACE_PERCENT_OF_CELL: i32 = 50;
 
 /// What the prompt knows of the text of the focused field, for the lines of the screen.
 #[derive(Debug, Clone, Copy)]
@@ -2142,9 +2142,10 @@ mod tests {
     }
 
     #[test]
-    fn text_before_cursor_ends_with_a_space_when_a_cell_is_free_before_the_cursor() {
+    fn text_before_cursor_ends_with_a_space_when_half_a_cell_is_free_before_the_cursor() {
         let rows = [
             input_line("❯ fix the bug", 300, 551),
+            input_line("❯ fix the bug", 300, 555),
             input_line("❯ fix the bug", 300, 556),
         ];
 
@@ -2152,7 +2153,11 @@ mod tests {
 
         assert_eq!(
             texts,
-            [Ok("fix the bug ".to_owned()), Ok("fix the bug".to_owned())]
+            [
+                Ok("fix the bug ".to_owned()),
+                Ok("fix the bug ".to_owned()),
+                Ok("fix the bug".to_owned())
+            ]
         );
     }
 

@@ -92,6 +92,18 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The OCR read gives that look to core right after the capture, before Vision reads the text (`Delivery::CursorLook`). Then the answer of the read gives the same look with the text.
   - The look takes one pixel for each point of the field: the top left pixel of the point (`field_pixels`). It reads the order of the color bytes from the alpha and the byte order of the image (`ChannelOffsets`).
   - The pixels and the search for the blocks took about 14 ms for each capture of a Herdr window of 1512 x 882 pt in a release build, on the queue of the screen reads.
+- Solid block cursor in the OCR:
+  - Vision takes a solid block cursor for a part of the text beside it. The frame of the line then holds the block, and sometimes the text gets a "|", a "_" or a "1" for it.
+  - Thus the OCR read paints each solid block of the look over with the color at its right, before Vision reads the capture (`Capture::with_covered_cursors`, `ocr/cursor_cover.rs`).
+  - A block with a letter in it stays, because Vision reads that letter. A placeholder and a cursor inside the text thus give the same lines as without this step.
+  - The look takes one pixel for each point, so it can miss one column or row of pixels at each side of the block. The paint also covers up to one point more on each side, but only columns and rows of one color. A letter that touches the block stays.
+  - The hash of the pixels comes after this step, so a cursor that blinks after the text starts no new OCR.
+  - Measured on 2026-12-29 with 1152 made-up terminal images (Menlo, SF Mono and Monaco, 1 and 2 pixels for each point, dark and light) through the code of the read and Vision:
+    - Cursor right after the text: the session gets the right text in 175 of 192 images, against 51 without the paint.
+    - Cursor one space after the text: 175 of 192, against 89. This count also holds the new limit of the space at the end (`docs/core/prompt.md`, "Field that hides its text").
+    - Most of the other images give no text, because Vision reads the prompt mark and a text of one letter as one word (">a"). In 3 images of each group, Vision reads the last sign wrong, as "l" for "|".
+    - Cursor on a letter, on a space in the text or on a placeholder (768 images): no image gives text, against 3 without the paint.
+  - The paint took 2 to 4 ms for a capture of 1512 x 882 pt with 2 pixels for each point.
 - The OCR reads at the accurate level of Vision, because the fast level reads only 6 languages (`recognize`, `docs/core/prompt.md`, "Level of the OCR").
 - Vision loads the model of the accurate level at its first recognition in a process. In a new program, such as a new build, the first load took 24 to 53 s. Each later process of that program took about 75 ms. A screen read waits for the load only in the first second after the start of the helper.
 - Vision has no time limit for a recognition, and no call that stops a recognition or resets the state of Vision. Thus Vision runs in a helper process (`ocr/helper.rs`): TypeAlike starts its own program with `--ocr-helper` (`OCR_HELPER_FLAG`). The `main` of the bin looks for the flag first, before the log and the lock of the single instance.
