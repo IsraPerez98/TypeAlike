@@ -676,7 +676,7 @@ mod tests {
             .filter(|&byte| !one_byte_texts.contains(&[byte]))
             .collect::<Vec<_>>();
 
-        assert_eq!(bytes_without_a_token, []);
+        assert_eq!(bytes_without_a_token, Vec::<u8>::new());
     }
 
     #[test]

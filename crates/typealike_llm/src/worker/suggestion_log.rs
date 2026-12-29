@@ -100,7 +100,7 @@ fn milliseconds(duration: Duration) -> f64 {
 pub(super) struct CompletionLog {
     /// The number of the last completion.
     completions: u64,
-    /// The prompt of the last `completed` record.
+    /// The prompt of the last `completed` record, as the record holds it.
     prompt: String,
 }
 
@@ -117,16 +117,26 @@ impl CompletionLog {
     /// Writes the completion `request` and its `result`, when the log is on. The prompt of each
     /// record is the start of the prompt of the `completed` record before, up to
     /// `prompt_shared_chars` characters, and then `prompt_tail`. A request with a `max_tokens` of
-    /// zero only prepares a prompt.
+    /// zero only prepares a prompt. When the request has `masked_chars`, the record holds a mask in
+    /// place of these characters at the end of the prompt, and of each text of the request and of
+    /// the answer, which can repeat them. The next record shares the masked prompt.
     pub(super) fn completed(
         &mut self,
         request: &InferenceRequest,
         result: Result<&(Completion, Stop), &InferenceError>,
         timing: Timing,
     ) {
-        if !SuggestionLog::of_run().is_on() {
-            return;
+        if SuggestionLog::of_run().is_on() {
+            self.write_completed(request, result, timing);
         }
+    }
+
+    fn write_completed(
+        &mut self,
+        request: &InferenceRequest,
+        result: Result<&(Completion, Stop), &InferenceError>,
+        timing: Timing,
+    ) {
         let InferenceRequest::Complete {
             prompt,
             max_tokens,
@@ -138,30 +148,46 @@ impl CompletionLog {
             sentence_end,
             line_after,
             dictionary_guesses,
+            masked_chars,
         } = request
         else {
             return;
         };
-        let shared_chars = shared_start_chars(&prompt.0, &self.prompt);
-        let prompt_tail = prompt.0.chars().skip(shared_chars).collect::<String>();
-        prompt.0.clone_into(&mut self.prompt);
+        let logged_prompt = masked_chars.mask_end_of(&prompt.0);
+        let shared_chars = shared_start_chars(&logged_prompt, &self.prompt);
+        let prompt_tail = logged_prompt.chars().skip(shared_chars).collect::<String>();
+        self.prompt = logged_prompt;
+        let logged_text = masked_chars.logged_text();
+        let logged = |text: &str| logged_text.of(text).into_owned();
+        let logged_guesses = dictionary_guesses
+            .0
+            .iter()
+            .map(|guess| logged(guess))
+            .collect::<Vec<_>>();
+        let logged_next_words = next_word_bias
+            .0
+            .iter()
+            .map(|(word, bias)| (logged(word), bias))
+            .collect::<Vec<_>>();
         let completion = result.ok().map(|(completion, _)| completion);
+        let correction = completion.and_then(|completion| completion.correction.as_ref());
         let stop = result.ok().map(|(_, stop)| stop);
         let fix_candidate = stop.and_then(|stop| stop.fix_candidate.as_ref());
         tracing::info!(
             target: SUGGESTION_LOG_TARGET,
             prompt_shared_chars = shared_chars,
             prompt_tail,
+            masked_chars = masked_chars.0,
             max_tokens = max_tokens.0,
             min_log_probability = min_log_probability.map(|min| min.0),
             ?typo_check,
             finished_word_fix = finished_word_fix.map(|min| min.0),
-            dictionary_guesses = ?dictionary_guesses.0,
+            dictionary_guesses = ?logged_guesses,
             ?sentence_end,
             line_after = line_after.as_str(),
             word_bias_version = word_bias.as_ref().map(|bias| bias.version),
-            next_words = ?next_word_bias.0,
-            text = completion.map(|completion| completion.text.as_str()),
+            next_words = ?logged_next_words,
+            text = completion.map(|completion| logged(&completion.text)),
             tokens = completion.map(|completion| completion.tokens.0),
             queue_wait_ms = milliseconds(timing.queue_wait),
             duration_ms = milliseconds(timing.duration),
@@ -176,15 +202,13 @@ impl CompletionLog {
                 )
             }),
             typed_log_probability = completion.map(|completion| completion.typed_log_probability.0),
-            correction_typed =
-                completion.and_then(|completion| Some(completion.correction.as_ref()?.typed.as_str())),
-            correction_fixed =
-                completion.and_then(|completion| Some(completion.correction.as_ref()?.fixed.as_str())),
+            correction_typed = correction.map(|correction| logged(&correction.typed)),
+            correction_fixed = correction.map(|correction| logged(&correction.fixed)),
             stop = stop.map(|stop| tracing::field::debug(stop.reason)),
             chosen_tokens = stop.map(|stop| stop.chosen_tokens),
-            dropped_text = stop.map(|stop| stop.dropped_text.as_str()),
-            cut_text = stop.map(|stop| stop.cut_text.as_str()),
-            fix_candidate = fix_candidate.map(|fix| fix.letters.as_str()),
+            dropped_text = stop.map(|stop| logged(&stop.dropped_text)),
+            cut_text = stop.map(|stop| logged(&stop.cut_text)),
+            fix_candidate = fix_candidate.map(|fix| logged(&fix.letters)),
             fix_candidate_log_probability = fix_candidate.map(|fix| fix.log_probability.0),
             error = result.err().map(tracing::field::debug),
             "completed"
@@ -210,7 +234,137 @@ fn shared_start_chars(text: &str, earlier: &str) -> usize {
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+    use std::sync::{Arc, Mutex};
+
+    use typealike_core::MaskedChars;
+    use typealike_core::inference::{
+        Correction, DictionaryGuesses, LogProbability, NextWordBias, Prompt, SentenceEnd, TokenCount,
+        TypoCheck,
+    };
+
+    use crate::worker::correction::TypoFix;
+    use crate::worker::generation::StopReason;
+
     use super::*;
+
+    /// A made-up secret whose characters are in no other text of a record.
+    const SECRET: &str = "ʘɮʢʞ";
+
+    #[derive(Clone, Default)]
+    struct WrittenLines(Arc<Mutex<Vec<u8>>>);
+
+    impl io::Write for WrittenLines {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().expect("no writer panics").write(bytes)
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Writes the completion of each request of `requests` in one log, each with `answer`, and
+    /// returns the records.
+    fn records_of(requests: &[InferenceRequest], answer: &(Completion, Stop)) -> Vec<String> {
+        let lines = WrittenLines::default();
+        let writer = lines.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            let mut log = CompletionLog::default();
+            for request in requests {
+                log.write_completed(request, Ok(answer), timing(500, 100));
+            }
+        });
+        let written = lines.0.lock().expect("no writer panics").clone();
+        let written = String::from_utf8(written).expect("the records are text");
+        written.lines().map(str::to_owned).collect()
+    }
+
+    /// A request after `prompt`, whose guesses and next words hold [`SECRET`].
+    fn request(prompt: &str, masked_chars: usize) -> InferenceRequest {
+        InferenceRequest::Complete {
+            prompt: Prompt(prompt.to_owned()),
+            max_tokens: TokenCount(4),
+            word_bias: None,
+            next_word_bias: NextWordBias(vec![(SECRET.to_owned(), 1.0)]),
+            min_log_probability: None,
+            typo_check: TypoCheck::Off,
+            finished_word_fix: None,
+            sentence_end: SentenceEnd::Stop,
+            line_after: String::new(),
+            dictionary_guesses: DictionaryGuesses(vec![SECRET.to_owned()]),
+            masked_chars: MaskedChars(masked_chars),
+        }
+    }
+
+    /// An answer whose texts all hold [`SECRET`].
+    fn answer_with_the_secret() -> (Completion, Stop) {
+        let completion = Completion {
+            text: SECRET.to_owned(),
+            tokens: TokenCount(1),
+            duration: Duration::ZERO,
+            word_log_probabilities: Vec::new(),
+            typed_log_probability: LogProbability(0.0),
+            correction: Some(Correction {
+                typed: SECRET.to_owned(),
+                fixed: SECRET.to_owned(),
+            }),
+        };
+        let stop = Stop {
+            reason: StopReason::ModelEnd,
+            chosen_tokens: 1,
+            dropped_text: SECRET.to_owned(),
+            cut_text: SECRET.to_owned(),
+            fix_candidate: Some(TypoFix {
+                token: None,
+                letters: SECRET.to_owned(),
+                log_probability: LogProbability(0.0),
+            }),
+        };
+        (completion, stop)
+    }
+
+    #[test]
+    fn record_of_a_request_with_masked_characters_holds_none_of_them() {
+        let prompt = format!("App: Shellbox. Text: {SECRET}");
+
+        let records = records_of(&[request(&prompt, 4)], &answer_with_the_secret());
+
+        assert_eq!(
+            (
+                records.len(),
+                records[0].contains(|character| SECRET.contains(character))
+            ),
+            (1, false)
+        );
+    }
+
+    #[test]
+    fn first_record_after_the_masked_ones_holds_the_whole_typed_text() {
+        let requests = [
+            request("App: Shellbox. Text: ma", 2),
+            request("App: Shellbox. Text: map", 3),
+            request("App: Shellbox. Text: mapl", 0),
+        ];
+
+        let records = records_of(&requests, &answer_with_the_secret());
+
+        let expected = [
+            r#"prompt_shared_chars=0 prompt_tail="App: Shellbox. Text: ••" masked_chars=2"#,
+            r#"prompt_shared_chars=23 prompt_tail="•" masked_chars=3"#,
+            r#"prompt_shared_chars=21 prompt_tail="mapl" masked_chars=0"#,
+        ];
+        let holds_expected = records
+            .iter()
+            .zip(expected)
+            .map(|(record, expected)| record.contains(expected))
+            .collect::<Vec<_>>();
+        assert_eq!(holds_expected, [true; 3], "{records:#?}");
+    }
 
     fn timing(duration_ms: u64, prefill_ms: u64) -> Timing {
         let mut prefill = Prefill::default();

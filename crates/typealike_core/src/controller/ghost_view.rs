@@ -4,6 +4,7 @@ use std::fmt;
 
 use crate::desktop::{FIELD_EDGE_GAP, LinesBelow, ScreenRect};
 use crate::engine::{MirrorAnchor, WordFix};
+use crate::suggestion_log::LoggedText;
 
 /// The most characters of the word before the caret that the mirror shows.
 const MIRROR_WORD_CHARS: usize = 24;
@@ -61,6 +62,8 @@ pub struct GhostView {
     /// The frame that the mirror shows below, else above, when the platform finds no caret. `None`
     /// shows the mirror next to the focused field.
     pub mirror_anchor: Option<MirrorAnchor>,
+    /// How a record of the suggestion log holds the texts of this view.
+    pub logged_text: LoggedText,
 }
 
 impl GhostView {
@@ -81,6 +84,7 @@ impl GhostView {
             wrapped: None,
             placement,
             mirror_anchor: None,
+            logged_text: LoggedText::default(),
         }
     }
 
@@ -306,6 +310,7 @@ impl fmt::Debug for GhostView {
             )
             .field("placement", &self.placement)
             .field("mirror_anchor", &self.mirror_anchor)
+            .field("logged_text", &self.logged_text)
             .finish()
     }
 }

@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use typealike_core::MaskedChars;
 use typealike_core::hub::ModelFile;
 use typealike_core::inference::{
     Backend, Completion, DictionaryGuesses, InferenceEvent, InferenceEventSink, InferenceRequest,
@@ -36,6 +37,7 @@ fn completion_events_on(backend: Backend) -> (InferenceEvent, InferenceEvent) {
             sentence_end: SentenceEnd::Continue,
             line_after: String::new(),
             dictionary_guesses: DictionaryGuesses::default(),
+            masked_chars: MaskedChars::default(),
         },
         &sink,
     );

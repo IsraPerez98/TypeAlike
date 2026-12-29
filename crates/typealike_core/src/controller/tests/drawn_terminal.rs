@@ -310,6 +310,24 @@ fn window_without_a_terminal_gets_no_request_after_its_fourth_look() {
 }
 
 #[test]
+fn suggestion_log_masks_the_text_of_a_window_until_a_look_proves_a_terminal() {
+    let mut harness = harness();
+    prove_the_terminal(&mut harness);
+    type_and_look(&mut harness, 'x', &[ICON, cursor_after(2)]);
+
+    let masked = harness
+        .requests()
+        .iter()
+        .filter_map(|request| match request {
+            InferenceRequest::Complete { masked_chars, .. } => Some(masked_chars.0),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+
+    assert_eq!(masked, [1, 0]);
+}
+
+#[test]
 fn next_session_in_a_window_without_a_terminal_gets_requests_again() {
     let mut harness = harness();
     requests_without_a_terminal(&mut harness, "abcdef");

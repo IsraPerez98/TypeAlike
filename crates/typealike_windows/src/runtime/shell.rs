@@ -268,6 +268,11 @@ impl Shell for Win32Shell {
     }
 
     #[cfg(feature = "suggestion-log")]
+    fn record_tab(&mut self, deleted: usize, text: &str) {
+        crate::suggestion_log::tab(deleted, text);
+    }
+
+    #[cfg(feature = "suggestion-log")]
     fn record_fact(
         &mut self,
         fact: &typealike_core::log_facts::LogFact,
@@ -285,8 +290,6 @@ impl Shell for Win32Shell {
     }
 
     fn replace_before_caret(&mut self, deleted: usize, text: String) {
-        #[cfg(feature = "suggestion-log")]
-        crate::suggestion_log::tab(deleted, &text);
         let window = self.window.handle();
         let posting = self.pending_injections.queue(Replacement { deleted, text }, || {
             post_message(window, INJECT_MESSAGE)

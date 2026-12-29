@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use typealike_core::MaskedChars;
 use typealike_core::hub::ModelFile;
 use typealike_core::inference::{
     Backend, DictionaryGuesses, InferenceEvent, InferenceEventSink, InferenceRequest, ModelRunner,
@@ -41,6 +42,7 @@ fn completion_event(backend: Backend, request: Request) -> InferenceEvent {
         sentence_end: SentenceEnd::Continue,
         line_after: String::new(),
         dictionary_guesses: DictionaryGuesses::default(),
+        masked_chars: MaskedChars::default(),
     };
     let mut runner = LlamaCpp::new(move |_| Some(path.clone()), None);
     let (sender, events) = mpsc::channel();

@@ -129,6 +129,7 @@ mod tests {
     use std::fs;
     use std::path::Path;
 
+    use typealike_core::MaskedChars;
     use typealike_core::inference::{
         DictionaryGuesses, InferenceError, InferenceEvent, NextWordBias, Prompt, SentenceEnd, TokenCount,
         TypoCheck,
@@ -313,6 +314,7 @@ mod tests {
                 sentence_end: SentenceEnd::Continue,
                 line_after: String::new(),
                 dictionary_guesses: DictionaryGuesses::default(),
+                masked_chars: MaskedChars::default(),
             },
         );
 

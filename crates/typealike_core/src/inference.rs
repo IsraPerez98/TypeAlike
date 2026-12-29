@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::hub::{ByteSize, ModelFile};
+use crate::suggestion_log::MaskedChars;
 
 /// A number of model tokens.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -143,6 +144,8 @@ pub enum InferenceRequest {
         /// The words of the dictionary that can fix a typo in the typed letters of the last word
         /// of `prompt`.
         dictionary_guesses: DictionaryGuesses,
+        /// The end of `prompt` that no record of the suggestion log can hold.
+        masked_chars: MaskedChars,
     },
     /// Unloads the loaded model to free its memory.
     Unload,

@@ -241,18 +241,19 @@ impl ShellRecords {
         self.drawn = drawn;
     }
 
-    /// Writes the ghost text of `view`, and where it shows after the draw. The first ghost text
-    /// that shows after a key down also tells the time since that key.
+    /// Writes the ghost text of `view`, masked as it tells, and where it shows after the draw. The
+    /// first ghost text that shows after a key down also tells the time since that key.
     pub(crate) fn ghost(&mut self, view: &GhostView, drawn: Drawn) {
         let key_to_ghost = match drawn {
             Drawn::Overlay | Drawn::Mirror => self.key_down.take().map(|key_down| key_down.elapsed()),
             Drawn::Nothing => None,
         };
         let key_to_ghost_ms = key_to_ghost.map(|time| time.as_secs_f64() * 1000.0);
-        let wrapped = view
-            .wrapped
-            .as_ref()
-            .map(|wrapped| tracing::field::debug(&wrapped.lines));
+        let logged = |text| view.logged_text.of(text);
+        let wrapped = view.wrapped.as_ref().map(|wrapped| {
+            let lines = wrapped.lines.iter().map(|line| logged(line));
+            tracing::field::debug(lines.collect::<Vec<_>>())
+        });
         let screen_read = self.screen_read.map(tracing::field::debug);
         let placement = tracing::field::debug(view.placement);
         let mirror_anchor = view
@@ -266,7 +267,7 @@ impl ShellRecords {
             Ghost::Text(text) => tracing::info!(
                 target: SUGGESTION_LOG_TARGET,
                 parent: &self.completion,
-                text = text.as_str(),
+                text = &*logged(text),
                 wrapped,
                 placement,
                 mirror_anchor,
@@ -279,9 +280,9 @@ impl ShellRecords {
             Ghost::Fix(fix) => tracing::info!(
                 target: SUGGESTION_LOG_TARGET,
                 parent: &self.completion,
-                typo = fix.typo.as_str(),
-                word = fix.word.as_str(),
-                rest = fix.rest.as_str(),
+                typo = &*logged(&fix.typo),
+                word = &*logged(&fix.word),
+                rest = &*logged(&fix.rest),
                 wrapped,
                 placement,
                 mirror_anchor,
@@ -300,13 +301,14 @@ impl ShellRecords {
         let key_to_redraw_ms = self
             .last_key_down
             .map(|key_down| key_down.elapsed().as_secs_f64() * 1000.0);
-        let taken_part = view.taken_part.as_str();
+        let logged = |text| view.logged_text.of(text);
+        let taken_part = &*logged(&view.taken_part);
         let drawn = tracing::field::debug(drawn);
         match &view.ghost {
             Ghost::Text(text) => tracing::info!(
                 target: SUGGESTION_LOG_TARGET,
                 parent: &self.completion,
-                text = text.as_str(),
+                text = &*logged(text),
                 taken_part,
                 drawn,
                 key_to_redraw_ms,
@@ -315,9 +317,9 @@ impl ShellRecords {
             Ghost::Fix(fix) => tracing::info!(
                 target: SUGGESTION_LOG_TARGET,
                 parent: &self.completion,
-                typo = fix.typo.as_str(),
-                word = fix.word.as_str(),
-                rest = fix.rest.as_str(),
+                typo = &*logged(&fix.typo),
+                word = &*logged(&fix.word),
+                rest = &*logged(&fix.rest),
                 taken_part,
                 drawn,
                 key_to_redraw_ms,
@@ -419,7 +421,8 @@ impl ShellRecords {
         );
     }
 
-    /// Writes the `text` that Tab types in place of the `deleted` characters before the caret.
+    /// Writes that Tab types `text`, as the record holds it, in place of the `deleted` characters
+    /// before the caret.
     pub(crate) fn tab(&self, deleted: usize, text: &str) {
         tracing::info!(
             target: SUGGESTION_LOG_TARGET,
@@ -436,8 +439,10 @@ mod written_records;
 
 #[cfg(test)]
 mod tests {
-    use typealike_core::controller::GhostPlacement;
+    use typealike_core::LoggedText;
+    use typealike_core::controller::{GhostPlacement, WrappedLines};
     use typealike_core::desktop::{CursorLook, ScreenRect};
+    use typealike_core::engine::WordFix;
     use typealike_core::inference::{Completion, InferenceError, LogProbability, TokenCount};
     use typealike_core::key::Key;
     use typealike_core::log_facts::{
@@ -525,6 +530,47 @@ mod tests {
             (is_waiting_after_nothing, records.key_down.is_some()),
             (true, false)
         );
+    }
+
+    /// A view whose texts all hold `text`, which a record can hold only masked.
+    fn masked_view(ghost: Ghost, text: &str) -> GhostView {
+        GhostView {
+            wrapped: Some(WrappedLines {
+                left: 0,
+                lines: vec![text.to_owned()],
+            }),
+            taken_part: text.to_owned(),
+            logged_text: LoggedText::Masked,
+            ..GhostView::new(ghost, text, GhostPlacement::AfterCaret)
+        }
+    }
+
+    #[test]
+    fn records_of_a_masked_view_hold_none_of_its_texts() {
+        let secret = "ʘɮʢʞ";
+        let fix = WordFix {
+            typo: secret.to_owned(),
+            word: secret.to_owned(),
+            rest: secret.to_owned(),
+        };
+        let views = [
+            masked_view(Ghost::Text(secret.to_owned()), secret),
+            masked_view(Ghost::Fix(fix), secret),
+        ];
+
+        let written = written_by(|| {
+            let mut records = ShellRecords::default();
+            for view in &views {
+                records.ghost(view, Drawn::Mirror);
+                records.redrawn_ghost(view, Drawn::Mirror);
+            }
+        });
+
+        let holds_secret = written
+            .iter()
+            .map(|record| record.contains(|character| secret.contains(character)))
+            .collect::<Vec<_>>();
+        assert_eq!(holds_secret, [false; 4]);
     }
 
     #[test]

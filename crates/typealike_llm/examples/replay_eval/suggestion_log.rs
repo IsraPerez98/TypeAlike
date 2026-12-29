@@ -17,6 +17,16 @@ struct Record {
     prompt_shared_chars: Option<usize>,
     prompt_tail: Option<String>,
     max_tokens: Option<u64>,
+    /// The characters at the end of the prompt that the record holds masked.
+    #[serde(default)]
+    masked_chars: usize,
+}
+
+impl Record {
+    /// Whether the record is of a key, and not of a preparation, and holds its whole prompt.
+    fn is_key_request(&self) -> bool {
+        self.masked_chars == 0 && self.max_tokens.is_some_and(|max_tokens| max_tokens > 0)
+    }
 }
 
 /// A completion request of a key, with its whole prompt.
@@ -45,7 +55,9 @@ pub struct LogRead {
 /// Each `completed` record holds the first `prompt_shared_chars` characters of the prompt of the
 /// `completed` record before it, then `prompt_tail`. A `TypeAlike started` record starts a new
 /// chain of prompts. After a bad line or a record that shares more characters than the prompt
-/// before it has, the prompts are lost up to the next record that shares no character.
+/// before it has, the prompts are lost up to the next record that shares no character. A record
+/// with `masked_chars` gives no request, because its prompt lacks these typed characters. The
+/// prompt of the record after it can still share its start.
 ///
 /// # Errors
 ///
@@ -76,7 +88,7 @@ pub fn read_log(log: impl BufRead) -> io::Result<LogRead> {
                     read.lost_prompts += 1;
                     continue;
                 };
-                if record.max_tokens.is_some_and(|max_tokens| max_tokens > 0) {
+                if record.is_key_request() {
                     read.requests.push(KeyRequest {
                         id: index + 1,
                         app: app.clone(),
@@ -146,6 +158,16 @@ mod tests {
                 prompt: "Dear Tom".to_owned(),
             }]
         );
+    }
+
+    #[test]
+    fn masked_prompt_is_no_request_but_starts_the_next_prompt() {
+        let log = read(&[
+            r#"{"message":"completed","prompt_shared_chars":0,"prompt_tail":"Shell: ••","masked_chars":2,"max_tokens":10}"#,
+            r#"{"message":"completed","prompt_shared_chars":7,"prompt_tail":"map","masked_chars":0,"max_tokens":10}"#,
+        ]);
+
+        assert_eq!((prompts(&log), log.lost_prompts), (vec!["Shell: map"], 0));
     }
 
     #[test]

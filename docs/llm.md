@@ -254,7 +254,11 @@ What `typealike_llm` does: it runs GGUF models with llama.cpp (`llama-cpp-2`) on
 - `completed`: the request and the outcome of each completion.
   - The prompt is the first `prompt_shared_chars` characters of the prompt of the `completed` record before, then `prompt_tail`. When the shared start is less than half of the prompt, the record holds the full prompt, so that each session starts with a full prompt.
   - A `max_tokens` of 0 only prepares a prompt.
-  - The `replay_eval` example reads `prompt_shared_chars`, `prompt_tail` and `max_tokens`, and the `app_name` of the `read the field` records of macOS. A change of these fields also needs a change of that example.
+  - `masked_chars` is the number of characters at the end of the prompt that the record holds as "•", because the field can hide what the user types (`docs/core/ghost-text.md`, "Input that a terminal does not show"). It is 0 in most records.
+    - A record with masked characters also masks each text of the request and of the answer: `text`, the correction, `dropped_text`, `cut_text`, `fix_candidate`, `dictionary_guesses` and `next_words`.
+    - `prompt_shared_chars` compares the masked prompts. Thus the first record without a mask holds the whole typed text.
+    - `replay_eval` replays no record with masked characters.
+  - The `replay_eval` example reads `prompt_shared_chars`, `prompt_tail`, `masked_chars` and `max_tokens`, and the `app_name` of the `read the field` records of macOS. A change of these fields also needs a change of that example.
   - `stop` tells why the model stopped: `ModelEnd`, `LineAfter`, `SentenceEnd`, `LineBreak`, `TailCut`, `TokenLimit` or `Typo`.
   - `chosen_tokens` counts the tokens that the completion chose. `dropped_text` gives the chosen text that it did not keep, because it went back to an earlier end.
   - `cut_text` gives the text of the token that the cut of the tail refused, also when the completion then went on to the end of a phrase. A cut inside a word leaves out the start of that word, which `dropped_text` gives. It is empty when the cut did not apply.

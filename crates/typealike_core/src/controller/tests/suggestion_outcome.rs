@@ -142,7 +142,7 @@ fn suggestion_that_the_user_types_to_its_end_is_right() {
         .collect::<Vec<_>>();
     assert_eq!(
         outcomes,
-        [(FirstWord::Right, 3, Some(SuggestionEnd::Key(Key::Char('t'))))]
+        [(FirstWord::Right, 3, Some(SuggestionEnd::Key(Key::Char('•'))))]
     );
 }
 

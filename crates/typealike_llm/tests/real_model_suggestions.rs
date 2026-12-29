@@ -5,6 +5,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use typealike_core::MaskedChars;
 use typealike_core::app::{App, SettledWork};
 use typealike_core::desktop::{CopiedText, Desktop, Field, Surroundings};
 use typealike_core::engine::Reaction;
@@ -141,6 +142,7 @@ fn request_of(prompt: &str, typo_check: TypoCheck) -> Reaction {
         sentence_end: SentenceEnd::Continue,
         line_after: String::new(),
         dictionary_guesses: DictionaryGuesses::default(),
+        masked_chars: MaskedChars::default(),
     })
 }
 
@@ -194,6 +196,7 @@ fn next_word_bias_picks_only_the_first_word() {
         sentence_end: SentenceEnd::Continue,
         line_after: String::new(),
         dictionary_guesses: DictionaryGuesses::default(),
+        masked_chars: MaskedChars::default(),
     });
 
     let text = model
@@ -311,6 +314,7 @@ fn long_prompt_after_another_long_prompt_completes() {
         sentence_end: SentenceEnd::Continue,
         line_after: String::new(),
         dictionary_guesses: DictionaryGuesses::default(),
+        masked_chars: MaskedChars::default(),
     }));
 
     assert!(completion.is_ok(), "unexpected {completion:?}");
@@ -564,6 +568,7 @@ fn finished_word_gets_a_fix_without_a_typo_check_of_the_typed_start_of_the_next_
         sentence_end: SentenceEnd::Continue,
         line_after: String::new(),
         dictionary_guesses: DictionaryGuesses::default(),
+        masked_chars: MaskedChars::default(),
     });
 
     let correction = model
@@ -622,6 +627,7 @@ fn completion_of_no_tokens_adds_no_text() {
         sentence_end: SentenceEnd::Continue,
         line_after: String::new(),
         dictionary_guesses: DictionaryGuesses::default(),
+        masked_chars: MaskedChars::default(),
     }));
 
     assert!(

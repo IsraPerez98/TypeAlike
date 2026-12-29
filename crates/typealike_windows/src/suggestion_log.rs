@@ -30,13 +30,14 @@ pub(crate) fn screen_read(answer: &ScreenRead, source: ScreenSource, waited: Dur
     );
 }
 
-/// Writes the ghost text of `view`, with the kind and the frame of the anchor of its mirror in a
-/// field without a caret.
+/// Writes the ghost text of `view`, masked as it tells, with the kind and the frame of the anchor of
+/// its mirror in a field without a caret.
 pub(crate) fn ghost(view: &GhostView) {
-    let wrapped = view
-        .wrapped
-        .as_ref()
-        .map(|wrapped| tracing::field::debug(&wrapped.lines));
+    let logged = |text| view.logged_text.of(text);
+    let wrapped = view.wrapped.as_ref().map(|wrapped| {
+        let lines = wrapped.lines.iter().map(|line| logged(line));
+        tracing::field::debug(lines.collect::<Vec<_>>())
+    });
     let mirror_anchor = view
         .mirror_anchor
         .map(|anchor| tracing::field::debug(anchor.kind));
@@ -46,7 +47,7 @@ pub(crate) fn ghost(view: &GhostView) {
     match &view.ghost {
         Ghost::Text(text) => tracing::info!(
             target: SUGGESTION_LOG_TARGET,
-            text = text.as_str(),
+            text = &*logged(text),
             wrapped,
             mirror_anchor,
             mirror_anchor_frame,
@@ -54,9 +55,9 @@ pub(crate) fn ghost(view: &GhostView) {
         ),
         Ghost::Fix(fix) => tracing::info!(
             target: SUGGESTION_LOG_TARGET,
-            typo = fix.typo.as_str(),
-            word = fix.word.as_str(),
-            rest = fix.rest.as_str(),
+            typo = &*logged(&fix.typo),
+            word = &*logged(&fix.word),
+            rest = &*logged(&fix.rest),
             wrapped,
             mirror_anchor,
             mirror_anchor_frame,
@@ -67,19 +68,20 @@ pub(crate) fn ghost(view: &GhostView) {
 
 /// Writes the ghost text of `view` that a redraw kept after the keys, with its taken part clear.
 pub(crate) fn redrawn_ghost(view: &GhostView) {
-    let taken_part = view.taken_part.as_str();
+    let logged = |text| view.logged_text.of(text);
+    let taken_part = &*logged(&view.taken_part);
     match &view.ghost {
         Ghost::Text(text) => tracing::info!(
             target: SUGGESTION_LOG_TARGET,
-            text = text.as_str(),
+            text = &*logged(text),
             taken_part,
             "redrew the ghost text"
         ),
         Ghost::Fix(fix) => tracing::info!(
             target: SUGGESTION_LOG_TARGET,
-            typo = fix.typo.as_str(),
-            word = fix.word.as_str(),
-            rest = fix.rest.as_str(),
+            typo = &*logged(&fix.typo),
+            word = &*logged(&fix.word),
+            rest = &*logged(&fix.rest),
             taken_part,
             "redrew a fix"
         ),
@@ -203,7 +205,8 @@ fn suggestion_outcome(outcome: SuggestionOutcome, ended_by: Option<SuggestionEnd
     );
 }
 
-/// Writes the `text` that Tab types in place of the `deleted` characters before the caret.
+/// Writes that Tab types `text`, as the record holds it, in place of the `deleted` characters before
+/// the caret.
 pub(crate) fn tab(deleted: usize, text: &str) {
     tracing::info!(target: SUGGESTION_LOG_TARGET, deleted, text, "Tab inserted text");
 }

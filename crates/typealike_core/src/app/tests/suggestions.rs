@@ -15,7 +15,8 @@ use crate::settings::{
     HistoryAccess, KeptTexts, PersonalizationSettings, PromptPreparation, ScreenTextAccess,
     ScreenTextSettings, Settings, SuggestionDisplay, WriterNotes,
 };
-use crate::test_support::{completion, preparation_request, word_checking_request};
+use crate::suggestion_log::MaskedChars;
+use crate::test_support::{completion, preparation_request, with_masked_chars, word_checking_request};
 
 /// A field of an unknown app with this text before the caret.
 struct EditedField(&'static str);
@@ -159,6 +160,7 @@ fn settings_give_the_writer_notes() {
             sentence_end: Settings::default().sentence_end,
             line_after: String::new(),
             dictionary_guesses: DictionaryGuesses::default(),
+            masked_chars: MaskedChars::default(),
         })
     );
 }
@@ -572,14 +574,18 @@ fn settle_after_the_first_typed_words_in_a_screen_only_field_prepares_the_prompt
 
     let work = app.on_input_settled(&ConsoleWindow);
 
+    let request = preparation_request(
+        &[
+            "Where I am typing: App: Console",
+            &format!("My earlier writing:\n“{INVOICE_PROMPT}\n”"),
+        ],
+        typed,
+    );
     assert_eq!(
         work,
-        Some(SettledWork::Prepare(preparation_request(
-            &[
-                "Where I am typing: App: Console",
-                &format!("My earlier writing:\n“{INVOICE_PROMPT}\n”")
-            ],
-            typed
+        Some(SettledWork::Prepare(with_masked_chars(
+            request,
+            typed.chars().count()
         )))
     );
 }

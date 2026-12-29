@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use typealike_core::MaskedChars;
 use typealike_core::hub::ModelFile;
 use typealike_core::inference::{
     DictionaryGuesses, InferenceEvent, InferenceEventSink, InferenceRequest, ModelRunner, NextWordBias,
@@ -45,6 +46,7 @@ fn completed_text(mut runner: LlamaCpp) -> String {
             sentence_end: SentenceEnd::Continue,
             line_after: String::new(),
             dictionary_guesses: DictionaryGuesses::default(),
+            masked_chars: MaskedChars::default(),
         },
         &sink,
     );

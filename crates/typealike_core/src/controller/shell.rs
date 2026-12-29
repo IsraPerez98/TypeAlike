@@ -53,7 +53,8 @@ pub enum Timer {
 /// facts of the suggestion log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionEnd {
-    /// A key, such as Enter, Escape or a key that ends the session.
+    /// A key, such as Enter, Escape or a key that ends the session. A key that types a character
+    /// has a mask in place of its character, because the key can be a part of a password.
     Key(Key),
     /// Another window or app has the focus, as the shell found at a key, at the settle of the
     /// input, or at a move of the focus.
@@ -219,6 +220,11 @@ pub trait Shell: Desktop {
     /// that a Tab that took no suggestion has a known state. The default does nothing, for a shell
     /// without a suggestion log.
     fn record_passed_tab(&mut self, _ghost: GhostAtKey) {}
+
+    /// Notes that Tab types `text` in place of the `deleted` characters before the caret. `text` is
+    /// as a record of the suggestion log holds it ([`LoggedText`](crate::LoggedText)). The default
+    /// does nothing, for a shell without a suggestion log.
+    fn record_tab(&mut self, _deleted: usize, _text: &str) {}
 
     /// Notes a `fact` that only the suggestion log needs. `event` is what the controller handled
     /// when the fact came, or `None` for another event, such as a change of a setting. The

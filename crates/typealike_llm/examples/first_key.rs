@@ -47,6 +47,7 @@ use anyhow::bail;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
+use typealike_core::MaskedChars;
 use typealike_core::hub::ModelFile;
 use typealike_core::inference::{
     Backend, Completion, CpuCores, DictionaryGuesses, InferenceEvent, InferenceEventSink, InferenceRequest,
@@ -286,6 +287,7 @@ impl Session {
             sentence_end: SentenceEnd::Stop,
             line_after: String::new(),
             dictionary_guesses: DictionaryGuesses::default(),
+            masked_chars: MaskedChars::default(),
         });
     }
 

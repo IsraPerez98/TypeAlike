@@ -513,6 +513,7 @@ fn serve(
             sentence_end,
             line_after,
             dictionary_guesses,
+            masked_chars: _,
         } = &job.request
         else {
             if let InferenceRequest::ReadGpuMemory { backend } = job.request {
@@ -604,6 +605,7 @@ fn next_job_for(
 mod tests {
     use std::sync::mpsc;
 
+    use typealike_core::MaskedChars;
     use typealike_core::inference::{
         DictionaryGuesses, NextWordBias, Prompt, SentenceEnd, TokenCount, TypoCheck,
     };
@@ -626,6 +628,7 @@ mod tests {
             sentence_end: SentenceEnd::Continue,
             line_after: String::new(),
             dictionary_guesses: DictionaryGuesses::default(),
+            masked_chars: MaskedChars::default(),
         }
     }
 

@@ -760,6 +760,11 @@ impl Shell for AppKitShell {
     }
 
     #[cfg(feature = "suggestion-log")]
+    fn record_tab(&mut self, deleted: usize, text: &str) {
+        self.records.tab(deleted, text);
+    }
+
+    #[cfg(feature = "suggestion-log")]
     fn record_fact(
         &mut self,
         fact: &typealike_core::log_facts::LogFact,
@@ -783,8 +788,6 @@ impl Shell for AppKitShell {
     }
 
     fn replace_before_caret(&mut self, deleted: usize, text: String) {
-        #[cfg(feature = "suggestion-log")]
-        self.records.tab(deleted, &text);
         self.pending_injections.push_back(Replacement { deleted, text });
         self.schedule(NEXT_RUN_LOOP_PASS, sel!(injectPendingText:));
     }

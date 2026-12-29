@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
 
+use typealike_core::MaskedChars;
 use typealike_core::hub::ModelFile;
 use typealike_core::inference::{
     DictionaryGuesses, InferenceEvent, InferenceEventSink, InferenceRequest, ModelRunner, NextWordBias,
@@ -50,6 +51,7 @@ fn read_of_gpu_memory_keeps_the_model_loaded() {
             sentence_end: SentenceEnd::Continue,
             line_after: String::new(),
             dictionary_guesses: DictionaryGuesses::default(),
+            masked_chars: MaskedChars::default(),
         },
         &sink,
     );

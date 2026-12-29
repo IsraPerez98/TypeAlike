@@ -112,6 +112,9 @@ pub(super) struct FakeShell {
     /// The facts for the suggestion log, each with its event. They are no calls, so that a test can
     /// compare the calls with the log on and off.
     pub(super) log_facts: Vec<(LogFact, Option<SuggestionEnd>)>,
+    /// The texts that Tab typed, each with the count of the deleted characters, as the suggestion
+    /// log gets them. They are no calls, for the same reason.
+    pub(super) logged_tabs: Vec<(usize, String)>,
 }
 
 impl Desktop for FakeShell {
@@ -210,6 +213,10 @@ impl Shell for FakeShell {
 
     fn record_passed_tab(&mut self, ghost: GhostAtKey) {
         self.calls.push(Call::PassedTab(ghost));
+    }
+
+    fn record_tab(&mut self, deleted: usize, text: &str) {
+        self.logged_tabs.push((deleted, text.to_owned()));
     }
 
     fn record_fact(&mut self, fact: &LogFact, event: Option<SuggestionEnd>) {
@@ -666,6 +673,7 @@ impl Harness {
                 field_text_wakes: 0,
                 app_window_read: AppWindowRead::Now(None),
                 log_facts: Vec::new(),
+                logged_tabs: Vec::new(),
             },
             recorder,
             deliveries,

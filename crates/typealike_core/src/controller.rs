@@ -62,6 +62,7 @@ use crate::setup::{Opening, SetupAction, SetupContext, SetupFlow, SetupOutcome, 
 use crate::spelling::{
     DictionaryEvent, DictionaryEventSink, DictionaryHub, DictionaryRequest, OsDictionaries,
 };
+use crate::suggestion_log::logged_key;
 
 /// The time that a host app takes to move its caret after a key. The ghost text and the badge
 /// show after it, so that they show at the new caret.
@@ -438,7 +439,7 @@ impl Controller {
             self.app.on_key(key, press, &*shell)
         };
         let disposition = self.apply(reaction, shell);
-        self.note_suggestion_end(had_offer, SuggestionEnd::Key(key));
+        self.note_suggestion_end(had_offer, SuggestionEnd::Key(logged_key(key)));
         if key == Key::Tab && disposition == Disposition::Pass {
             shell.record_passed_tab(ghost_at_key);
         }
@@ -448,7 +449,7 @@ impl Controller {
             .start_session_screen_read(&*shell)
             .or_else(|| self.app.start_proof_look(&*shell));
         self.do_settled_work(read, shell);
-        self.record_facts(Some(SuggestionEnd::Key(key)), shell);
+        self.record_facts(Some(SuggestionEnd::Key(logged_key(key))), shell);
         disposition
     }
 
@@ -1268,14 +1269,14 @@ impl Controller {
                 self.undrawn_answer = None;
                 self.caret_wait.stop(shell);
                 self.caret_wait.on_tab_part(&text);
-                shell.replace_before_caret(0, text);
+                self.type_tab_text(0, text, shell);
                 self.apply_after_accept(then, shell);
                 Disposition::Swallow
             }
             Reaction::Replace { deleted, text, then } => {
                 self.hide_ghost(shell);
                 self.caret_wait.on_replace(deleted, &text);
-                shell.replace_before_caret(deleted, text);
+                self.type_tab_text(deleted, text, shell);
                 self.apply_after_accept(then, shell);
                 Disposition::Swallow
             }
@@ -1299,6 +1300,13 @@ impl Controller {
                 Disposition::Pass
             }
         }
+    }
+
+    /// Types `text`, the text that Tab accepted, in place of the `deleted` characters before the
+    /// caret.
+    fn type_tab_text(&self, deleted: usize, text: String, shell: &mut dyn Shell) {
+        shell.record_tab(deleted, &self.app.logged_text().of(&text));
+        shell.replace_before_caret(deleted, text);
     }
 
     fn apply_after_accept(&mut self, then: AfterAccept, shell: &mut dyn Shell) {
@@ -1764,9 +1772,12 @@ impl Controller {
         if read.after == AfterCaret::Selection {
             return None;
         }
-        let view = self
-            .caret_wait
-            .ghost_view(self.app.text_before_caret(), room.placement)?;
+        let view = GhostView {
+            logged_text: self.app.logged_text(),
+            ..self
+                .caret_wait
+                .ghost_view(self.app.text_before_caret(), room.placement)?
+        };
         if read.caret.is_none() {
             let mirror_anchor = self.app.mirror_anchor(read.field);
             return Some(GhostView {

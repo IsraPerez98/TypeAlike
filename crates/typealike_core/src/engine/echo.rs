@@ -7,6 +7,7 @@ use std::ops::RangeInclusive;
 
 use crate::desktop::{ScreenRect, ScreenText};
 use crate::screen;
+use crate::suggestion_log::{LoggedText, MaskedChars};
 
 use super::Engine;
 use super::drawn_terminal::{cells_between, is_moved_by};
@@ -148,6 +149,12 @@ impl Echo {
             && (self.has_input_cursor() || self.input_line == Some(InputLine::AsksForInput))
     }
 
+    /// Whether a record of the suggestion log can hold the typed characters: a proof shows them, or
+    /// a read of the screen answered and gives no reason to search for a proof.
+    fn is_known_to_show(&self) -> bool {
+        self.verdict == Verdict::Shown || (self.input_line.is_some() && !self.can_hide_typed())
+    }
+
     /// The characters between the newest look and the next look that can prove whether the field
     /// shows the typed characters. The next character can already prove it when the session waits
     /// for the proof. `None` when the search ended or has no cursor to follow.
@@ -192,6 +199,27 @@ impl Session {
         self.field.text == FieldTextAccess::OnlyOnScreen && self.echo().can_hide_typed()
     }
 
+    /// How a record of the suggestion log holds the text of the session. The text of a window in which
+    /// no look found a terminal yet is masked too, because a hidden prompt gives no proof there.
+    pub(super) fn logged_text(&self) -> LoggedText {
+        let can_be_hidden = self.field.is_unproven_window()
+            || self.field.text == FieldTextAccess::OnlyOnScreen && !self.echo().is_known_to_show();
+        if can_be_hidden {
+            LoggedText::Masked
+        } else {
+            LoggedText::Plain
+        }
+    }
+
+    /// The end of a prompt that a record of the suggestion log masks, when the prompt ends with
+    /// `text`, the text of the session.
+    pub(super) fn masked_chars(&self, text: &str) -> MaskedChars {
+        match self.logged_text() {
+            LoggedText::Plain => MaskedChars::default(),
+            LoggedText::Masked => MaskedChars(text.chars().count()),
+        }
+    }
+
     fn echo(&self) -> &Echo {
         self.cursor_looks.echo()
     }
@@ -201,6 +229,14 @@ impl Engine {
     /// Whether the session gives no suggestion now ([`Session::withholds_suggestions`]).
     pub(crate) fn withholds_suggestions(&self) -> bool {
         self.session.as_ref().is_some_and(Session::withholds_suggestions)
+    }
+
+    /// How a record of the suggestion log holds the text of the session ([`Session::logged_text`]),
+    /// masked without a session.
+    pub(crate) fn logged_text(&self) -> LoggedText {
+        self.session
+            .as_ref()
+            .map_or(LoggedText::Masked, Session::logged_text)
     }
 
     /// Whether the session needs a look for a proof also without a ghost text: for a terminal in a

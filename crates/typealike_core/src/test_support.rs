@@ -17,6 +17,7 @@ use crate::prompt::framed_prompt;
 use crate::settings::{HistoryApp, HistoryScope, ScreenTextApp, Settings, SuggestionApp, SuggestionSite};
 use crate::settings_window::view::{ControlId, Page, Row, SettingsInput};
 use crate::spelling::SpellChecker;
+use crate::suggestion_log::MaskedChars;
 
 mod writing_rules;
 
@@ -97,6 +98,7 @@ impl From<ExpectedRequest> for InferenceRequest {
             sentence_end: expected.sentence_end,
             line_after: String::new(),
             dictionary_guesses: expected.dictionary_guesses,
+            masked_chars: MaskedChars::default(),
         }
     }
 }
@@ -141,7 +143,16 @@ pub(crate) fn preparation_request(lines: &[&str], text_before: &str) -> Inferenc
         sentence_end: SentenceEnd::Continue,
         line_after: String::new(),
         dictionary_guesses: DictionaryGuesses::default(),
+        masked_chars: MaskedChars::default(),
     }
+}
+
+/// `request` with the last `chars` characters of its prompt masked in the suggestion log.
+pub(crate) fn with_masked_chars(mut request: InferenceRequest, chars: usize) -> InferenceRequest {
+    if let InferenceRequest::Complete { masked_chars, .. } = &mut request {
+        *masked_chars = MaskedChars(chars);
+    }
+    request
 }
 
 #[expect(clippy::unnecessary_wraps, reason = "a completion answers with a Result")]

@@ -11,6 +11,7 @@ use crate::inference::{
 use crate::key::Press;
 use crate::place::Place;
 use crate::prompt;
+use crate::suggestion_log::MaskedChars;
 
 use super::offer::{KnownWord, Offer};
 use super::preface_facts::LoggedRequest;
@@ -49,6 +50,7 @@ impl Engine {
             return None;
         }
         let prompt = prompt::prompt(&session.preface.text, &session.text_before);
+        let masked_chars = session.masked_chars(&session.text_before);
         let line_after = session.line_after().to_owned();
         self.unanswered_requests = self.unanswered_requests.saturating_add(1);
         Some(InferenceRequest::Complete {
@@ -62,6 +64,7 @@ impl Engine {
             sentence_end: SentenceEnd::Continue,
             line_after,
             dictionary_guesses: DictionaryGuesses::default(),
+            masked_chars,
         })
     }
 
@@ -251,7 +254,7 @@ impl Engine {
             DictionaryFix::Guesses(guesses) => (typo_check, finished_word_fix, None, guesses.clone()),
             DictionaryFix::None => (typo_check, finished_word_fix, None, Vec::new()),
         };
-        let Some(prompt) = self.prompt(accent) else {
+        let Some((prompt, masked_chars)) = self.prompt(accent) else {
             self.offer = Offer::Idle;
             return Reaction::Hide;
         };
@@ -292,6 +295,7 @@ impl Engine {
             sentence_end: self.sentence_end,
             line_after,
             dictionary_guesses: DictionaryGuesses(guesses),
+            masked_chars,
         })
     }
 
@@ -391,9 +395,10 @@ impl Engine {
     }
 
     /// Returns the prompt for the text before the caret, with the fixed text of `accent_fix` in
-    /// place of its typed text, if any. `None` when that text has no words, the field gets no
-    /// suggestions, or the session withholds them ([`Session::withholds_suggestions`]).
-    fn prompt(&self, accent_fix: Option<&Correction>) -> Option<Prompt> {
+    /// place of its typed text, if any, and the end of it that the suggestion log masks. `None` when
+    /// that text has no words, the field gets no suggestions, or the session withholds them
+    /// ([`Session::withholds_suggestions`]).
+    fn prompt(&self, accent_fix: Option<&Correction>) -> Option<(Prompt, MaskedChars)> {
         let session = self
             .session
             .as_ref()
@@ -407,6 +412,11 @@ impl Engine {
             ),
             None => session.text_before.clone(),
         };
-        has_words.then(|| prompt::prompt(&session.preface.text, &text_before))
+        has_words.then(|| {
+            (
+                prompt::prompt(&session.preface.text, &text_before),
+                session.masked_chars(&text_before),
+            )
+        })
     }
 }

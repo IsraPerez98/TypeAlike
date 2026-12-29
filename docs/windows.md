@@ -301,6 +301,7 @@ The caret reader runs on its own thread. When it cannot connect to UIA, it tries
   - `showed the ghost text` and `showed a fix`: the text of each draw at the caret or in the mirror, with its wrapped lines, and the kind and the frame of the anchor of the mirror.
   - `redrew the ghost text` and `redrew a fix`: the text of each redraw of a ghost text that stays after the keys (`redraw_ghost`), with the part that the user typed or Tab took (`taken_part`), drawn clear.
   - `Tab inserted text`: the text that Tab types, and the number of characters that it deletes first.
+  - While the field can hide the typed text, the records of the ghost text and of Tab hold "•" for each character (`GhostView::logged_text`, "Input that a terminal does not show" in `docs/core/ghost-text.md`).
   - `Tab went to the app`: a Tab that took no suggestion, with `ghost_at_key` (`Shown` or `Hidden`), whether a ghost text showed when the Tab came (`docs/core/typing.md`, "Tab"). It holds no text.
   - `hid the suggestion`: the rule of core that hid the suggestion of the newest completion (`rule`, `HidingRule` in `docs/core/suggestions.md`).
   - `drew no ghost text`: the reason of core why the answer of a completion with text shows no ghost text, when no rule hid it (`reason`, `NoGhostReason` in `docs/core/suggestions.md`). As the other ghost records of Windows, it names no completion. With `SuggestionEnded`, `ended_by` is the event that ended the suggestion, when core knows it (`SuggestionEnd`).

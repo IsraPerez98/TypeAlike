@@ -41,7 +41,7 @@ use crate::settings::{
     ScreenTextSettings, Settings, SuggestionDisplay, SuggestionPlaces,
 };
 use crate::spelling::SpellChecker;
-use crate::suggestion_log::SuggestionLog;
+use crate::suggestion_log::{LoggedText, SuggestionLog};
 
 /// The time without keys and clicks after which the caret is where the user types next. A short
 /// stop on the way to another field must not start the model.
@@ -1252,6 +1252,12 @@ impl App {
             is_anchor_moved,
             suggestion: suggestion.map(SettledWork::Suggest),
         }
+    }
+
+    /// How a record of the suggestion log holds the text of the session, masked without a session.
+    #[must_use]
+    pub fn logged_text(&self) -> LoggedText {
+        self.engine.logged_text()
     }
 
     /// Returns the text before the caret in the session, empty without a session.

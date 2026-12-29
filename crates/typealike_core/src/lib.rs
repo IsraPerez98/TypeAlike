@@ -30,7 +30,7 @@ mod suggestion_log;
 #[cfg(test)]
 mod test_support;
 
-pub use suggestion_log::SuggestionLog;
+pub use suggestion_log::{LoggedText, MaskedChars, SuggestionLog};
 
 /// The `tracing` target of the records that hold what the user wrote, what the screen shows and
 /// what the model suggests. Only a build with the `suggestion-log` feature writes them, and only

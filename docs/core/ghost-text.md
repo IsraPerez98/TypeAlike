@@ -135,10 +135,16 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
 - Captures:
   - The search needs one more look in a session that shows its characters: 2 characters after the read, or 1 character after it at a line that ends with a colon.
   - Without a proof, it makes at most 4 looks (`MAX_ECHO_LOOKS`). Then the next look comes after 20 characters, as in each session.
+- The suggestion log (`docs/llm.md`) masks the text of the session until core knows that the field shows it (`Session::logged_text`). Each masked character shows as "•".
+  - In a field that shows its text only on the screen, the mask ends when a look or a read gives Shown. It also ends at the answer of the read of the session, when no look found a block cursor and the line does not end with a colon. Thus a session whose read never answers stays masked.
+  - In a window without a field, the mask ends when a look proves a terminal ("Terminal that an app draws in its window").
+  - A masked request has the length of the text at the end of its prompt (`MaskedChars`), and the ghost text has its mask (`GhostView::logged_text`). `Shell::record_tab` gets the text of a Tab with the mask.
+  - A record never names a typed character, in any field: the key of `SuggestionEnd` shows as `Key(Char('•'))`.
+  - The mask changes only the log. The model gets the same prompt.
 - Not covered:
   - A session without a block cursor stays Unknown: a bar cursor, a cursor that blinked off at each look, or more than one block.
   - A prompt that shows a sign for each character, such as "*", moves its cursor. Thus it counts as Shown.
-  - The terminal panel of an editor with xterm.js gives a caret through Accessibility, so it gets no looks at a block cursor.
+  - The terminal panel of an editor with xterm.js gives a caret through Accessibility, so it gets no looks at a block cursor, and the log holds its text. The earlier writing keeps no text of it.
   - On Windows, a terminal that gives its text through UIA, such as Windows Terminal, gets no looks at a block cursor. The rules apply there only in an app that gives no caret (`docs/windows.md`).
 - A program that draws a block that never moves, and shows the typed text with another cursor, gets no suggestions while only that block shows.
 
