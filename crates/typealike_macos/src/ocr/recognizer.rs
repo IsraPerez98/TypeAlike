@@ -424,17 +424,12 @@ mod tests {
     use std::fmt::Write as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use std::ptr;
-
-    use objc2_app_kit::{NSAttributedStringNSStringDrawing, NSColor, NSFont, NSGraphicsContext};
+    use objc2_app_kit::NSAttributedStringNSStringDrawing;
     use objc2_core_foundation::{CGPoint, CGRect};
-    use objc2_core_graphics::{
-        CGBitmapContextCreate, CGBitmapContextCreateImage, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
-    };
 
+    use super::super::helper::{drawn_image, drawn_line};
     use super::*;
     use crate::ocr::{ErrorCode, OCR_HELPER_FLAG, VisionError, warm_up_image};
-    use crate::overlay::attributed;
 
     /// The longest wait for an answer of a fake helper, which answers in a few milliseconds.
     const TEST_DEADLINE: Duration = Duration::from_secs(2);
@@ -855,57 +850,19 @@ mod tests {
     /// The most points between the center of a drawn line and the center of its recognized frame.
     /// The drawn frame holds the height of the font, and Vision gives the box of the glyphs.
     const CENTER_TOLERANCE: f64 = 3.0;
-    const DRAWN_FONT_POINTS: f64 = 16.0;
 
-    /// A capture of `points` at `scale` pixels for each point, with `lines` in black on white, each
-    /// at its top left corner in points. The capture has the layout of `ScreenCaptureKit`: BGRA, and
-    /// rows that are a multiple of 64 bytes. Gives the capture and the drawn frame of each line in
-    /// points from the top left corner.
+    /// A capture of `points` at `scale` pixels for each point with `lines` ([`drawn_image`]), and the
+    /// drawn frame of each line in points from the top left corner.
     fn drawn_capture(
         points: CGSize,
         scale: f64,
         lines: &[(&str, CGPoint)],
     ) -> (CFRetained<CGImage>, Vec<(String, CGRect)>) {
-        let pixels = CGSize::new(points.width * scale, points.height * scale);
-        let width = format!("{}", pixels.width)
-            .parse::<usize>()
-            .expect("a whole width");
-        let height = format!("{}", pixels.height)
-            .parse::<usize>()
-            .expect("a whole height");
-        let rgb = CGColorSpace::new_device_rgb().expect("the device RGB color space");
-        // SAFETY: a null pointer lets the context own its pixels.
-        let context = unsafe {
-            CGBitmapContextCreate(
-                ptr::null_mut(),
-                width,
-                height,
-                8,
-                (width * 4).next_multiple_of(64),
-                Some(&rgb),
-                CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0,
-            )
-        }
-        .expect("a bitmap context");
-        CGContext::set_rgb_fill_color(Some(&context), 1.0, 1.0, 1.0, 1.0);
-        CGContext::fill_rect(Some(&context), CGRect::new(CGPoint::ZERO, pixels));
-        CGContext::scale_ctm(Some(&context), scale, scale);
-        NSGraphicsContext::saveGraphicsState_class();
-        NSGraphicsContext::setCurrentContext(Some(&NSGraphicsContext::graphicsContextWithCGContext_flipped(
-            &context, false,
-        )));
-        let font = NSFont::systemFontOfSize(DRAWN_FONT_POINTS);
+        let image = drawn_image(points, scale, lines).expect("an image of the lines");
         let frames = lines
             .iter()
-            .map(|&(text, top_left)| {
-                let line = attributed(text, &font, &NSColor::blackColor(), None);
-                let size = line.size();
-                line.drawAtPoint(CGPoint::new(top_left.x, points.height - top_left.y - size.height));
-                (text.to_owned(), CGRect::new(top_left, size))
-            })
+            .map(|&(text, top_left)| (text.to_owned(), CGRect::new(top_left, drawn_line(text).size())))
             .collect();
-        NSGraphicsContext::restoreGraphicsState_class();
-        let image = CGBitmapContextCreateImage(Some(&context)).expect("an image of the context");
         (image, frames)
     }
 

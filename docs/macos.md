@@ -104,6 +104,10 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - All screen reads use one queue, so a longer wait also stops the reads that need only the tree.
   - A start with the models on the disk takes 0.1 to 0.9 s, so the read after an unload still gets its lines.
 - At its start, each helper recognizes the letters "HI", drawn as black bars in a small image, so that Vision loads the model of the accurate level. A blank image does not load the model that reads the letters. Then the helper tells that it is ready.
+  - When this recognition takes 5 s or longer (`COMPILE_TIME`), macOS compiled the models. Then the helper tells that it is ready and starts one more process of TypeAlike (`--ocr-helper --other-scripts`). That process recognizes one Arabic and one Devanagari word, so that macOS compiles the models of these scripts now, and then it ends ("Models of the scripts" below). The helper answers reads during this compile.
+  - That process also ends when the helper ends, because its standard input closes, and at the latest after 2 min (`HUNG_LIMIT`). TypeAlike tells core nothing about it, and no record of the suggestion log holds its CPU time.
+  - Until that compile ends, a read with a line that Vision takes for one of these scripts can run past its deadline.
+  - A start with the models on the disk starts no such process.
   - The first helper starts when the controller asks for the warm-up (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR").
   - TypeAlike tells core the end of the warm-up (`Delivery::OcrWarmUpEnded`) when the helper is ready or stops, and at the latest after 2 min (`HUNG_LIMIT`), also when the helper hangs. Each later helper also tells it, and then the session reads the screen again at its next key when its last read got no answer of Vision. The 2 min limit of the first warm-up can thus start one more read.
 - When a recognition runs past its deadline, the read answers without lines (`PastDeadline`), and `Recovery` (`ocr/recovery.rs`) decides what happens next:
@@ -133,13 +137,22 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - The first accurate load of a new program took 23.7 to 27.9 s. A rebuilt test program at the same path paid it again in one run, but not in a run on 2026-12-03. Thus each new build and each update of TypeAlike likely pays it once. During it, a fast read on another queue waited 27.5 s. `ANECompilerService` used 20 to 24 s of CPU for that load, and the program 3.2 s.
   - In a later process, the warm-up image took 77 to 80 ms (median of 5 processes, quiet computer), and 247 ms with `taskpolicy -b`. This is the time without OCR after the first answer that needs one, also for a capture of a Herdr window of 1512 x 882 pt.
   - The footprint of a test process with 5 captures was 132 MB after 50 fast reads and 181 MB after 50 more accurate reads. Thus the accurate model adds about 50 MB.
+- Models of the scripts: Vision has a model for each group of scripts (`cr_tr_model_*` in `TextRecognition.framework`), besides the models for the detection (`cr_td_model`) and the orientation (`cr_orientation_model`) of the lines. Checked on 2026-12-29 on an Apple M5 with made-up images and a cache folder of its own:
+  - The letters "HI" compile 3 models: detection, orientation, and Latin with Cyrillic. That took 30 to 36 s.
+  - An image of 56 lines of code compiled the models of Arabic and Devanagari, which took 37 s. Vision can take a part of a capture for another script. Images of 6 to 211 lines of plain English text compiled none.
+  - An image of 120 x 60 points with one Arabic and one Devanagari word starts the same two compiles. After them, the image of code took 0.3 to 0.5 s. With the models on the disk, the image takes 35 to 160 ms and adds about 5 MB to the footprint.
+  - The models of Korean, Thai and Chinese with Japanese need no long compile: the first images that used them took 0.1 to 0.5 s.
+  - The compiled models belong to one program file. Another build of TypeAlike compiles all of them again, also when the cache folder has models.
+  - In 2 runs without compiled models, the helper was ready after 30 s, and the process for the two words ended 34 to 45 s later. In that time, 45 reads of images of 6 and 30 lines gave all their lines, in 0.09 to 0.35 s. Thus the compile in another process does not delay the text in the Latin script.
+  - When the helper ends during the compile of the Arabic and the Devanagari model, the next start finds the other models on the disk. Then it starts no process for the two words, and a later read can still wait for these models.
+  - One of the 2 compiles after the cache folder went away while a helper ran gave models that lost lines. An image of 6 lines gave none, and one of 211 lines gave 67, also in each later helper. The next compile, for another build, was right again. The cause is not known, and TypeAlike does not see it.
 - Some captures load a second model after the warm-up. Measured on 2026-12-03 on an Apple M5, one run of each, each run in a new program at a new path, with made-up images of 3024 x 1750 pixels in the format of a capture (BGRA):
   - A warm-up with an image of the size and the format of a capture gave no gain. After the small warm-up and after the large one, the first read of 6 drawn lines took 0.09 s. Thus the warm-up keeps its small image.
   - The same was true for 76 drawn lines in two columns (0.23 s and 0.21 s) and for 30 lines across the whole width (0.58 s and 0.32 s). Spanish lines also took 0.09 s after the small warm-up.
   - An image of 2400 "HI" glyphs in a grid loaded a second model after each warm-up: 31.6 s in the Rust test, and 42.5 s and 34.0 s in Swift. The next read of it took 0.6 s.
   - Thus the content of a capture, not its size, can start a second load. Drawn English and Spanish text started none.
   - A read that waits for a second load ends at the deadline (`PastDeadline`). The helper keeps the load, so the reads are `Busy` until it ends. It is not known whether a kill stops the load. If it does, a kill at the deadline lets each next helper start the same load and get the same kill.
-  - The cause of the second load is not known. The request detects the language automatically and uses language correction.
+  - The cause is a line that Vision takes for another script ("Models of the scripts").
 
 ## Fields
 
