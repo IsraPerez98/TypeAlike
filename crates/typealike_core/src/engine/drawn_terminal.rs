@@ -86,19 +86,30 @@ impl TimedLook {
     }
 
     /// The cells that a cursor can move between the captures of `earlier` and of this look, in a
-    /// window with the same frame. A look starts at a key that the app did not handle yet, so its
-    /// capture can lack that key.
+    /// window with the same frame ([`cells_between`]).
     fn cells_since(&self, earlier: &Self) -> Option<RangeInclusive<i32>> {
-        let chars = |count: &usize| i32::try_from(*count).ok();
-        let fewest = chars(self.typed.start())? - 1 - chars(earlier.typed.end())?;
-        let most = chars(self.typed.end())? + 1 - chars(earlier.typed.start())?;
-        (self.look.field == earlier.look.field).then(|| fewest.max(1)..=most)
+        let cells = cells_between(&earlier.typed, &self.typed)?;
+        (self.look.field == earlier.look.field).then(|| (*cells.start()).max(1)..=*cells.end())
     }
+}
+
+/// The cells that the cursor moves between the captures of two looks when each typed character
+/// takes one cell. `earlier` and `now` are the typed characters of the session until the start and
+/// until the answer of each look. A look starts at a key that the app did not handle yet, so its
+/// capture can lack that key. Deleted characters make the cells negative.
+pub(super) fn cells_between(
+    earlier: &RangeInclusive<usize>,
+    now: &RangeInclusive<usize>,
+) -> Option<RangeInclusive<i32>> {
+    let chars = |count: &usize| i32::try_from(*count).ok();
+    let fewest = chars(now.start())? - 1 - chars(earlier.end())?;
+    let most = chars(now.end())? + 1 - chars(earlier.start())?;
+    Some(fewest..=most)
 }
 
 /// Whether `after` is the block `before` moved to the right on its row by a number of its cells in
 /// `cells`. A cell can be a part of a point wider than its block, so each cell can add 1 point.
-fn is_moved_by(before: ScreenRect, after: ScreenRect, mut cells: RangeInclusive<i32>) -> bool {
+pub(super) fn is_moved_by(before: ScreenRect, after: ScreenRect, mut cells: RangeInclusive<i32>) -> bool {
     let is_same_row = before.top == after.top && before.bottom == after.bottom;
     let shift = after.left - before.left;
     let width = before.right - before.left;

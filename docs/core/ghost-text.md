@@ -120,6 +120,28 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
 - The typed word has the primary text color and a semibold font.
 - The ghost text has a lighter color with a contrast of at least 4.5:1.
 
+### Input that a terminal does not show
+
+- A terminal does not show the characters that the user types at the prompt for a password. In a field that shows its text only on the screen, core knows only the typed keys, and the platform cannot tell such a prompt. Thus core compares the block cursor of the looks of the session (`engine/echo.rs`). The cursor moves with each character that shows, and it stays in place at a hidden prompt.
+- The search has three states:
+  - Unknown: no look tells it yet. The session works as in any other field.
+  - Hidden: the cursor has the same frame in the same field after the user typed at least 2 more characters. A look starts at a key that the app did not handle yet, so its capture can lack that key. Thus one more character proves nothing. Deleted characters do not count.
+  - Shown: the cursor moved to the right on its row, by at most the cells of the typed characters. A wide character, such as a Chinese one, takes 2 cells. The line of a read that ends with at least 2 typed characters before the cursor also proves it. Shown stays until the end of the session.
+- A cursor that moved to another row, or a field with another frame, tells nothing, because a program can write its prompt while the user types. The search then starts again from that cursor.
+- While the state is Hidden, the session sends no request and shows no ghost text (`Session::withholds_suggestions`). The completion that runs ends. No text of the session goes to the earlier writing (`docs/core/earlier-writing.md`, "Texts").
+- A slow program, such as a remote shell, can show the characters late. Thus the looks go on, and a cursor that moved with the characters gives Shown. Core then asks for a suggestion at once.
+- The line before the cursor can end with a colon (":" or "：", also with an icon after it), as a prompt for a password does. Then the session sends no request after the answer of its read, until a look gives Shown. This rule reads the shape of the line and no words, so it works in each language. The keys before that answer still make their requests, most often one or two.
+- Text right after the block shows that the block is a mark, or a cursor on a placeholder. Such a block never gives Hidden.
+- Captures:
+  - The search needs one more look in a session that shows its characters: 2 characters after the read, or 1 character after it at a line that ends with a colon.
+  - Without a proof, it makes at most 4 looks (`MAX_ECHO_LOOKS`). Then the next look comes after 20 characters, as in each session.
+- Not covered:
+  - A session without a block cursor stays Unknown: a bar cursor, a cursor that blinked off at each look, or more than one block.
+  - A prompt that shows a sign for each character, such as "*", moves its cursor. Thus it counts as Shown.
+  - The terminal panel of an editor with xterm.js gives a caret through Accessibility, so it gets no looks at a block cursor.
+  - On Windows, a terminal that gives its text through UIA, such as Windows Terminal, gets no looks at a block cursor. The rules apply there only in an app that gives no caret (`docs/windows.md`).
+- A program that draws a block that never moves, and shows the typed text with another cursor, gets no suggestions while only that block shows.
+
 ### Terminal that an app draws in its window
 
 - Some apps draw a terminal in a window without a field, as RSCode does (`Surroundings::is_window_without_field`, `engine/drawn_terminal.rs`). The platform cannot tell such a window from a list of files or a remote desktop. Thus the mirror needs a proof: a block cursor that moved with the typed characters.
@@ -132,7 +154,7 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
   - A click, Enter or a shortcut starts a new session, so it also starts new looks. In a canvas where the user presses a letter after each click, each letter can cost one look.
 - Before the proof, no ghost text shows, and the prompt has no text of the window. The model answers as before, so the ghost text shows at the cursor as soon as a look proves it. With slow typing, this is at the second or third character.
 - After the proof, the field counts as a field that shows its text only on the screen (`Engine::as_session_sees`). The cursor needs the size of the proven cell, or a new move. A look without it keeps the last cursor. The mirror never uses the bottom edge of the window.
-- The proof counts only for its session. Enter, a click, a shortcut and Tab end the session, so the list of commands that a shortcut opens over the terminal gets no ghost text. Neither does a password prompt, whose cursor does not move.
+- The proof counts only for its session. Enter, a click, a shortcut and Tab end the session, so the list of commands that a shortcut opens over the terminal gets no ghost text. Neither does a password prompt, whose cursor does not move ("Input that a terminal does not show").
 - Escape also ends a session without a proof, because the keys before it can belong to a list that Escape closes.
 - Checked live on 2026-12-26 with a second RSCode, an empty profile and made-up text, in a dark and in a light theme:
   - The ghost text showed at the cursor in a terminal tab of the editor area, in a screen that a coding agent could draw, and in the insert mode of vim. The first one came at the second or third character.

@@ -17,6 +17,7 @@ mod games;
 mod gpu_memory;
 mod guess_turn;
 mod harness;
+mod hidden_input;
 mod history;
 mod input_settle;
 mod key_repeat;

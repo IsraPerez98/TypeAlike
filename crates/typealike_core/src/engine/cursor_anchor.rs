@@ -10,6 +10,7 @@ use crate::screen::{self, NoInputLineText};
 
 use super::Engine;
 use super::drawn_terminal::{DrawnCursor, MAX_PROOF_LOOKS};
+use super::echo::{Echo, SeenCursor};
 use super::session::{FieldTextAccess, InputLineText, Session};
 
 /// The characters that the user can type after a look at the cursor before the next look, because
@@ -69,6 +70,8 @@ pub(super) struct CursorLooks {
     /// The search for the cursor in a window without a field. `None` in a field that shows its text
     /// only on the screen, which is a terminal also without a proof.
     drawn: Option<DrawnCursor>,
+    /// Whether the field shows the typed characters.
+    echo: Echo,
 }
 
 /// The blocks that the look of a read found, how far the user typed at the look, and the cursor
@@ -231,10 +234,31 @@ impl CursorLooks {
             });
         }
         self.is_newest_found = cursor.is_some();
+        self.note_in_echo(cursor, spot);
         if cursor.is_some_and(|found| self.found.is_none_or(|kept| !kept.is_on_the_row_of(found))) {
             self.found = cursor;
         }
         cursor.map(|found| found.block)
+    }
+
+    /// Gives the `cursor` of a look after the user typed up to `spot` to the search for the proof
+    /// that the typed characters show. In a window without a field, only a block that moved with
+    /// the typed characters is a cursor, so that cursor is the proof.
+    fn note_in_echo(&mut self, cursor: Option<FoundCursor>, spot: TypedSpot) {
+        if self.drawn.is_none() {
+            let typed = self.typed_at_start.min(spot.chars)..=spot.chars;
+            self.echo.note_look(cursor.map(|found| SeenCursor {
+                block: found.block,
+                field: found.field,
+                typed,
+            }));
+        } else if cursor.is_some() {
+            self.echo.prove();
+        }
+    }
+
+    pub(super) fn echo(&self) -> &Echo {
+        &self.echo
     }
 
     /// The block cursor of `look`, a look after the user typed up to `spot`, in an app whose
@@ -312,9 +336,24 @@ impl CursorLooks {
         let is_typed_far_enough = self.typed_at_look.map_or(self.drawn.is_some(), |spot| {
             spot.chars_to(TypedSpot::of(typed)) >= self.chars_between_looks()
         });
-        let has_no_terminal =
-            self.drawn.is_some() && self.found.is_none() && self.look_count >= MAX_PROOF_LOOKS;
-        self.running.is_none() && is_typed_far_enough && !has_no_terminal
+        let is_far_enough = is_typed_far_enough || self.is_echo_look_due(typed);
+        self.running.is_none() && is_far_enough && !self.is_search_over()
+    }
+
+    /// Whether the search in a window without a field ended, because no look found a terminal in
+    /// it.
+    pub(super) fn is_search_over(&self) -> bool {
+        self.drawn.is_some() && self.found.is_none() && self.look_count >= MAX_PROOF_LOOKS
+    }
+
+    /// Whether the user typed enough characters since the newest look for the next look that can
+    /// prove whether the field shows them ([`Echo::chars_to_next_look`]). Deleted characters do not
+    /// count.
+    fn is_echo_look_due(&self, typed: &str) -> bool {
+        let typed_chars = TypedSpot::of(typed).chars;
+        self.typed_at_look
+            .zip(self.echo.chars_to_next_look())
+            .is_some_and(|(spot, chars)| typed_chars >= spot.chars.saturating_add(chars))
     }
 
     /// The characters between two looks: one in the first [`MAX_LOOKS_WITHOUT_CURSOR`] looks of a
@@ -370,6 +409,20 @@ fn take_input_line_text(
         }
         Err(reason) => InputLineOutcome::NotTaken(reason),
     })
+}
+
+/// Gives the text of `read`, the newest read of the screen, with `cursor`, the cursor of its look,
+/// to the search for the proof that the field shows the typed characters. A read that ran when the
+/// session started can show the input line of the session before, so it tells nothing.
+fn note_read_in_echo(session: &mut Session, read: &ScreenRead, cursor: Option<ScreenRect>) {
+    let Some(screen_text) = &read.text else {
+        return;
+    };
+    if session.input_line == InputLineText::Closed {
+        return;
+    }
+    let typed = session.text_before_screen_read().to_owned();
+    session.cursor_looks.echo.note_read(screen_text, cursor, &typed);
 }
 
 impl Engine {
@@ -433,12 +486,19 @@ impl Engine {
             looks.running = None;
         }
         let has_look = is_look || is_newest_read && read.cursor.is_some();
+        let found_before = looks.found;
+        let cursor = if has_look {
+            looks.keep(read.id, read.cursor.as_ref(), spot, cell)
+        } else {
+            None
+        };
+        let is_moved = looks.found != found_before;
+        if is_newest_read {
+            note_read_in_echo(session, read, cursor);
+        }
         if !has_look {
             return false;
         }
-        let found_before = looks.found;
-        let cursor = looks.keep(read.id, read.cursor.as_ref(), spot, cell);
-        let is_moved = looks.found != found_before;
         if cursor.is_some() && session.field.is_unproven_window() {
             session.field.text = FieldTextAccess::OnlyOnScreen;
             let proof = self.suggestion_log.is_on().then(|| session.proven_terminal());

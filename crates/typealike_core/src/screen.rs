@@ -237,6 +237,30 @@ fn typed_line_of(lines: &[ScreenLine], cursor: ScreenRect) -> Option<&ScreenLine
         .max_by_key(|line| line.frame.right)
 }
 
+/// Returns the text of the input line of a terminal: the typed line of `cursor`
+/// ([`typed_line_of`]), else, without a cursor, the lowest line of `screen`.
+pub(crate) fn input_line(screen: &ScreenText, cursor: Option<ScreenRect>) -> Option<String> {
+    let line = match cursor {
+        Some(cursor) => typed_line_of(&screen.lines, cursor),
+        None => screen.lines.iter().max_by_key(|line| line.frame.bottom),
+    };
+    line.map(|line| plain_text(&line.text))
+}
+
+/// Whether text comes right after `block` on its row, at most [`MAX_TYPED_LINE_GAP_IN_CELLS`] cells
+/// after it. Nothing comes after the cursor at the end of an input line.
+pub(crate) fn has_text_after(screen: &ScreenText, block: ScreenRect) -> bool {
+    let cell = block.right - block.left;
+    let farthest_start = block
+        .right
+        .saturating_add(cell.saturating_mul(MAX_TYPED_LINE_GAP_IN_CELLS));
+    screen.lines.iter().any(|line| {
+        is_on_the_row_of(line.frame, block)
+            && line.frame.left <= farthest_start
+            && line.frame.right > block.right.saturating_add(cell / 2)
+    })
+}
+
 /// Why a session in a field that shows its text only on the screen took no text from its input
 /// line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

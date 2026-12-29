@@ -397,7 +397,8 @@ impl Engine {
     /// (`Session::example_step_now`) or names another app ([`Engine::names_another_app`]). Returns
     /// whether the preface of the session changed.
     pub(crate) fn pick_texts_again(&mut self, desktop: &dyn Desktop) -> bool {
-        let Some(session) = self.session.as_ref().filter(|session| !session.field.is_excluded) else {
+        let is_wanted = |session: &&Session| !session.field.is_excluded && !session.withholds_suggestions();
+        let Some(session) = self.session.as_ref().filter(is_wanted) else {
             return false;
         };
         let cause = if session.example_step_now() != session.example_step {

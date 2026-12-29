@@ -446,7 +446,7 @@ impl Controller {
         let read = self
             .app
             .start_session_screen_read(&*shell)
-            .or_else(|| self.app.start_terminal_search(&*shell));
+            .or_else(|| self.app.start_proof_look(&*shell));
         self.do_settled_work(read, shell);
         self.record_facts(Some(SuggestionEnd::Key(key)), shell);
         disposition
@@ -1660,7 +1660,8 @@ impl Controller {
     }
 
     /// Handles the answer of a read of the screen. Its look at the block cursor goes to the
-    /// session, and the text of a read that is not only a look goes to the prompt. When the look
+    /// session, and the text of a read that is not only a look goes to the prompt. The suggestion
+    /// ends when the field turns out to hide the typed characters. When the look
     /// moves the anchor of the mirror, the shown ghost text shows again at the new anchor. A ghost
     /// text that waits for the caret shows there when the caret settles. The answer of a read of
     /// the window of another app goes to [`App::on_app_window_read`].
@@ -1670,10 +1671,11 @@ impl Controller {
             return;
         }
         let is_only_a_look = self.app.is_cursor_look(read.id);
-        let is_anchor_moved = self.app.on_cursor_look(&read);
+        let look = self.app.on_cursor_look(&read);
         if let Some(outcome) = self.app.take_input_line_outcome() {
             shell.record_input_line(outcome);
         }
+        self.do_settled_work(look.suggestion, shell);
         if !is_only_a_look {
             if self.app.start_ocr_warm_up(&read, &*shell) {
                 shell.warm_up_ocr();
@@ -1681,18 +1683,19 @@ impl Controller {
             let work = self.app.on_screen_read(read, &*shell);
             self.do_settled_work(work, shell);
         }
-        self.render_at_moved_anchor(is_anchor_moved, shell);
+        self.render_at_moved_anchor(look.is_anchor_moved, shell);
     }
 
     /// Gives `look`, the look at the cursor of the read `read`, to the session before the text of
     /// the read comes. The read still runs.
     fn on_cursor_before_text(&mut self, read: ScreenReadId, look: CursorLook, shell: &mut dyn Shell) {
-        let is_anchor_moved = self.app.on_cursor_look(&ScreenRead {
+        let outcome = self.app.on_cursor_look(&ScreenRead {
             id: read,
             text: None,
             cursor: Some(look),
         });
-        self.render_at_moved_anchor(is_anchor_moved, shell);
+        self.do_settled_work(outcome.suggestion, shell);
+        self.render_at_moved_anchor(outcome.is_anchor_moved, shell);
     }
 
     /// Shows the shown ghost text again at the anchor of the mirror when `is_anchor_moved`. A ghost

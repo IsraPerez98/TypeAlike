@@ -45,7 +45,7 @@ impl Engine {
             return None;
         }
         let session = self.start_session(desktop);
-        if session.field.is_excluded || !session.field.holds_text() {
+        if session.field.is_excluded || !session.field.holds_text() || session.withholds_suggestions() {
             return None;
         }
         let prompt = prompt::prompt(&session.preface.text, &session.text_before);
@@ -86,8 +86,9 @@ impl Engine {
     }
 
     /// Shows the rest of a suggestion that showed in the session, else the rest of a phrase that
-    /// the writer repeats, else requests a completion. A paused field gets nothing.
-    pub(super) fn suggest(&mut self) -> Reaction {
+    /// the writer repeats, else requests a completion. A paused field gets nothing, and a session
+    /// that withholds its suggestions ([`Session::withholds_suggestions`]) neither.
+    pub(crate) fn suggest(&mut self) -> Reaction {
         self.suggest_with(GuessTime::Now)
     }
 
@@ -95,7 +96,7 @@ impl Engine {
     /// `guess_time`.
     fn suggest_with(&mut self, guess_time: GuessTime) -> Reaction {
         self.is_suggestion_due = false;
-        if self.is_field_paused {
+        if self.is_field_paused || self.withholds_suggestions() {
             return self.dismiss();
         }
         if let Some(rest) = self.rest_of_shown_suggestion().or_else(|| self.repeated_phrase()) {
@@ -390,13 +391,13 @@ impl Engine {
     }
 
     /// Returns the prompt for the text before the caret, with the fixed text of `accent_fix` in
-    /// place of its typed text, if any. `None` when that text has no words or the field gets no
-    /// suggestions.
+    /// place of its typed text, if any. `None` when that text has no words, the field gets no
+    /// suggestions, or the session withholds them ([`Session::withholds_suggestions`]).
     fn prompt(&self, accent_fix: Option<&Correction>) -> Option<Prompt> {
         let session = self
             .session
             .as_ref()
-            .filter(|session| !session.field.is_excluded)?;
+            .filter(|session| !session.field.is_excluded && !session.withholds_suggestions())?;
         let has_words = !session.text_before.trim().is_empty();
         let text_before = match accent_fix {
             Some(fix) => format!(

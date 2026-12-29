@@ -79,6 +79,22 @@ fn answer_with_input_line(engine: &mut Engine, desktop: &FakeDesktop, id: Screen
     engine.on_screen_read(read, desktop);
 }
 
+/// Answers the next look at the cursor with the block cursor right after the input line `line`.
+fn answer_look_with_cursor_after(engine: &mut Engine, line: &str) {
+    let id = engine
+        .start_cursor_look()
+        .expect("the session looks at the cursor");
+    let line_right = INPUT_LINE_LEFT + CELL * i32::try_from(line.chars().count()).expect("a short line");
+    engine.on_cursor_look(&ScreenRead {
+        id,
+        text: None,
+        cursor: Some(CursorLook {
+            field: FIELD,
+            blocks: vec![on_input_row(line_right, line_right + CELL)],
+        }),
+    });
+}
+
 /// Types `text` in `desktop`, and returns the typo check of the request of the last key.
 fn typo_check_after(engine: &mut Engine, desktop: &FakeDesktop, text: &str) -> Option<TypoCheck> {
     let reactions = text
@@ -200,7 +216,9 @@ fn earlier_writing_keeps_only_the_words_typed_after_the_input_line_text() {
     let mut engine = engine_with(&settings);
     let desktop = terminal();
     session_after_read_of(&mut engine, &desktop, "❯ fix the bu");
-    type_text_in(&mut engine, &desktop, " in the parser");
+    type_text_in(&mut engine, &desktop, " in");
+    answer_look_with_cursor_after(&mut engine, "❯ fix the bug in");
+    type_text_in(&mut engine, &desktop, " the parser");
 
     engine.reset();
 

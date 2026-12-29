@@ -169,6 +169,16 @@ pub enum SettledWork {
     Suggest(Reaction),
 }
 
+/// What a look at the block cursor changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CursorLookOutcome {
+    /// Whether the anchor of the mirror moved.
+    pub is_anchor_moved: bool,
+    /// The end of the suggestion in a field that hides the typed characters, or the new suggestion
+    /// in a field that shows them again.
+    pub suggestion: Option<SettledWork>,
+}
+
 /// The suggestion session and the pause state of TypeAlike, and the views that show them.
 ///
 /// ```
@@ -1194,11 +1204,11 @@ impl App {
             })
     }
 
-    /// Starts a look at the pixels of the window of the session at a key, when no text field has the
-    /// focus in that window and no look found a terminal in it yet. Only the first keys of a
-    /// session start one.
-    pub fn start_terminal_search(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
-        if !self.engine.is_in_unproven_window() {
+    /// Starts a look at the pixels of the field of the session at a key, when the looks still search
+    /// for a proof: for a terminal in a window without a text field, or for a terminal that shows
+    /// the typed characters. Only the first keys of a session start one.
+    pub fn start_proof_look(&mut self, desktop: &dyn Desktop) -> Option<SettledWork> {
+        if !self.engine.needs_proof() {
             return None;
         }
         self.start_cursor_look(desktop)
@@ -1227,9 +1237,21 @@ impl App {
     }
 
     /// Keeps the look at the block cursor of `read` for the session, when `read` answers the look
-    /// that runs or the newest read of the screen. Returns whether the anchor of the mirror moved.
-    pub fn on_cursor_look(&mut self, read: &ScreenRead) -> bool {
-        self.engine.on_cursor_look(read)
+    /// that runs or the newest read of the screen. The suggestion that runs or shows ends when the
+    /// field turns out to hide the typed characters, and a new one starts when a later look proves
+    /// that the field shows them.
+    pub fn on_cursor_look(&mut self, read: &ScreenRead) -> CursorLookOutcome {
+        let withheld_before = self.engine.withholds_suggestions();
+        let is_anchor_moved = self.engine.on_cursor_look(read);
+        let suggestion = match (withheld_before, self.engine.withholds_suggestions()) {
+            (false, true) => Some(self.engine.dismiss()),
+            (true, false) => Some(self.engine.suggest()),
+            (false, false) | (true, true) => None,
+        };
+        CursorLookOutcome {
+            is_anchor_moved,
+            suggestion: suggestion.map(SettledWork::Suggest),
+        }
     }
 
     /// Returns the text before the caret in the session, empty without a session.

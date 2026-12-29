@@ -5,6 +5,7 @@ mod copied_run;
 mod cursor_anchor;
 mod drawn_terminal;
 mod earlier_writing;
+mod echo;
 mod ended_session;
 mod followed_suggestion;
 mod new_line;

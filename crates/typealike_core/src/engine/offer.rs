@@ -615,7 +615,8 @@ impl Engine {
         self.no_ghost_reason.take()
     }
 
-    pub(super) fn dismiss(&mut self) -> Reaction {
+    /// Hides the ghost text, and drops the completion that runs.
+    pub(crate) fn dismiss(&mut self) -> Reaction {
         self.offer = Offer::Idle;
         Reaction::Hide
     }

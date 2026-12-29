@@ -238,12 +238,14 @@ fn shown_anchor(harness: &mut Harness) -> Option<MirrorAnchor> {
         .mirror_anchor
 }
 
-/// Types `text` after a session read that found [`CURSOR`], and returns the looks at the cursor
-/// that the shown suggestions asked for.
-fn looks_after_typing(text: &str) -> Vec<ScreenReadId> {
+/// Types "ep" after a session read that found [`CURSOR`], proves with a look that the cursor moved
+/// with the typed characters, then types `text`. Returns the looks at the cursor that the shown
+/// suggestions after `text` asked for.
+fn looks_after_the_proof(text: &str) -> Vec<ScreenReadId> {
     let mut harness = harness_in(terminal());
     anchor_after_a_session_read(&mut harness, Some(vec![CURSOR]));
-    harness.take_calls();
+    let cursor_after_two_characters = cell(CURSOR.left + 18, CURSOR.top);
+    answer_look_after_typing(&mut harness, "ep", vec![cursor_after_two_characters]);
     harness.type_text(text);
     shown_anchor(&mut harness);
     cursor_looks(&mut harness)
@@ -460,10 +462,10 @@ fn moved_field_drops_the_cursor_of_an_earlier_frame() {
 }
 
 #[test]
-fn look_starts_after_twenty_typed_characters() {
+fn look_after_the_proof_starts_after_twenty_typed_characters() {
     let looks = [
-        looks_after_typing("eploy the staging"),
-        looks_after_typing("eploy the staging server"),
+        looks_after_the_proof("loy the staging ser"),
+        looks_after_the_proof("loy the staging serv"),
     ];
 
     assert_eq!(looks.map(|looks| looks.len()), [0, 1]);
