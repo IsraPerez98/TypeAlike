@@ -438,7 +438,7 @@ impl Typing<'_> {
         let held = self.case.typed_before_session();
         let to_type = before_key
             .strip_prefix(held)
-            .filter(|rest| !rest.is_empty())
+            .filter(|rest| held.is_empty() || !rest.is_empty())
             .with_context(|| {
                 format!(
                     "case {} types nothing after its typed_before_session",
