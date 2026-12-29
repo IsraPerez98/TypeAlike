@@ -90,7 +90,8 @@ impl Recognizer {
     }
 
     /// Recognizes the lines of `image`, which shows `size` points of the screen, in a recognition
-    /// that starts at `now`.
+    /// that starts at `now`. After a failure, it starts a new helper at once unless [`Recovery`]
+    /// waits, so that the helper warms up before the next read.
     pub(super) fn recognize(
         &mut self,
         image: &CFRetained<CGImage>,
@@ -121,6 +122,7 @@ impl Recognizer {
             Ok(Err(error)) => {
                 tracing::warn!(?error, "Vision failed to recognize the text of the window");
                 self.recovery.failed();
+                self.prepare(now);
                 Err(RecognitionStop::Failed(error))
             }
             Err(RecvTimeoutError::Timeout) => Err(self.note_past_deadline(now, answered)),
@@ -140,8 +142,8 @@ impl Recognizer {
             .and_then(|helper| crate::resource_usage::ChildUsage::read(helper.process.id()))
     }
 
-    /// Runs the action of [`Recovery`] before a recognition at `now`. Returns why no recognition
-    /// runs, if none does.
+    /// Runs the action of [`Recovery`] at `now`, before a recognition or after a failed one.
+    /// Returns why no recognition can run, if none can.
     fn prepare(&mut self, now: Instant) -> Option<RecognitionStop> {
         self.note_late_answer();
         match self.recovery.next_action(now) {
@@ -165,16 +167,20 @@ impl Recognizer {
             return;
         }
         self.late = None;
-        if let Ok(Err(error)) = &answer {
-            tracing::warn!(?error, "Vision failed to recognize the text of the window");
+        tracing::info!(
+            is_answered = matches!(answer, Ok(Ok(_))),
+            "the recognition past its deadline ended"
+        );
+        match answer {
+            Ok(Ok(_)) => self.recovery.answered(),
+            Ok(Err(error)) => {
+                tracing::warn!(?error, "Vision failed to recognize the text of the window");
+                self.recovery.failed();
+            }
+            Err(_) => {
+                self.note_stopped_helper();
+            }
         }
-        let is_answered = matches!(answer, Ok(Ok(_)));
-        if is_answered {
-            self.recovery.answered();
-        } else {
-            self.recovery.late_recognition_ended();
-        }
-        tracing::info!(is_answered, "the recognition past its deadline ended");
     }
 
     /// Kills the current helper, if one runs.
@@ -384,7 +390,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::ocr::{OCR_HELPER_FLAG, warm_up_image};
+    use crate::ocr::{ErrorCode, OCR_HELPER_FLAG, VisionError, warm_up_image};
     use crate::overlay::attributed;
 
     /// The longest wait for an answer of a fake helper, which answers in a few milliseconds.
@@ -450,6 +456,25 @@ mod tests {
             LATE_ANSWER_DELAY.as_secs(),
             printf_answer(&no_lines),
             answer_each_request(&no_lines)
+        )
+    }
+
+    /// A fake helper that is ready, answers its first request without lines, then fails each later
+    /// request.
+    fn failing_after_an_answer() -> String {
+        let failure = HelperAnswer::Failed(VisionError {
+            top: ErrorCode {
+                domain: "com.example.vision".to_owned(),
+                code: 1,
+            },
+            underlying: None,
+        });
+        format!(
+            "{}; {}; {}; {}",
+            ready(),
+            read_request(),
+            printf_answer(&HelperAnswer::Lines(Vec::new())),
+            answer_each_request(&failure)
         )
     }
 
@@ -642,6 +667,35 @@ mod tests {
                 (stopped.clone(), 2),
                 (stopped, 3)
             ]
+        );
+    }
+
+    #[test]
+    fn first_failure_starts_a_new_helper_before_the_next_read() {
+        let (sender, warm_up_ends) = mpsc::channel();
+        let (mut recognizer, starts) = recognizer_of(
+            vec![failing_after_an_answer(), answering_without_lines()],
+            Arc::new(move |delivery| {
+                let _ = sender.send(delivery); // The delivery can come after the test.
+            }),
+        );
+        let image = test_image();
+        let start = Instant::now();
+
+        let first = recognizer.recognize(&image, CGSize::ZERO, start);
+        let failure = recognizer.recognize(&image, CGSize::ZERO, start).err();
+        let ends_before_the_next_read = [(); 2].map(|()| warm_up_ends.recv_timeout(TEST_DEADLINE).is_ok());
+        let next = recognizer.recognize(&image, CGSize::ZERO, start + seconds(1));
+
+        assert!(matches!(failure, Some(RecognitionStop::Failed(_))), "{failure:?}");
+        assert_eq!(
+            (
+                first,
+                ends_before_the_next_read,
+                next,
+                starts.load(Ordering::SeqCst)
+            ),
+            (Ok(Vec::new()), [true, true], Ok(Vec::new()), 2)
         );
     }
 

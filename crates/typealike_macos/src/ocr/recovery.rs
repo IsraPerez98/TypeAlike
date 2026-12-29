@@ -1,18 +1,17 @@
 //! When the recognizer of the OCR starts its helper process, and when it kills it: after a
-//! recognition that hangs, after failures in a row, or after the helper stopped. Vision has no call
-//! that cancels a recognition or that resets its state, so the only step is a new process. This
-//! module decides, and the recognizer runs the actions.
+//! recognition that hangs, after a failure, or after the helper stopped. Vision has no call that
+//! cancels a recognition or that resets its state, so the only step is a new process. This module
+//! decides, and the recognizer runs the actions.
 
 use std::time::{Duration, Instant};
 
-/// The failures in a row after which the recognizer starts a new helper.
-const FAILURES_BEFORE_RESTART: u32 = 3;
 /// How long one recognition can run before the recognizer kills its helper. A recognition can
 /// wait for a load of a model of Vision, which took up to 53 s. The warm-up also waits at most
 /// this long for the load.
 pub(super) const HUNG_LIMIT: Duration = Duration::from_mins(2);
 /// The least time from the start of a helper to the start of the next one, while no helper
-/// answers. It doubles with each start, up to [`MAX_BACKOFF`].
+/// answers. It doubles with each start, up to [`MAX_BACKOFF`]. Also while helpers answer, it is the
+/// least time between two starts after a failure, because an image can fail in each helper.
 const FIRST_BACKOFF: Duration = Duration::from_mins(1);
 const MAX_BACKOFF: Duration = Duration::from_mins(30);
 
@@ -36,7 +35,8 @@ pub(super) enum StartReason {
     First,
     /// A recognition ran past [`HUNG_LIMIT`], so the recognizer killed the helper.
     Hung,
-    /// [`FAILURES_BEFORE_RESTART`] recognitions in a row failed.
+    /// A recognition failed. A helper that lost the compiled models of Vision fails each later
+    /// recognition too.
     Failing,
     /// The helper stopped by itself, or did not start.
     Stopped,
@@ -50,14 +50,17 @@ pub(super) struct Recovery {
     state: State,
     starts: u32,
     next_start: Option<Instant>,
+    next_start_after_failure: Option<Instant>,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum State {
     /// No helper runs, for this reason.
     Down(StartReason),
-    /// A helper runs, and the last `failures` recognitions in it failed.
-    Running { failures: u32 },
+    /// A helper runs, and its last recognition did not fail.
+    Running,
+    /// A helper runs, and its last recognition failed.
+    Failing,
     /// A recognition that started at `since` ran past its deadline and still runs.
     Late { since: Instant },
 }
@@ -68,6 +71,7 @@ impl Recovery {
             state: State::Down(StartReason::First),
             starts: 0,
             next_start: None,
+            next_start_after_failure: None,
         }
     }
 
@@ -78,41 +82,36 @@ impl Recovery {
         {
             self.state = State::Down(StartReason::Hung);
         }
-        let is_backoff_over = self.next_start.is_none_or(|next| now >= next);
+        let is_over = |wait: Option<Instant>| wait.is_none_or(|end| now >= end);
+        let is_backoff_over = is_over(self.next_start);
         match self.state {
             State::Down(reason) if is_backoff_over => self.start(now, reason),
             State::Down(_) => RecoveryAction::StayDown,
-            State::Running { failures } if failures >= FAILURES_BEFORE_RESTART && is_backoff_over => {
+            State::Failing if is_backoff_over && is_over(self.next_start_after_failure) => {
+                self.next_start_after_failure = Some(now + FIRST_BACKOFF);
                 self.start(now, StartReason::Failing)
             }
-            State::Running { .. } => RecoveryAction::Run,
+            State::Running | State::Failing => RecoveryAction::Run,
             State::Late { .. } => RecoveryAction::StayBusy,
         }
     }
 
     /// Notes that Vision answered with lines, also with none.
     pub(super) fn answered(&mut self) {
-        self.state = State::Running { failures: 0 };
+        self.state = State::Running;
         self.starts = 0;
         self.next_start = None;
     }
 
-    /// Notes that a recognition failed within its deadline.
+    /// Notes that a recognition failed, also past its deadline.
     pub(super) fn failed(&mut self) {
-        if let State::Running { failures } = &mut self.state {
-            *failures = failures.saturating_add(1);
-        }
+        self.state = State::Failing;
     }
 
     /// Notes that the recognition that started at `since` ran past its deadline. The helper keeps
     /// it, because it can wait for a load of a model.
     pub(super) fn ran_past_deadline(&mut self, since: Instant) {
         self.state = State::Late { since };
-    }
-
-    /// Notes that the recognition past its deadline ended without lines.
-    pub(super) fn late_recognition_ended(&mut self) {
-        self.state = State::Running { failures: 0 };
     }
 
     /// Notes that the helper stopped by itself, or did not start.
@@ -130,7 +129,7 @@ impl Recovery {
     }
 
     fn start(&mut self, now: Instant, reason: StartReason) -> RecoveryAction {
-        self.state = State::Running { failures: 0 };
+        self.state = State::Running;
         self.next_start = Some(now + backoff(self.starts));
         self.starts = self.starts.saturating_add(1);
         RecoveryAction::StartHelper(reason)
@@ -162,10 +161,6 @@ mod tests {
         recovery
     }
 
-    fn failed_times(recovery: &mut Recovery, count: u32) {
-        (0..count).for_each(|_| recovery.failed());
-    }
-
     #[test]
     fn first_recognition_starts_the_helper_and_the_next_runs_on_it() {
         let start = Instant::now();
@@ -183,38 +178,82 @@ mod tests {
     }
 
     #[test]
-    fn failures_in_a_row_start_a_new_helper() {
+    fn first_failure_starts_a_new_helper() {
         let start = Instant::now();
-        let mut fewer = started_at(start);
-        let mut enough = started_at(start);
-        fewer.answered();
-        enough.answered();
-        failed_times(&mut fewer, FAILURES_BEFORE_RESTART - 1);
-        failed_times(&mut enough, FAILURES_BEFORE_RESTART);
+        let mut recovery = started_at(start);
+        recovery.answered();
+        recovery.failed();
 
-        let actions = [
-            fewer.next_action(start + seconds(1)),
-            enough.next_action(start + seconds(1)),
-        ];
+        let action = recovery.next_action(start + seconds(1));
 
+        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Failing));
+    }
+
+    #[test]
+    fn failure_past_the_deadline_starts_a_new_helper() {
+        let start = Instant::now();
+        let mut recovery = started_at(start);
+        recovery.answered();
+        recovery.ran_past_deadline(start + seconds(1));
+        recovery.failed();
+
+        let action = recovery.next_action(start + seconds(10));
+
+        assert_eq!(action, RecoveryAction::StartHelper(StartReason::Failing));
+    }
+
+    #[test]
+    fn failure_in_each_new_helper_waits_for_the_backoff() {
+        let start = Instant::now();
+        let mut recovery = started_at(start);
+        recovery.answered();
+        let failure_at = |recovery: &mut Recovery, at: u64| {
+            recovery.failed();
+            recovery.next_action(start + seconds(at))
+        };
+
+        let actions = [10, 69, 70, 189, 190].map(|at| failure_at(&mut recovery, at));
+
+        let start_again = RecoveryAction::StartHelper(StartReason::Failing);
         assert_eq!(
             actions,
             [
+                start_again,
                 RecoveryAction::Run,
-                RecoveryAction::StartHelper(StartReason::Failing)
+                start_again,
+                RecoveryAction::Run,
+                start_again
             ]
         );
     }
 
     #[test]
-    fn answer_ends_the_streak_of_failures() {
+    fn image_that_fails_between_good_ones_starts_a_helper_at_most_once_in_the_first_backoff() {
         let start = Instant::now();
         let mut recovery = started_at(start);
-        failed_times(&mut recovery, FAILURES_BEFORE_RESTART - 1);
-        recovery.answered();
-        recovery.failed();
+        let good_then_failure_at = |recovery: &mut Recovery, at: u64| {
+            recovery.answered();
+            recovery.failed();
+            recovery.next_action(start + seconds(at))
+        };
 
-        let action = recovery.next_action(start);
+        let actions = [10, 20, 69, 70].map(|at| good_then_failure_at(&mut recovery, at));
+
+        let start_again = RecoveryAction::StartHelper(StartReason::Failing);
+        assert_eq!(
+            actions,
+            [start_again, RecoveryAction::Run, RecoveryAction::Run, start_again]
+        );
+    }
+
+    #[test]
+    fn answer_ends_the_failure_before_it() {
+        let start = Instant::now();
+        let mut recovery = started_at(start);
+        recovery.failed();
+        recovery.answered();
+
+        let action = recovery.next_action(start + FIRST_BACKOFF);
 
         assert_eq!(action, RecoveryAction::Run);
     }
@@ -287,11 +326,11 @@ mod tests {
     }
 
     #[test]
-    fn end_of_the_late_recognition_runs_the_next_one() {
+    fn answer_of_the_late_recognition_runs_the_next_one() {
         let start = Instant::now();
         let mut recovery = started_at(start);
         recovery.ran_past_deadline(start);
-        recovery.late_recognition_ended();
+        recovery.answered();
 
         let action = recovery.next_action(start + seconds(6));
 
