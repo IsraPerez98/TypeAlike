@@ -60,7 +60,7 @@ pub enum ScreenWaitEnd {
 pub struct TerminalSearch {
     /// How the search ended.
     pub end: TerminalSearchEnd,
-    /// The looks at the window that core got, the look with the proof included.
+    /// The looks with pixels of the window that core got, the look with the proof included.
     pub looks: usize,
     /// The characters that the user typed in the session until the end of the search.
     pub typed_chars: usize,

@@ -87,6 +87,15 @@ fn answer(harness: &mut Harness, read: ScreenReadId, text: Option<ScreenText>, b
         field: WINDOW,
         blocks: blocks.to_vec(),
     });
+    answer_with(harness, read, text, cursor);
+}
+
+fn answer_with(
+    harness: &mut Harness,
+    read: ScreenReadId,
+    text: Option<ScreenText>,
+    cursor: Option<CursorLook>,
+) {
     harness.controller.on_delivery(
         Delivery::Screen(ScreenRead {
             id: read,
@@ -120,6 +129,27 @@ fn type_and_look(harness: &mut Harness, character: char, blocks: &[ScreenRect]) 
         answer(harness, read, None, blocks);
     }
     look.is_some()
+}
+
+/// Types `character`, and answers the look that the key starts without pixels, as when the capture
+/// of the window fails. Returns whether the key started a look.
+fn type_and_look_without_pixels(harness: &mut Harness, character: char) -> bool {
+    type_with_answer(harness, character);
+    let look = started_reads(harness).first().copied();
+    if let Some((read, _)) = look {
+        answer_with(harness, read, None, None);
+    }
+    look.is_some()
+}
+
+/// The number of the requests that the keys of `text` make after `harness` typed the characters
+/// before them, each key with a look that finds only [`ICON`].
+fn requests_without_a_terminal(harness: &mut Harness, text: &str) -> usize {
+    let requests_before = harness.requests().len();
+    for character in text.chars() {
+        type_and_look(harness, character, &[ICON]);
+    }
+    harness.requests().len() - requests_before
 }
 
 /// Types "De", with a cursor that moves with the second key.
@@ -268,6 +298,51 @@ fn session_in_a_window_without_a_terminal_gets_four_looks() {
         .collect::<Vec<_>>();
 
     assert_eq!(looks, [1, 2, 3, 4]);
+}
+
+#[test]
+fn window_without_a_terminal_gets_no_request_after_its_fourth_look() {
+    let mut harness = harness();
+
+    let requests = ["abc", "d", "efghij"].map(|text| requests_without_a_terminal(&mut harness, text));
+
+    assert_eq!(requests, [3, 1, 0]);
+}
+
+#[test]
+fn next_session_in_a_window_without_a_terminal_gets_requests_again() {
+    let mut harness = harness();
+    requests_without_a_terminal(&mut harness, "abcdef");
+    harness.press(Key::Other);
+
+    let requests = requests_without_a_terminal(&mut harness, "ab");
+
+    assert_eq!(requests, 2);
+}
+
+#[test]
+fn looks_without_pixels_do_not_use_up_the_looks_for_the_proof() {
+    let mut harness = harness();
+    for character in "Dep".chars() {
+        type_and_look_without_pixels(&mut harness, character);
+    }
+
+    type_and_look(&mut harness, 'l', &[ICON, cursor_after(3)]);
+    type_and_look(&mut harness, 'o', &[ICON, cursor_after(4)]);
+
+    assert_eq!(settled_anchor(&mut harness), Some(at(cursor_after(4))));
+}
+
+#[test]
+fn window_that_never_gives_pixels_gets_four_looks() {
+    let mut harness = harness();
+
+    let looks = "abcdefgh"
+        .chars()
+        .map(|character| type_and_look_without_pixels(&mut harness, character))
+        .collect::<Vec<_>>();
+
+    assert_eq!(looks, [true, true, true, true, false, false, false, false]);
 }
 
 #[test]

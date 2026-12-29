@@ -23,6 +23,10 @@ const MAX_CHARS_AFTER_LOOK: usize = 20;
 /// so that a field without a block cursor makes at most one extra capture in a session.
 const MAX_LOOKS_WITHOUT_CURSOR: usize = 2;
 
+/// The most looks without pixels in the search in a window without a field. A capture can fail once,
+/// and an app that never gives pixels must not get a capture at each key.
+const MAX_LOOKS_WITHOUT_PIXELS: usize = 4;
+
 /// The most that the width and the height of a block can differ from the cell of the cursor, in
 /// the units of [`ScreenRect`]. A frame in points rounds the same cell to one point more or less
 /// on another row.
@@ -63,8 +67,12 @@ pub(super) struct CursorLooks {
     running: Option<ScreenReadId>,
     /// The blocks of the newest look of the session with pixels.
     newest_blocks: Option<LookedBlocks>,
-    /// The number of looks of the session.
+    /// The number of looks of the session, without the
+    /// [`looks_without_pixels`](Self::looks_without_pixels).
     look_count: usize,
+    /// The number of looks in a window without a field that gave no pixels, so they cannot tell
+    /// whether the window shows a terminal.
+    looks_without_pixels: usize,
     /// The characters that the user typed until the newest look started.
     typed_at_start: usize,
     /// The search for the cursor in a window without a field. `None` in a field that shows its text
@@ -204,9 +212,9 @@ impl CursorLooks {
     /// has the size of `cell`. A look that finds the cursor ([`CursorLooks::cursor_of`]) on another
     /// row moves the anchor to that cursor. On the row of the anchor, the anchor stays, so that the
     /// mirror does not move sideways while the user types. A look without pixels counts as a look
-    /// that found no block. Returns the cursor that the look found. The look of the read whose look
-    /// it kept last, which the platform can give before the text of the read and then with it,
-    /// counts once.
+    /// that found no block, but not in the search in a window without a field. Returns the cursor
+    /// that the look found. The look of the read whose look it kept last, which the platform can
+    /// give before the text of the read and then with it, counts once.
     fn keep(
         &mut self,
         read: ScreenReadId,
@@ -218,7 +226,11 @@ impl CursorLooks {
             return kept.cursor;
         }
         self.typed_at_look = Some(spot);
-        self.look_count = self.look_count.saturating_add(1);
+        if look.is_none() && self.drawn.is_some() {
+            self.looks_without_pixels += 1;
+        } else {
+            self.look_count += 1;
+        }
         let cursor = look.and_then(|look| {
             self.cursor_of(look, spot, cell).map(|block| FoundCursor {
                 block,
@@ -330,8 +342,9 @@ impl CursorLooks {
     /// Whether the session needs a new look after the user typed `typed`: no look runs, and the
     /// user typed [`CursorLooks::chars_between_looks`] since the newest look. The first look of a
     /// field that shows its text only on the screen comes with its read of the screen, and a window
-    /// without a field has no such read. That window gets no look after [`MAX_PROOF_LOOKS`] looks
-    /// without a cursor, because it can be a game or a list of files, which never gets a cursor.
+    /// without a field has no such read. That window gets no look after its search ended
+    /// ([`CursorLooks::is_search_over`]), because it can be a game or a list of files, which never
+    /// gets a cursor.
     fn is_due(&self, typed: &str) -> bool {
         let is_typed_far_enough = self.typed_at_look.map_or(self.drawn.is_some(), |spot| {
             spot.chars_to(TypedSpot::of(typed)) >= self.chars_between_looks()
@@ -341,9 +354,11 @@ impl CursorLooks {
     }
 
     /// Whether the search in a window without a field ended, because no look found a terminal in
-    /// it.
+    /// it or the looks give no pixels.
     pub(super) fn is_search_over(&self) -> bool {
-        self.drawn.is_some() && self.found.is_none() && self.look_count >= MAX_PROOF_LOOKS
+        let has_no_more_looks =
+            self.look_count >= MAX_PROOF_LOOKS || self.looks_without_pixels >= MAX_LOOKS_WITHOUT_PIXELS;
+        self.drawn.is_some() && self.found.is_none() && has_no_more_looks
     }
 
     /// Whether the user typed enough characters since the newest look for the next look that can

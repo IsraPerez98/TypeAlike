@@ -150,10 +150,10 @@ impl Session {
         if !self.field.is_unproven_window() || self.field.is_excluded {
             return None;
         }
-        let end = if self.cursor_looks.count() < MAX_PROOF_LOOKS {
-            TerminalSearchEnd::SessionEnded
-        } else {
+        let end = if self.cursor_looks.is_search_over() {
             TerminalSearchEnd::LooksUsedUp
+        } else {
+            TerminalSearchEnd::SessionEnded
         };
         Some(self.terminal_search(end))
     }

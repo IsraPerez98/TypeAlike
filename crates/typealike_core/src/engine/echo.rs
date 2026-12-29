@@ -177,8 +177,13 @@ fn asks_for_input(line: &str) -> bool {
 }
 
 impl Session {
-    /// Whether the session gives no suggestion, because its field does not show the typed text.
+    /// Whether the session gives no suggestion, because its field does not show the typed text, or
+    /// because it is in a window in which the looks found no place for a ghost text
+    /// ([`super::cursor_anchor::CursorLooks::is_search_over`]).
     pub(super) fn withholds_suggestions(&self) -> bool {
+        if self.field.is_unproven_window() {
+            return self.cursor_looks.is_search_over();
+        }
         self.field.text == FieldTextAccess::OnlyOnScreen && self.echo().withholds_suggestions()
     }
 
