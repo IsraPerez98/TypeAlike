@@ -1,15 +1,19 @@
 //! Collects the records that a test writes, as text.
 
 use std::fmt::{Debug, Write as _};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use tracing::field::{Field, Visit};
 use tracing::span::{Attributes, Id, Record};
-use tracing::{Event, Metadata, Subscriber, subscriber};
+use tracing::{Dispatch, Event, Metadata, Subscriber, subscriber};
+
+/// With one live dispatcher, `tracing` turns a record off for all threads when one without it writes first.
+static SECOND_DISPATCH: LazyLock<Dispatch> = LazyLock::new(|| Dispatch::new(Collector(Arc::default())));
 
 /// Returns the records that `write` writes, each as its message and its fields, after the name of
 /// its span and a colon when it names one.
 pub(super) fn written_by(write: impl FnOnce()) -> Vec<String> {
+    LazyLock::force(&SECOND_DISPATCH);
     let written = Arc::<Mutex<Written>>::default();
     subscriber::with_default(Collector(Arc::clone(&written)), write);
     let mut written = written.lock().unwrap_or_else(PoisonError::into_inner);
