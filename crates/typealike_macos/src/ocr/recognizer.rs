@@ -422,6 +422,8 @@ fn log_warm_up(duration: Duration, warm_up: &io::Result<HelperAnswer>) {
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
+    use std::fs;
+    use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use objc2_app_kit::NSAttributedStringNSStringDrawing;
@@ -809,15 +811,29 @@ mod tests {
         );
     }
 
-    /// A recognizer whose helper is the program in `OCR_HELPER_PROGRAM`, a build of TypeAlike.
-    fn real_recognizer() -> Recognizer {
+    /// A command that starts the program in `OCR_HELPER_PROGRAM`, a build of TypeAlike, as the
+    /// helper.
+    fn real_helper() -> Command {
         let program = std::env::var_os("OCR_HELPER_PROGRAM").expect("OCR_HELPER_PROGRAM names the program");
-        let command: HelperCommand = Box::new(move || {
-            let mut command = Command::new(&program);
-            command.arg(OCR_HELPER_FLAG);
-            command
+        let mut command = Command::new(program);
+        command.arg(OCR_HELPER_FLAG);
+        command
+    }
+
+    /// A recognizer whose helpers start with `command`, after the warm-up of its first helper.
+    fn warm_real_recognizer(command: HelperCommand) -> Recognizer {
+        let (sender, warm_up_ends) = mpsc::channel();
+        let deliver: DeliverySink = Arc::new(move |delivery| {
+            let _ = sender.send(delivery); // Later deliveries can come after the test.
         });
-        Recognizer::new(command, Arc::new(|_| {}), Duration::from_secs(120))
+        let mut recognizer = Recognizer::new(command, deliver, Duration::from_secs(120));
+        recognizer.warm_up(Instant::now());
+        warm_up_ends.recv_timeout(HUNG_LIMIT).expect("the warm-up ends");
+        recognizer
+    }
+
+    fn real_recognizer() -> Recognizer {
+        warm_real_recognizer(Box::new(real_helper))
     }
 
     #[test]
@@ -845,6 +861,40 @@ mod tests {
         let texts = [read(), read()];
 
         assert_eq!(texts, [Ok(vec!["HI".to_owned()]), Ok(vec!["HI".to_owned()])]);
+    }
+
+    /// Moves the caches of a helper with its own home folder away while it runs, and back at the
+    /// start of the next helper, so that the test compiles the models at most once.
+    #[test]
+    #[ignore = "starts a build of TypeAlike as the helper with the home folder OCR_HELPER_HOME"]
+    fn real_helper_that_lost_the_compiled_models_is_replaced_at_its_first_failure() {
+        let home =
+            PathBuf::from(std::env::var_os("OCR_HELPER_HOME").expect("OCR_HELPER_HOME names a folder"));
+        assert_ne!(Some(&home), std::env::home_dir().as_ref());
+        let caches = home.join("Library/Caches");
+        let moved_caches = home.join("moved-caches");
+        let (caches_of_start, moved_of_start) = (caches.clone(), moved_caches.clone());
+        let mut recognizer = warm_real_recognizer(Box::new(move || {
+            let _ = fs::rename(&moved_of_start, &caches_of_start); // The first start has none to move back.
+            let mut command = real_helper();
+            command.env("HOME", &home).env("CFFIXED_USER_HOME", &home);
+            command
+        }));
+        recognizer.unload(); // A compile of the models of the other scripts writes to the moved caches.
+        let image = test_image();
+        let mut read = || {
+            recognizer
+                .recognize(&image, CGSize::new(120.0, 40.0), Instant::now())
+                .map(|lines| lines.len())
+        };
+
+        let before = read();
+        fs::rename(&caches, &moved_caches).expect("the caches of the helper");
+        let failure = read();
+        let after = read();
+
+        assert_eq!((before, after), (Ok(1), Ok(1)));
+        assert!(matches!(failure, Err(RecognitionStop::Failed(_))), "{failure:?}");
     }
 
     /// The most points between the center of a drawn line and the center of its recognized frame.
