@@ -6,6 +6,7 @@ mod surroundings;
 mod window_tree;
 
 use std::cell::OnceCell;
+use std::time::Duration;
 
 use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXUIElement};
@@ -28,7 +29,7 @@ use crate::focus::surroundings::{
 };
 #[cfg(feature = "suggestion-log")]
 pub(crate) use crate::focus::window_tree::WindowSearchFacts;
-use crate::focus::window_tree::{FocusedElement, walk_window};
+use crate::focus::window_tree::{FocusedElement, MAX_READ_SEARCH_TIME, MAX_SEARCH_TIME, walk_window};
 use crate::geometry::{Caret, intersection, is_finite_frame};
 
 const MANUAL_ACCESSIBILITY_ATTRIBUTE: &str = "AXManualAccessibility";
@@ -282,7 +283,7 @@ impl FocusTracker {
         self.focused
             .get_or_init(|| {
                 self.reported_element()
-                    .map(|element| field_in_focused_window(element, self.frontmost_app_id()))
+                    .map(|element| field_in_focused_window(element, self.frontmost_app_id(), MAX_SEARCH_TIME))
             })
             .as_ref()
     }
@@ -373,12 +374,16 @@ impl FocusTracker {
 /// The text field that has the focus in `element`, the element that the app `app_id` reports as
 /// focused, when that element is a window. `RSCode` always reports its window, and only the field
 /// below it says that it has the focus. Any other element, and the window of an app that gives no
-/// caret ([`gives_no_caret`]), stays the focused element.
-fn field_in_focused_window(element: CFRetained<AXUIElement>, app_id: Option<&str>) -> FocusedElement {
+/// caret ([`gives_no_caret`]), stays the focused element. The search takes at most `max_time`.
+fn field_in_focused_window(
+    element: CFRetained<AXUIElement>,
+    app_id: Option<&str>,
+    max_time: Duration,
+) -> FocusedElement {
     if gives_no_caret(app_id) {
         return FocusedElement::reported(element);
     }
-    FocusedElement::find(element)
+    FocusedElement::find(element, max_time)
 }
 
 /// Whether `focused` is a standard window without a field that gives no caret, in which the app can
@@ -528,7 +533,9 @@ impl FocusedField {
     }
 }
 
-/// Returns the focused field of the app of `process`, or `None` for a password field.
+/// Returns the focused field of the app of `process`, or `None` for a password field. Only for the
+/// thread of the screen reads, because its search of a window can take
+/// [`MAX_READ_SEARCH_TIME`].
 pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
     let app = application_element(process);
     let application = NSRunningApplication::runningApplicationWithProcessIdentifier(process);
@@ -537,7 +544,7 @@ pub(crate) fn focused_field(process: i32) -> Option<FocusedField> {
         .and_then(|application| application.bundleIdentifier())
         .map(|identifier| identifier.to_string());
     let reported = copy_element(&app, FOCUSED_ELEMENT_ATTRIBUTE)?;
-    let focused = field_in_focused_window(reported, app_id.as_deref());
+    let focused = field_in_focused_window(reported, app_id.as_deref(), MAX_READ_SEARCH_TIME);
     let is_window_without_field =
         application.as_deref().is_some_and(is_regular_app) && is_window_without_field(&focused);
     let element = focused.element;

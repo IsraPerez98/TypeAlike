@@ -27,7 +27,10 @@ const MAX_WALK_TIME: Duration = Duration::from_millis(100);
 const MAX_SEARCHED_ELEMENTS: usize = 64;
 /// The longest time of one search for a field, which delays the key. The first search of a small
 /// window of an app took up to 16 ms.
-const MAX_SEARCH_TIME: Duration = Duration::from_millis(20);
+pub(super) const MAX_SEARCH_TIME: Duration = Duration::from_millis(20);
+/// The longest time of one search for a field in a read of the screen, which delays no key. The
+/// read gives no pixels when its search runs out of time.
+pub(super) const MAX_READ_SEARCH_TIME: Duration = Duration::from_millis(100);
 /// The roles of the fields that take typed text.
 const TEXT_FIELD_ROLES: [&str; 3] = ["AXTextArea", "AXTextField", "AXComboBox"];
 /// The subrole of a normal window, which is no dialog and no panel.
@@ -131,13 +134,14 @@ impl<T: TreeElement> FocusedElement<T> {
     }
 
     /// The text field that has the focus below `reported` when `reported` is a window, else
-    /// `reported`. One search of the window also tells whether it holds a password field.
-    pub(super) fn find(reported: T) -> Self {
+    /// `reported`. One search of the window also tells whether it holds a password field. It takes at
+    /// most `max_time`.
+    pub(super) fn find(reported: T, max_time: Duration) -> Self {
         if reported.role().as_deref() != Some(WINDOW_ROLE) {
             return Self::reported(reported);
         }
         let mut read_elements = 0;
-        let search = search_window(&reported, search_clock(), &mut read_elements);
+        let search = search_window(&reported, search_clock(max_time), &mut read_elements);
         #[cfg(feature = "suggestion-log")]
         let window_search = Some(WindowSearchFacts {
             outcome: WindowSearchOutcome::of(&search),
@@ -243,7 +247,7 @@ pub(super) fn walk_window(window: &AXUIElement) {
 /// window of a sign-in dialog. A search that stops at a limit ([`searched_elements`]) finds no
 /// password field.
 fn holds_password_field<T: TreeElement>(root: &T) -> bool {
-    searched_elements(root, search_clock()).any(|visited| visited.is_password_field())
+    searched_elements(root, search_clock(MAX_SEARCH_TIME)).any(|visited| visited.is_password_field())
 }
 
 /// Searches `window`, which an app reports as the focused element, for the text field that has the
@@ -267,10 +271,10 @@ fn search_window<T: TreeElement>(
     }
 }
 
-/// Tells when a search that starts now is out of time ([`MAX_SEARCH_TIME`]).
-fn search_clock() -> impl Fn() -> bool {
+/// Tells when a search that starts now took longer than `max_time`.
+fn search_clock(max_time: Duration) -> impl Fn() -> bool {
     let started = Instant::now();
-    move || started.elapsed() > MAX_SEARCH_TIME
+    move || started.elapsed() > max_time
 }
 
 /// The elements that a search for a field reads: `root` and the elements below it, at most
@@ -466,6 +470,10 @@ mod tests {
         })
     }
 
+    fn found_in(reported: FakeElement) -> FocusedElement<FakeElement> {
+        FocusedElement::find(reported, MAX_SEARCH_TIME)
+    }
+
     #[test]
     fn walk_reads_the_children_of_each_level_above_the_deepest_level() {
         let root = chain(MAX_WALK_DEPTH + 3).noting_reads();
@@ -567,7 +575,7 @@ mod tests {
     fn focused_text_field_and_password_field_need_one_read_of_the_role_of_each_element() {
         let window = window_with(FakeElement::new("text", "AXStaticText"));
 
-        let focused = FocusedElement::find(window.clone());
+        let focused = found_in(window.clone());
         let holds_password_field = focused.holds_password_field();
 
         assert_eq!(
@@ -589,7 +597,7 @@ mod tests {
     fn window_without_a_focused_text_field_tells_its_password_field() {
         let window = window_with(FakeElement::password_field("password"));
 
-        let focused = FocusedElement::find(window);
+        let focused = found_in(window);
 
         assert_eq!(
             (focused.element.name, focused.holds_password_field()),
@@ -608,7 +616,7 @@ mod tests {
 
     #[test]
     fn standard_window_without_a_field_is_a_window_without_a_field() {
-        assert!(FocusedElement::find(drawn_window()).is_window_without_field());
+        assert!(found_in(drawn_window()).is_window_without_field());
     }
 
     #[test]
@@ -630,7 +638,7 @@ mod tests {
             FakeElement::new("group", "AXGroup"),
         ];
 
-        let answers = elements.map(|element| FocusedElement::find(element).is_window_without_field());
+        let answers = elements.map(|element| found_in(element).is_window_without_field());
 
         assert_eq!(answers, [false; 6]);
     }
@@ -644,7 +652,7 @@ mod tests {
             ])
             .noting_reads();
 
-        let focused = FocusedElement::find(window);
+        let focused = found_in(window);
 
         assert_eq!(
             (focused.element.name, focused.holds_password_field()),
@@ -661,7 +669,7 @@ mod tests {
                 role,
                 ..FakeElement::focused_text_area("field")
             };
-            FocusedElement::find(window_with(field)).element.name
+            found_in(window_with(field)).element.name
         });
 
         assert_eq!(found, ["field"; 3]);
@@ -678,8 +686,8 @@ mod tests {
             ..FakeElement::focused_text_area("field")
         };
 
-        let found = [without_focus, without_text_range]
-            .map(|field| FocusedElement::find(window_with(field)).element.name);
+        let found =
+            [without_focus, without_text_range].map(|field| found_in(window_with(field)).element.name);
 
         assert_eq!(found, ["window"; 2]);
     }
@@ -688,7 +696,7 @@ mod tests {
     fn search_reads_the_focus_only_of_text_fields_and_the_subrole_only_of_an_unknown_text_field() {
         let window = window_with(FakeElement::password_field("password"));
 
-        FocusedElement::find(window.clone());
+        found_in(window.clone());
 
         assert_eq!(
             [Attribute::Focus, Attribute::TextRange, Attribute::Subrole]
@@ -703,7 +711,7 @@ mod tests {
             .with(vec![FakeElement::focused_text_area("field")])
             .noting_reads();
 
-        let focused = FocusedElement::find(group.clone());
+        let focused = found_in(group.clone());
 
         assert_eq!(
             (focused.element.name, group.elements_read(Attribute::Role)),
@@ -761,7 +769,7 @@ mod tests {
     #[test]
     fn look_after_a_search_that_found_no_field_reads_nothing() {
         let window = window_with(FakeElement::new("text", "AXStaticText"));
-        let focused = FocusedElement::find(window.clone());
+        let focused = found_in(window.clone());
         window.reads.borrow_mut().clear();
 
         let element = focused.element_for_look(&window).map(|element| element.name);
@@ -774,7 +782,7 @@ mod tests {
         let field = FakeElement::focused_text_area("notes");
         let has_focus = Rc::clone(&field.has_focus);
         let window = window_with(field);
-        let focused = FocusedElement::find(window.clone());
+        let focused = found_in(window.clone());
         window.reads.borrow_mut().clear();
 
         let elements = [true, false].map(|is_focused| {
@@ -788,7 +796,7 @@ mod tests {
 
     #[test]
     fn look_at_another_reported_element_needs_a_new_search() {
-        let focused = FocusedElement::find(window_with(FakeElement::new("text", "AXStaticText")));
+        let focused = found_in(window_with(FakeElement::new("text", "AXStaticText")));
         let other_window = FakeElement::new("other window", "AXWindow");
 
         let element = focused.element_for_look(&other_window);
@@ -799,7 +807,7 @@ mod tests {
     #[cfg(feature = "suggestion-log")]
     #[test]
     fn search_of_a_window_tells_its_outcome_and_the_elements_that_it_read() {
-        let window = |field| FocusedElement::find(window_with(field)).window_search;
+        let window = |field| found_in(window_with(field)).window_search;
         let group = FakeElement::new("group", "AXGroup");
         let crowded_window = FakeElement::new("window", "AXWindow").with(vec![chain(0); 100]);
 
@@ -807,8 +815,8 @@ mod tests {
             window(FakeElement::focused_text_area("notes")),
             window(FakeElement::password_field("password")),
             window(FakeElement::new("text", "AXStaticText")),
-            FocusedElement::find(crowded_window).window_search,
-            FocusedElement::find(group).window_search,
+            found_in(crowded_window).window_search,
+            found_in(group).window_search,
         ];
 
         let facts = |outcome, read_elements| {

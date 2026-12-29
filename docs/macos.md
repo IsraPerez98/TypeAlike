@@ -165,7 +165,7 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
     - The search ended in time and found no password field.
     - The app is a regular app (`NSApplicationActivationPolicy`). The sign-in windows of macOS belong to apps that are not.
   - The window of an app that gives no caret (`gives_no_caret`, as Herdr) needs no search and stays the focused element.
-  - One event searches once (`FocusTracker::focused`). The class, the text, the caret and the frame of the field share the answer. The read of the screen searches again on its own queue (`focused_field`).
+  - One event searches once (`FocusTracker::focused`). The class, the text, the caret and the frame of the field share the answer. The read of the screen searches again on its own queue (`focused_field`). That search delays no key, so it has 100 ms (`MAX_READ_SEARCH_TIME`). A search that ran out of time does not tell that the window has no field, so the look at the cursor would give no pixels.
   - A look at the caret after a key uses the answer of the newest event that searched, without a search of its own (`FocusTracker::look`, `FocusedElement::element_for_look`). The app must still report the same window, and a found field must still say that it has the focus. Else the look searches.
   - This is safe because a look decides only where the ghost text shows. Each key and each settle of the input search again before they decide whether the field takes text, and no answer about a password field stays between events. When a field gets the focus between a key and its look, the ghost text shows at the next search.
   - The rules for a password field and for a control also apply to the field that the search finds.
