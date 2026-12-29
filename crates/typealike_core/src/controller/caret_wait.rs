@@ -82,12 +82,10 @@ struct LookedView {
 }
 
 impl LookedView {
-    /// Notes `key`, which the app gets, after a dead key with `accent` or without one: a letter
-    /// adds to the typed text. Tab adds the part that it takes in [`Self::on_tab_part`]. Each
-    /// other key, and a letter in place of a marked accent, change the text in another way.
-    fn on_key(&mut self, key: Key, accent: DeadKeyAccent) {
+    /// Notes `key`, which the app gets: a letter adds to the typed text. Tab adds the part that it
+    /// takes in [`Self::on_tab_part`]. Each other key changes the text in another way.
+    fn on_key(&mut self, key: Key) {
         match (key, &mut self.typed) {
-            (Key::Char(_), _) if accent == DeadKeyAccent::Marked => self.typed = None,
             (Key::Char(character), Some(typed)) => typed.push(character),
             (Key::Char(_) | Key::Tab, _) => {}
             _ => self.typed = None,
@@ -235,6 +233,11 @@ impl CaretLooks {
         self.keys_after_look = self.keys_after_look.saturating_add(1);
     }
 
+    /// Whether the last key was a dead key, so the next key goes to its accent in the app.
+    fn is_after_dead_key(&self) -> bool {
+        self.accent != DeadKeyAccent::None
+    }
+
     /// Whether a key changed the text after the ghost text showed last, while checks are left.
     fn is_after_edit(&self) -> bool {
         self.is_after_edit && self.checks_left > 0
@@ -314,10 +317,9 @@ impl CaretWait {
     /// the key can move the caret. The look that waits ends, because its caret can be stale.
     pub(super) fn on_key(&mut self, key: Key) {
         self.has_caret_settled = false;
-        let accent = self.looks.accent;
         self.looks.on_key(key);
         if let Some(looked) = &mut self.looked {
-            looked.on_key(key, accent);
+            looked.on_key(key);
         }
     }
 
@@ -498,9 +500,10 @@ impl CaretWait {
     /// After the controller showed the waiting ghost text, looks at the caret again later when the
     /// shell did not show it at the caret, when a view stays after the keys, or when the caret can
     /// still move after fast keys. The wait ends after the last look, or when it shows at a caret
-    /// that does not catch up.
+    /// that does not catch up. After a dead key, the ghost text waits for the next key, not for the
+    /// caret.
     pub(super) fn after_render(&mut self, shell: &mut dyn Shell) {
-        if self.ghost.is_none() {
+        if self.ghost.is_none() || self.looks.is_after_dead_key() {
             return;
         }
         if shell.is_ghost_shown() && !self.looks.is_caret_catching_up && self.kept.is_none() {
@@ -512,8 +515,12 @@ impl CaretWait {
         self.is_rest &= self.is_timer_pending;
     }
 
-    /// Returns the view of the waiting ghost text after `text_before_caret`, at `placement`.
+    /// Returns the view of the waiting ghost text after `text_before_caret`, at `placement`. `None`
+    /// after a dead key, because the app gets the next key, also Tab.
     pub(super) fn ghost_view(&self, text_before_caret: &str, placement: GhostPlacement) -> Option<GhostView> {
+        if self.looks.is_after_dead_key() {
+            return None;
+        }
         let ghost = self.ghost.clone()?;
         Some(GhostView::new(ghost, text_before_caret, placement))
     }

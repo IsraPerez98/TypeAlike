@@ -23,7 +23,7 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
 - A ghost text right after the caret shows again after the key (`Timer::AfterKey`), with the typed text clear in its place (`GhostView::taken_part`). The app writes that text there, so the rest of the ghost text does not move.
 - A ghost text below the caret or in the mirror stays as it shows, because the keys do not reach it.
 - The ghost text stays only while the keys and Tab typed the exact start of the ghost text of the last look, and the line of the caret still shows a next part.
-- Each other key hides the ghost text that shows at once, also a key that keeps a suggestion. Examples are a dead key, a letter in place of a marked accent, a Backspace to an earlier suggestion, a space that keeps a fix and the last part that Tab takes. The app writes such a key over the old ghost text.
+- Each other key hides the ghost text that shows at once, also a key that keeps a suggestion. Examples are a dead key, a Backspace to an earlier suggestion, a space that keeps a fix and the last part that Tab takes. The app writes such a key over the old ghost text.
 - When the app draws in another font than the overlay, the clear text is not as wide as the typed text. Until the next look, the rest is then a little off its place.
 - The rest also counts as shown for Tab while it waits (`docs/core/typing.md`, "Tab").
 - After Enter, core also reads the field at the end of this wait, so that the suggestion for the new line does not wait for the input to settle (`docs/core/typing.md`, "Enter").
@@ -41,6 +41,7 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
 - These looks end at a caret that did not move since the look before. They count in the 20 looks after a key.
 - Without them, the ghost text stays at the first caret until the next key, and the app writes the other keys over it.
 - The fix of a typo of the same length does not move the caret, so the rest after it shows at once.
+- After a dead key, the ghost text stays hidden until the next key (`docs/core/typing.md`, "Dead key"). One look at the caret shows the badge, and learns if the dead key moved the caret. No more looks follow.
 - Some apps show the accent of a dead key as marked text, so the caret moves after the dead key (`DeadKeyAccent::Marked`). The letter after it takes the place of the accent and does not move the caret. Thus the ghost text after that letter shows at once at the same caret.
 - After a dead key that did not move the caret, the next letter moves the caret, so its ghost text waits for a caret that moved.
 

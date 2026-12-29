@@ -34,8 +34,9 @@ How `typealike_core` follows the typing of the user: the key rules, the session,
 
 - A dead key (`Key::Dead`) types nothing, and the next key types the accented letter, such as ´ and then o for ó. The platform gives core the composed letter (`docs/macos.md`, "Dead keys").
 - A dead key does not end the session. It keeps the suggestion and a completion that runs. The composed letter then continues them or not, as any typed key does.
-- The ghost text hides at the dead key, because the app can show the accent over it. It shows again when the caret settles (`docs/core/ghost-text.md`, "Timing").
-- The key after a dead key goes to the waiting accent in the app. Thus Tab after a dead key does not take the ghost text, and Escape does not pause the field.
+- The ghost text hides at the dead key, and stays hidden until the next key. It does not show when the caret settles, and a completion that ends then does not show either (`docs/core/ghost-text.md`, "Timing").
+- The reason: the key after a dead key goes to the waiting accent in the app. Thus Tab after a dead key goes to the app, and Escape does not pause the field. A ghost text that shows must always take Tab.
+- When the composed letter continues the suggestion, the rest shows after that letter.
 
 ### Field without text at the start
 

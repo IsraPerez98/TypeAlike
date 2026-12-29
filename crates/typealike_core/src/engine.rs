@@ -265,8 +265,9 @@ impl Engine {
 
     /// Updates the text at the caret for a key pressed in the focused field of `desktop`. A key
     /// that the OS repeats changes the text, but asks for no suggestion until
-    /// [`suggest_when_due`](Self::suggest_when_due). A dead key keeps the ghost text, and the key
-    /// after it goes to the accent in the app: Tab and Escape then do not act on the ghost text.
+    /// [`suggest_when_due`](Self::suggest_when_due). A dead key keeps the suggestion, but its ghost
+    /// text hides until the next key. That key goes to the accent in the app: Tab and Escape then do
+    /// not act on the suggestion.
     pub(crate) fn on_key(&mut self, key: Key, press: Press, desktop: &dyn Desktop) -> Reaction {
         self.input_pace = InputPace::Typing;
         let is_after_dead_key = self.last_key.replace(key) == Some(Key::Dead);

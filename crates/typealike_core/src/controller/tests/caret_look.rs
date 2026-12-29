@@ -3,10 +3,11 @@
 
 use super::harness::{Call, Harness, TYPO, completed, field_around, fixed, ghost_at_caret};
 use crate::controller::{
-    AFTER_KEY_DELAY, CARET_MOVE_CHECK_DELAY, CaretLook, CaretRead, FocusChange, Ghost, Timer,
+    AFTER_KEY_DELAY, CARET_MOVE_CHECK_DELAY, CaretLook, CaretRead, FIELD_PAUSE_DELAY, FocusChange, Ghost,
+    GhostAtKey, Timer,
 };
 use crate::desktop::ScreenRect;
-use crate::key::Key;
+use crate::key::{Disposition, Key};
 use crate::settings::Settings;
 use crate::test_support::{active_badge, paused_badge};
 
@@ -532,6 +533,101 @@ fn rest_after_a_fix_of_the_same_length_shows_at_once_at_the_same_caret() {
 }
 
 #[test]
+fn ghost_stays_hidden_after_a_dead_key_when_the_caret_settles() {
+    let mut harness = harness_showing_at_the_old_caret("ó soon");
+    harness.press(Key::Dead);
+    harness.settle_caret();
+    harness.take_calls();
+
+    harness.answer_caret(&look_at(NEXT_CARET));
+
+    assert_eq!(
+        harness.take_calls(),
+        vec![ghost_at_caret(None, Some(active_badge()))]
+    );
+}
+
+#[test]
+fn ghost_stays_hidden_after_a_dead_key_when_the_shell_reads_the_caret_at_once() {
+    let mut harness = harness_with_looks_at_once(OLD_CARET);
+    harness.show("ó soon");
+    harness.press(Key::Dead);
+    harness.shell.caret_look = CaretLook::Now(look_at(NEXT_CARET));
+    harness.take_calls();
+
+    harness.settle_caret();
+
+    assert_eq!(
+        harness.take_calls(),
+        vec![ghost_at_caret(None, Some(active_badge()))]
+    );
+}
+
+#[test]
+fn suggestion_that_comes_after_a_dead_key_stays_hidden_until_the_next_key() {
+    let mut harness = harness_with_looks_at_once(OLD_CARET);
+    harness.press(Key::Char('B'));
+    harness.press(Key::Dead);
+    harness.settle_caret();
+    harness.take_calls();
+
+    harness.answer(completed("ó soon"));
+
+    assert_eq!(
+        harness.take_calls(),
+        vec![ghost_at_caret(None, Some(active_badge()))]
+    );
+}
+
+#[test]
+fn tab_after_a_dead_key_whose_caret_settled_goes_to_the_app_without_a_ghost() {
+    let mut harness = harness_showing_at_the_old_caret("ó soon");
+    harness.press(Key::Dead);
+    harness.settle_caret();
+    harness.answer_caret(&look_at(NEXT_CARET));
+    harness.take_calls();
+
+    let disposition = harness.press(Key::Tab);
+
+    assert_eq!(disposition, Disposition::Pass);
+    assert!(
+        harness
+            .take_calls()
+            .contains(&Call::PassedTab(GhostAtKey::Hidden))
+    );
+}
+
+#[test]
+fn escape_after_a_dead_key_whose_caret_settled_does_not_pause_the_field() {
+    let mut harness = harness_showing_at_the_old_caret("ó soon");
+    harness.press(Key::Dead);
+    harness.settle_caret();
+    harness.answer_caret(&look_at(NEXT_CARET));
+    harness.take_calls();
+
+    harness.press(Key::Escape);
+
+    assert!(
+        !harness
+            .take_calls()
+            .contains(&Call::StartTimer(Timer::FieldPause, FIELD_PAUSE_DELAY))
+    );
+}
+
+#[test]
+fn quick_tab_after_the_letter_of_a_dead_key_takes_the_rest_of_the_suggestion() {
+    let mut harness = harness_showing_at_the_old_caret("ó soon");
+    harness.press(Key::Dead);
+    harness.settle_caret();
+    harness.answer_caret(&look_at(NEXT_CARET));
+    harness.press(Key::Char('ó'));
+
+    let disposition = harness.press(Key::Tab);
+
+    assert_eq!(disposition, Disposition::Swallow);
+}
+
+#[test]
 fn letter_after_a_dead_key_that_moved_the_caret_shows_the_ghost_at_once_at_the_same_caret() {
     let mut harness = harness_showing_at_the_old_caret("ó soon");
     harness.press(Key::Dead);
@@ -550,23 +646,9 @@ fn letter_after_a_dead_key_that_moved_the_caret_shows_the_ghost_at_once_at_the_s
 }
 
 #[test]
-fn letter_in_place_of_a_marked_accent_hides_the_ghost_after_the_caret() {
-    let mut harness = harness_showing_at_the_old_caret("ó soon");
-    harness.press(Key::Dead);
-    harness.settle_caret();
-    harness.answer_caret(&look_at(NEXT_CARET));
-    harness.take_calls();
-
-    harness.press(Key::Char('ó'));
-
-    assert!(harness.take_calls().contains(&Call::HideGhost));
-}
-
-#[test]
 fn letter_after_a_dead_key_that_did_not_move_the_caret_waits_for_a_caret_that_moved() {
     let mut harness = harness_showing_at_the_old_caret("ó soon");
     harness.press(Key::Dead);
-    harness.run_out_caret_checks_at(&look_at(OLD_CARET));
     harness.settle_caret();
     harness.answer_caret(&look_at(OLD_CARET));
     harness.press(Key::Char('ó'));
@@ -577,7 +659,10 @@ fn letter_after_a_dead_key_that_did_not_move_the_caret_waits_for_a_caret_that_mo
 
     assert_eq!(
         harness.take_calls(),
-        vec![Call::StartTimer(Timer::CaretSettle, CARET_MOVE_CHECK_DELAY)]
+        vec![
+            ghost_at_caret(None, Some(active_badge())),
+            Call::StartTimer(Timer::CaretSettle, CARET_MOVE_CHECK_DELAY),
+        ]
     );
 }
 
