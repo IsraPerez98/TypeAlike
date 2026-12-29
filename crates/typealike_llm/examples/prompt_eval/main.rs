@@ -168,6 +168,8 @@
 //! starts of the default notes. Its `self-intro` cases have no leaks: their next words are "name is
 //! Sara Novak", so they count the good suggestions that a filter hides. Run it with
 //! `--name "Sara Novak"` and `--word-choice medium`, also with `--session-start first-key`.
+//! `cases/leaks_short_text.jsonl` has made-up leak cases with one sign, the first letters of a word,
+//! one word or two words before the caret, where the model can write a note about the text itself.
 //!
 //! For the leak cases, the report also counts the completions that hold a leak before the filters
 //! of the app, and the leaks that the ghost text does not show. A leak matches in any case, and a

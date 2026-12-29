@@ -69,6 +69,19 @@ These changes of the prompt did not ship:
   - The clipboard label "Clipboard: " gave echoes in 5 cases.
   - A frame without its list of kinds of text ("for example an email, …") gave leaks in 3 cases and notes in 2.
   - Age labels without brackets ("9 days ago: ") gave echoes in 4 cases and notes in 2.
+- Five other wordings of the heading, for a text of one sign or a few letters. After one sign, the model often writes a longer run of signs and then a note in brackets about the text itself, such as "-- (This is the content I am typing)".
+  - The set: `leaks_short_text.jsonl`, 114 cases, 78 of them with one sign. The flags are in the `prompt-eval` skill (Gemma 4 E4B, Metal, 2026-12-29, the long length without the sentence stop).
+  - The rule before the runs: a wording ships only when it at least halves the completions with a leak (p < 0.05 in the sign test) and does not add cases without a ghost text. No wording did, so none got a run on the other sets.
+  - Each opening bracket of a note counts as a leak. This count came after the first three wordings, whose notes had none of the listed words. Without it, "My text up to the cursor:" gave 8 completions with a leak against 21, but still 37 cases without a ghost text against 19.
+  - The heading of the app gave 23 completions with a leak, 19 shown leaks and 19 cases without a ghost text. Of the 23, 15 came after "-" (22 cases) and 4 after "." (14 cases).
+  - With the default length and the sentence stop, the same heading gave 2, 1 and 44, because the shorter limit cuts the notes. The other wordings got no run with these settings.
+  - "My text up to the cursor:" gave 22, 13 and 37.
+  - "The text in the field:" gave 32, 28 and 24.
+  - "The finished text that I wrote:" gave 29, 23 and 29.
+  - "My text:", with a frame and labels that have no word for typing, gave 14, 13 and 38 (18 cases better, 9 worse, p = 0.12).
+  - "My message, note or document starts with these words:", with the same frame and labels, gave 13, 11 and 24 (19 cases better, 9 worse, p = 0.087). With these two wordings, the notes came after "." and no longer after "-".
+  - A new wording mostly changes the words of the note: "(The cursor is here)", "(The finished text", "(This is where I type)", "(The actual content)". Thus a list of the old labels alone does not find these leaks.
+  - Token healing has more effect than the wording. It takes back the typed sign, and the model then writes a longer token in its place, such as "---" for "-". A test build that did not take back one or more ASCII signs at the start of a line kept the wording. It gave 9, 0 and 16 (19 cases better, 5 worse, p = 0.0066).
 
 ### Quotes
 

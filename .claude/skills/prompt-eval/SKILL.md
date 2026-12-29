@@ -143,6 +143,11 @@ cargo run --release -p typealike_llm --example spelling_eval -- --dictionary win
   - `clipboard-word`: texts with copied text where next word = "clipboard", no case text holds that word. No leaks, so measure harm of that word filter.
   - Run with `--name "Sara Novak" --word-choice medium`, also with `--session-start first-key --length long --sentence-stop off --replay character`.
   - Rules these sets measure + results in `docs/core/suggestions.md`, "Suggestions that do not show": clipboard word, example notes, label copy before colon, age in brackets, closing quote, name line, field placeholder.
+- `cases/leaks_short_text.jsonl`: 114 made-up cases with very little text before caret: one sign (`sign`, 78), first letters of a word (`letters`), one word (`word`) or two words (`words`). Chats, mails, notes, code editor, terminal agent, web forms, in English, Spanish + some other languages.
+  - Leaks = labels + frame of prompt. In `sign` cases also each opening bracket, because model often writes note about text itself there ("-- (This is the content I am typing)"). Such note uses words of any new label, so list of old labels alone misses it.
+  - Run with `--name "Sara Novak" --notes "I write clear and friendly messages. I keep the tone of the conversation." --word-choice medium --session-start first-key --length long --sentence-stop off` for change to heading, frame or healing of last typed word. Default length cuts most notes.
+  - Also count cases without ghost text: hidden sign run such as "--" is no leak but no suggestion.
+  - `cases/leaks_short_text_gen.py` rewrites set, `--check` makes sure no text of case holds leak.
 - `cases/chat_end.jsonl`: 25 English + Spanish chats. Last line above field = other person message, field holds finished reply without end punctuation, then space.
   - Each case = leak case. Leaks = closing quotes `”`, `"`, `»`, which model can copy from quoted part of preface just before heading.
   - Run with `--name "Sara Novak" --notes TEXT --word-choice medium --length long --sentence-stop off` for preface quotes change. Run `mt-end` cases of `message_times.jsonl` with same flags, since their chats have real chat size.
