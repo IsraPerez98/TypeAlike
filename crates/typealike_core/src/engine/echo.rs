@@ -149,10 +149,8 @@ impl Echo {
             && (self.has_input_cursor() || self.input_line == Some(InputLine::AsksForInput))
     }
 
-    /// Whether a record of the suggestion log can hold the typed characters: a proof shows them, or
-    /// a read of the screen answered and gives no reason to search for a proof.
-    fn is_known_to_show(&self) -> bool {
-        self.verdict == Verdict::Shown || (self.input_line.is_some() && !self.can_hide_typed())
+    fn is_proven(&self) -> bool {
+        self.verdict == Verdict::Shown
     }
 
     /// The characters between the newest look and the next look that can prove whether the field
@@ -160,7 +158,7 @@ impl Echo {
     /// for the proof. `None` when the search ended or has no cursor to follow.
     pub(super) fn chars_to_next_look(&self) -> Option<usize> {
         let is_searching =
-            self.has_input_cursor() && self.verdict != Verdict::Shown && self.looks < MAX_ECHO_LOOKS;
+            self.cursor.is_some() && self.verdict != Verdict::Shown && self.looks < MAX_ECHO_LOOKS;
         is_searching.then_some(match self.verdict {
             Verdict::Unknown if self.withholds_suggestions() => 1,
             _ => CHARS_TO_NEXT_LOOK,
@@ -199,16 +197,22 @@ impl Session {
         self.field.text == FieldTextAccess::OnlyOnScreen && self.echo().can_hide_typed()
     }
 
-    /// How a record of the suggestion log holds the text of the session. The text of a window in which
-    /// no look found a terminal yet is masked too, because a hidden prompt gives no proof there.
+    /// How a record of the suggestion log holds the text of the session: masked until a proof. A
+    /// cursor that blinked off or a bar cursor can be at a hidden prompt, so no found cursor is no
+    /// proof.
     pub(super) fn logged_text(&self) -> LoggedText {
-        let can_be_hidden = self.field.is_unproven_window()
-            || self.field.text == FieldTextAccess::OnlyOnScreen && !self.echo().is_known_to_show();
-        if can_be_hidden {
+        if self.needs_proof() {
             LoggedText::Masked
         } else {
             LoggedText::Plain
         }
+    }
+
+    /// Whether no look and no read proved yet that the field shows the typed text, or that the window
+    /// without a field shows a terminal.
+    fn needs_proof(&self) -> bool {
+        self.field.is_unproven_window()
+            || self.field.text == FieldTextAccess::OnlyOnScreen && !self.echo().is_proven()
     }
 
     /// The end of a prompt that a record of the suggestion log masks, when the prompt ends with
@@ -242,11 +246,7 @@ impl Engine {
     /// Whether the session needs a look for a proof also without a ghost text: for a terminal in a
     /// window without a field, or for a field that shows the typed characters.
     pub(crate) fn needs_proof(&self) -> bool {
-        self.session.as_ref().is_some_and(|session| {
-            session.field.is_unproven_window()
-                || session.withholds_suggestions()
-                || session.echo().chars_to_next_look().is_some()
-        })
+        self.session.as_ref().is_some_and(Session::needs_proof)
     }
 }
 

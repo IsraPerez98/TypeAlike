@@ -19,9 +19,10 @@ use super::session::{FieldTextAccess, InputLineText, Session};
 const MAX_CHARS_AFTER_LOOK: usize = 20;
 
 /// The looks of a session, its read of the screen included, in which a session without a cursor
-/// looks again at the next typed character. Then it waits for [`MAX_CHARS_AFTER_LOOK`] characters,
-/// so that a field without a block cursor makes at most one extra capture in a session.
-const MAX_LOOKS_WITHOUT_CURSOR: usize = 2;
+/// looks again at the next typed character. Then it waits for [`MAX_CHARS_AFTER_LOOK`] characters.
+/// A cursor that blinks is off for about 0.6 s, which is 6 characters of a fast writer. At a hidden
+/// prompt, no new text makes the terminal show it earlier.
+const MAX_LOOKS_WITHOUT_CURSOR: usize = 10;
 
 /// The most looks without pixels in the search in a window without a field. A capture can fail once,
 /// and an app that never gives pixels must not get a capture at each key.
@@ -701,13 +702,17 @@ mod tests {
     }
 
     #[test]
-    fn two_looks_without_a_cursor_wait_for_twenty_typed_characters() {
-        let looks = [(look_with_blocks(&[]), "D"), (look_with_blocks(&[]), "De")];
+    fn ten_looks_without_a_cursor_wait_for_twenty_typed_characters() {
+        let typed = "Deploy the staging servers in the harbor";
+        let looks = [2, 9, 10].map(|count| {
+            let looks = (1..=count).map(|chars| (look_with_blocks(&[]), &typed[..chars]));
+            is_due_after(
+                &looks.collect::<Vec<_>>(),
+                [&typed[..=count], &typed[..count + 20]],
+            )
+        });
 
-        assert_eq!(
-            is_due_after(&looks, ["Dep", "Deploy the staging se", "Deploy the staging ser"]),
-            [false, false, true]
-        );
+        assert_eq!(looks, [[true, true], [true, true], [false, true]]);
     }
 
     #[test]

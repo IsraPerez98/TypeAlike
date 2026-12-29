@@ -92,8 +92,8 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
   - While no look of the session found the cursor, the session starts a new look at the next typed character (`CursorLooks::chars_between_looks`). The ghost text of that key shows at the bottom edge, and it moves to the cursor when the look finds it. Then the ghost text of the key after it shows at the cursor, not 20 keys later.
     - The cursor of Herdr blinks, so a look can find no block. The next look then finds the cursor.
     - In Ghostty, a look can find more blocks of the cell size that stay in place, which a terminal program draws as marks. The rule of the moved block finds the cursor at the next look.
-    - The rule applies only to the first 2 looks of a session, its read of the screen included (`MAX_LOOKS_WITHOUT_CURSOR`). Then the session waits for 20 characters again. Thus a field with a bar cursor, which no look finds, makes at most 1 extra capture in a session.
-    - No known case needs a second extra look.
+    - The rule applies only to the first 10 looks of a session, its read of the screen included (`MAX_LOOKS_WITHOUT_CURSOR`). Then the session waits for 20 characters again. Thus a field with a bar cursor, which no look finds, makes at most 9 extra captures in a session.
+    - A terminal shows a cursor that blinked off again when new text comes. At a hidden prompt no text comes, so the cursor stays off for about 0.6 s, which is several keys ("Input that a terminal does not show"). With 2 looks, a hidden prompt in Ghostty got ghost texts until its end (2026-12-29, made-up text).
     - The first ghost after Enter still shows at the bottom edge until the read of the new session finds the cursor. The new session does not take the cursor of the session before, because that cursor can be on another row.
   - Enter ends the session in such a field, and the next session looks again from its own read of the screen.
   - A new session, or a field frame that differs from the frame of the look, drops the cursor. The cell of the app stays.
@@ -135,15 +135,16 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
 - Text right after the block shows that the block is a mark, or a cursor on a placeholder. Such a block never gives Hidden.
 - Captures:
   - The search needs one more look in a session that shows its characters: 2 characters after the read, or 1 character after it at a line that ends with a colon.
-  - Without a proof, it makes at most 4 looks (`MAX_ECHO_LOOKS`). Then the next look comes after 20 characters, as in each session.
+  - Without a found cursor, the looks come at each character, at most 10 (`MAX_LOOKS_WITHOUT_CURSOR`), because the cursor can blink.
+  - After the look that found the cursor, it makes at most 4 looks without a proof (`MAX_ECHO_LOOKS`). Then the next look comes after 20 characters, as in each session.
 - The suggestion log (`docs/llm.md`) masks the text of the session until core knows that the field shows it (`Session::logged_text`). Each masked character shows as "•".
-  - In a field that shows its text only on the screen, the mask ends when a look or a read gives Shown. It also ends at the answer of the read of the session, when no look found a block cursor and the line does not end with a colon. Thus a session whose read never answers stays masked.
+  - In a field that shows its text only on the screen, the mask ends only when a look or a read gives Shown. No found cursor is no proof, because a cursor that blinked off and a bar cursor look the same. Thus a session with a bar cursor, or without an answer of its read, stays masked until its end.
   - In a window without a field, the mask ends when a look proves a terminal ("Terminal that an app draws in its window").
   - A masked request has the length of the text at the end of its prompt (`MaskedChars`), and the ghost text has its mask (`GhostView::logged_text`). `Shell::record_tab` gets the text of a Tab with the mask.
   - A record never names a typed character, in any field: the key of `SuggestionEnd` shows as `Key(Char('•'))`.
   - The mask changes only the log. The model gets the same prompt.
 - Not covered:
-  - A session without a block cursor stays Unknown: a bar cursor, a cursor that blinked off at each look, or more than one block.
+  - A session without a block cursor stays Unknown: a bar cursor, a cursor that blinked off at each look, or more than one block. The log masks its text, but the model gets it, and the earlier writing can keep it.
   - A prompt that shows a sign for each character, such as "*", moves its cursor. Thus it counts as Shown.
   - The terminal panel of an editor with xterm.js gives a caret through Accessibility, so it gets no looks at a block cursor, and the log holds its text. The earlier writing keeps no text of it.
   - On Windows, a terminal that gives its text through UIA, such as Windows Terminal, gets no looks at a block cursor. The rules apply there only in an app that gives no caret (`docs/windows.md`).

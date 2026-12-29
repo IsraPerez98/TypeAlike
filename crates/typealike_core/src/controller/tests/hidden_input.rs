@@ -50,6 +50,9 @@ enum Echo {
     ShownAfterCapture,
     /// The block cursor stays in place.
     Hidden,
+    /// As [`Echo::Hidden`], but the cursor blinked off at the captures of the first characters, this
+    /// number.
+    HiddenBehindBlink(usize),
     /// The first characters, this number, show only after the next one.
     LateBy(usize),
     /// Each typed character shows, and the cursor is a bar, which no look finds.
@@ -61,7 +64,7 @@ enum Echo {
 impl Echo {
     fn shown_chars(self, typed: usize) -> usize {
         match self {
-            Self::Hidden | Self::HiddenWithBar => 0,
+            Self::Hidden | Self::HiddenBehindBlink(_) | Self::HiddenWithBar => 0,
             Self::LateBy(late) if typed <= late => 0,
             Self::ShownAfterCapture => typed.saturating_sub(1),
             Self::Shown | Self::ShownWithBar | Self::LateBy(_) => typed,
@@ -216,6 +219,7 @@ impl Terminal {
             field: WINDOW,
             blocks: match self.echo {
                 Echo::ShownWithBar | Echo::HiddenWithBar => Vec::new(),
+                Echo::HiddenBehindBlink(chars) if self.typed.chars().count() <= chars => Vec::new(),
                 _ => vec![rect(right, 800, right + CELL, 818)],
             },
         }
@@ -320,12 +324,24 @@ fn terminal_that_shows_the_typed_characters_gets_the_same_requests_and_one_more_
 }
 
 #[test]
-fn terminal_with_a_bar_cursor_gets_the_same_requests_and_looks() {
+fn terminal_with_a_bar_cursor_gets_the_same_requests_and_ten_looks_for_a_block_that_blinked_off() {
     let terminal = typed_in(COMMAND_LINE, Echo::ShownWithBar, COMMAND);
 
+    let looks = (1..=10).chain([30]).collect::<Vec<_>>();
     assert_eq!(
         (terminal.requests, terminal.captures),
-        (requests_of_the_command(), vec![1, 2, 22])
+        (requests_of_the_command(), looks)
+    );
+}
+
+#[test]
+fn hidden_prompt_whose_cursor_blinked_off_gets_no_request_after_two_looks_that_find_it() {
+    let mut terminal = typed_in(COMMAND_LINE, Echo::HiddenBehindBlink(6), SECRET);
+
+    let texts = kept_texts(&mut terminal);
+    assert_eq!(
+        (terminal.requests, terminal.harness.shell.ghost_view, texts),
+        (vec![1, 1, 2, 3, 4, 5, 6, 8, 9], None, Vec::<String>::new())
     );
 }
 
@@ -412,15 +428,23 @@ fn settle_at_a_hidden_prompt_asks_for_nothing() {
 
 #[test]
 fn suggestion_log_gets_no_character_of_a_hidden_prompt_from_its_first_key() {
-    let logged = [COMMAND_LINE, PASSWORD_LINE].map(|line| {
-        let mut terminal = typed_in(line, Echo::Hidden, SIGNS);
+    let prompts = [
+        (COMMAND_LINE, Echo::Hidden),
+        (PASSWORD_LINE, Echo::Hidden),
+        (COMMAND_LINE, Echo::HiddenBehindBlink(3)),
+        (COMMAND_LINE, Echo::HiddenWithBar),
+        (PASSWORD_LINE, Echo::HiddenWithBar),
+    ];
+
+    let logged = prompts.map(|(line, echo)| {
+        let mut terminal = typed_in(line, echo, SIGNS);
         terminal.harness.press(Key::Tab);
         terminal.harness.press(Key::Enter);
         terminal.settle();
         texts_with_a_sign(&logged_texts(&mut terminal))
     });
 
-    assert_eq!(logged, [0, 0]);
+    assert_eq!(logged, [0; 5]);
 }
 
 #[test]
@@ -440,15 +464,8 @@ fn suggestion_log_masks_the_prompts_until_a_look_proves_that_the_characters_show
 }
 
 #[test]
-fn suggestion_log_masks_only_the_prompts_before_the_read_when_no_look_finds_a_cursor() {
+fn suggestion_log_masks_all_prompts_when_no_look_finds_a_cursor() {
     let terminal = typed_in(COMMAND_LINE, Echo::ShownWithBar, "map");
-
-    assert_eq!(logged_prompts(&terminal), ["•", "m", "ma", "map"]);
-}
-
-#[test]
-fn suggestion_log_masks_the_input_of_a_colon_line_without_a_block_cursor() {
-    let terminal = typed_in(PASSWORD_LINE, Echo::HiddenWithBar, "map");
 
     assert_eq!(logged_prompts(&terminal), ["•", "•", "••", "•••"]);
 }

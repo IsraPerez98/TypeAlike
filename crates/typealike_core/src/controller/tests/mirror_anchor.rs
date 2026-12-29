@@ -373,9 +373,9 @@ fn cursor_before_the_text_without_a_block_still_looks_again_at_the_next_key() {
     answer_read(&mut harness, read, Some(ScreenText::default()), Some(vec![]));
     shown_anchor(&mut harness);
 
-    let looks = ["e", "p"].map(|key| answer_look_after_typing(&mut harness, key, vec![]));
+    let looks = answer_look_after_typing(&mut harness, "e", vec![]);
 
-    assert_eq!(looks, [1, 0]);
+    assert_eq!(looks, 1);
 }
 
 #[test]
@@ -548,13 +548,14 @@ fn look_at_the_next_key_finds_the_cursor_that_moved_among_marks_of_the_cell_size
 }
 
 #[test]
-fn looks_at_the_next_key_stop_after_two_looks_without_a_cursor() {
+fn looks_at_the_next_key_stop_after_ten_looks_without_a_cursor() {
     let mut harness = harness_in(terminal());
     anchor_after_a_session_read(&mut harness, Some(vec![]));
 
-    let looks = ["e", "p"].map(|key| answer_look_after_typing(&mut harness, key, vec![]));
+    let looks = ["e", "ploy the", "s", "e", "r", "v", "e", "r", "s", "n"]
+        .map(|keys| answer_look_after_typing(&mut harness, keys, vec![]));
 
-    assert_eq!(looks, [1, 0]);
+    assert_eq!(looks, [1, 1, 1, 1, 1, 1, 1, 1, 1, 0]);
 }
 
 #[test]
