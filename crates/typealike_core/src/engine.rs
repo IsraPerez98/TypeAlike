@@ -52,7 +52,7 @@ use suggestion::{ends_with_typo, fix_after_delimiter, typed_after_letters};
 pub use crate::screen::NoInputLineText;
 pub use cursor_anchor::{InputLineOutcome, MirrorAnchor, MirrorAnchorKind};
 pub use offer::NoGhostReason;
-pub(crate) use preface::ScreenAnswer;
+pub(crate) use preface::{OcrLines, ScreenAnswer};
 pub use reaction::{AfterAccept, Reaction, WordFix};
 pub use suggestion::HidingRule;
 pub(crate) use suggestion::split_next_part;

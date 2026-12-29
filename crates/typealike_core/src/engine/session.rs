@@ -12,7 +12,7 @@ use crate::settings::{ScreenTextApp, SuggestionLength, TextLimits, is_terminal};
 
 use super::cursor_anchor::CursorLooks;
 use super::new_line::EnterWait;
-use super::preface::{EXAMPLE_STEP_TOKENS, SCREEN_ONLY_EXAMPLE_STEP_TOKENS};
+use super::preface::{EXAMPLE_STEP_TOKENS, OcrLines, SCREEN_ONLY_EXAMPLE_STEP_TOKENS};
 use super::preface_facts::LoggedPreface;
 use super::previous_app::FoundApps;
 use super::shown_suggestions::ShownSuggestions;
@@ -182,6 +182,9 @@ pub(super) struct Session {
     /// stored text of a read before the session, if any. After it, the session starts no other
     /// read, so that the start of its prompt changes at most one time.
     pub(super) has_screen_read: bool,
+    pub(super) ocr_lines: OcrLines,
+    /// The reads of the screen that started after waits for the OCR since the OCR last answered.
+    pub(super) reads_after_ocr_waits: u32,
     pub(super) newest_preface: NewestPreface,
     /// The texts at Enter, while the session waits for the read of its field after Enter.
     pub(super) enter_wait: Option<EnterWait>,
@@ -246,6 +249,8 @@ impl Session {
             field: SessionField::of(surroundings),
             has_accepted: false,
             has_screen_read: false,
+            ocr_lines: OcrLines::Complete,
+            reads_after_ocr_waits: 0,
             newest_preface: NewestPreface::InUse,
             enter_wait: None,
             shown_suggestions: ShownSuggestions::default(),

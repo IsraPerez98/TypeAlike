@@ -50,12 +50,15 @@ struct Helper {
 struct RecognitionJob {
     image: CFRetained<CGImage>,
     size: CGSize,
+    /// When the read stops to wait for the answer.
+    deadline: Instant,
     answer: mpsc::Sender<VisionAnswer>,
 }
 
 impl Recognizer {
     /// Creates the recognizer, which starts its helpers with `command`, tells `deliver` the end of
-    /// each warm-up, and waits for each answer at most for `deadline`. It starts no helper yet.
+    /// each warm-up and of each recognition past its deadline, and waits for each answer at most for
+    /// `deadline`. It starts no helper yet.
     pub(super) fn new(command: HelperCommand, deliver: DeliverySink, deadline: Duration) -> Self {
         Self {
             command,
@@ -68,11 +71,11 @@ impl Recognizer {
     }
 
     /// Starts a helper unless one runs, so that it warms up Vision. `deliver` gets the end of the
-    /// warm-up ([`Delivery::OcrWarmUpEnded`]) when the helper is ready or stops, and at the latest
+    /// warm-up ([`Delivery::OcrWaitEnded`]) when the helper is ready or stops, and at the latest
     /// after [`HUNG_LIMIT`], also when the helper hangs.
     pub(super) fn warm_up(&mut self, now: Instant) {
         if self.prepare(now).is_some() || self.helper.is_none() {
-            (self.deliver)(Delivery::OcrWarmUpEnded);
+            (self.deliver)(Delivery::OcrWaitEnded);
             return;
         }
         let deliver = Arc::clone(&self.deliver);
@@ -81,7 +84,7 @@ impl Recognizer {
         };
         let queue =
             DispatchQueue::global_queue(GlobalQueueIdentifier::QualityOfService(DispatchQoS::Utility));
-        if let Err(error) = queue.after(limit, move || deliver(Delivery::OcrWarmUpEnded)) {
+        if let Err(error) = queue.after(limit, move || deliver(Delivery::OcrWaitEnded)) {
             tracing::warn!(?error, "failed to set the limit of the OCR warm-up");
         }
     }
@@ -107,7 +110,7 @@ impl Recognizer {
         size: CGSize,
         now: Instant,
     ) -> Result<Vec<RecognizedLine>, RecognitionStop> {
-        let end = Instant::now() + self.deadline;
+        let deadline = Instant::now() + self.deadline;
         if let Some(stop) = self.prepare(now).or_else(|| self.await_warm_up()) {
             return Err(stop);
         }
@@ -115,6 +118,7 @@ impl Recognizer {
         let job = RecognitionJob {
             image: image.clone(),
             size,
+            deadline,
             answer,
         };
         let is_sent = self
@@ -124,7 +128,7 @@ impl Recognizer {
         if !is_sent {
             return Err(self.note_stopped_helper());
         }
-        match answered.recv_timeout(end.saturating_duration_since(Instant::now())) {
+        match answered.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Ok(Ok(lines)) => {
                 self.recovery.answered();
                 Ok(lines)
@@ -272,7 +276,7 @@ impl Recognizer {
 
 impl Helper {
     /// Starts a helper with `command`, and the thread that talks to it. That thread tells `deliver`
-    /// the end of the warm-up of the helper.
+    /// the end of the warm-up of the helper and of each recognition past its deadline.
     fn start(command: &mut HelperCommand, deliver: &DeliverySink) -> io::Result<Self> {
         let started = Instant::now();
         let mut process = command().stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
@@ -288,9 +292,9 @@ impl Helper {
             .spawn(move || {
                 let mut answers = BufReader::new(answers);
                 let is_ready = is_ready_after_warm_up(&mut answers, started) && warmed_up.send(()).is_ok();
-                deliver(Delivery::OcrWarmUpEnded);
+                deliver(Delivery::OcrWaitEnded);
                 if is_ready {
-                    answer_jobs(requests, answers, &received);
+                    answer_jobs(requests, answers, &received, &deliver);
                 }
             });
         if let Err(error) = thread {
@@ -330,34 +334,51 @@ fn is_ready_after_warm_up(answers: &mut BufReader<ChildStdout>, started: Instant
     matches!(warm_up, Ok(HelperAnswer::Ready { .. }))
 }
 
-/// Sends each job to the helper and gives each answer to the job. Stops when the helper stops or
-/// sends a wrong answer, and then each later job fails to send.
+/// Sends each job to the helper and gives each answer to the job. After the end of a job past its
+/// deadline, `deliver` gets the end of the wait, because the read of that job got no lines. Stops
+/// when the helper stops or sends a wrong answer, and then each later job fails to send.
 fn answer_jobs(
     mut requests: ChildStdin,
     mut answers: BufReader<ChildStdout>,
     jobs: &mpsc::Receiver<RecognitionJob>,
+    deliver: &DeliverySink,
 ) {
     for job in jobs {
-        let answer = request_payload(&job.image, job.size)
-            .ok_or_else(|| io::Error::other("the image has no readable pixels"))
-            .and_then(|payload| frame::write_frame(&mut requests, &payload))
-            .and_then(|()| read_answer(&mut answers));
-        let lines = match answer {
-            Ok(HelperAnswer::Lines(lines)) => Ok(lines),
-            Ok(HelperAnswer::Failed(error)) => Err(error),
-            Ok(HelperAnswer::Ready { .. }) => {
-                tracing::warn!("the OCR helper said again that it is ready");
-                return;
-            }
-            Err(error) => {
-                tracing::debug!(%error, "the OCR helper gave no answer");
-                return;
-            }
-        };
-        if job.answer.send(lines).is_err() {
-            tracing::debug!("a recognition ended after its read stopped to wait for it");
+        let deadline = job.deadline;
+        let is_helper_running = answer_job(&job, &mut requests, &mut answers);
+        drop(job);
+        if Instant::now() >= deadline {
+            deliver(Delivery::OcrWaitEnded);
+        }
+        if !is_helper_running {
+            return;
         }
     }
+}
+
+/// Sends `job` to the helper and gives its answer to the job. Returns whether the helper still runs
+/// and sent a right answer.
+fn answer_job(job: &RecognitionJob, requests: &mut ChildStdin, answers: &mut BufReader<ChildStdout>) -> bool {
+    let answer = request_payload(&job.image, job.size)
+        .ok_or_else(|| io::Error::other("the image has no readable pixels"))
+        .and_then(|payload| frame::write_frame(requests, &payload))
+        .and_then(|()| read_answer(answers));
+    let lines = match answer {
+        Ok(HelperAnswer::Lines(lines)) => Ok(lines),
+        Ok(HelperAnswer::Failed(error)) => Err(error),
+        Ok(HelperAnswer::Ready { .. }) => {
+            tracing::warn!("the OCR helper said again that it is ready");
+            return false;
+        }
+        Err(error) => {
+            tracing::debug!(%error, "the OCR helper gave no answer");
+            return false;
+        }
+    };
+    if job.answer.send(lines).is_err() {
+        tracing::debug!("a recognition ended after its read stopped to wait for it");
+    }
+    true
 }
 
 fn read_answer(answers: &mut BufReader<ChildStdout>) -> io::Result<HelperAnswer> {
@@ -518,6 +539,21 @@ mod tests {
         )
     }
 
+    /// A recognizer whose helpers run `scripts`, after the first of them ends its warm-up, and the
+    /// deliveries that it sends after that end.
+    fn warm_recognizer_of(scripts: Vec<String>) -> (Recognizer, mpsc::Receiver<Delivery>) {
+        let (sender, deliveries) = mpsc::channel();
+        let (mut recognizer, _) = recognizer_of(
+            scripts,
+            Arc::new(move |delivery| {
+                let _ = sender.send(delivery); // The delivery can come after the test.
+            }),
+        );
+        recognizer.warm_up(Instant::now());
+        deliveries.recv_timeout(TEST_DEADLINE).expect("the warm-up ends");
+        (recognizer, deliveries)
+    }
+
     fn ready_then_hangs() -> String {
         format!("{}; {HANGS}", ready())
     }
@@ -584,7 +620,7 @@ mod tests {
 
         assert_eq!(
             receiver.recv_timeout(TEST_DEADLINE).ok(),
-            Some(Delivery::OcrWarmUpEnded)
+            Some(Delivery::OcrWaitEnded)
         );
     }
 
@@ -655,6 +691,41 @@ mod tests {
                 1
             )
         );
+    }
+
+    #[test]
+    fn end_of_a_recognition_past_its_deadline_is_told_once_also_when_the_helper_stops() {
+        let stopping_late = format!(
+            "{}; {}; sleep {}",
+            ready(),
+            read_request(),
+            LATE_ANSWER_DELAY.as_secs()
+        );
+        let scripts = [answering_late_without_lines(), stopping_late];
+        let image = test_image();
+
+        let outcomes = scripts.map(|script| {
+            let (mut recognizer, deliveries) = warm_recognizer_of(vec![script]);
+            let stop = recognizer.recognize(&image, CGSize::ZERO, Instant::now()).err();
+            let deliveries = [(); 2].map(|()| deliveries.recv_timeout(TEST_DEADLINE).ok());
+            (stop, deliveries)
+        });
+
+        let late_then_told = (
+            Some(RecognitionStop::PastDeadline),
+            [Some(Delivery::OcrWaitEnded), None],
+        );
+        assert_eq!(outcomes, [late_then_told.clone(), late_then_told]);
+    }
+
+    #[test]
+    fn recognition_within_its_deadline_tells_no_end_of_a_wait() {
+        let (mut recognizer, deliveries) = warm_recognizer_of(vec![answering_without_lines()]);
+
+        let lines = recognizer.recognize(&test_image(), CGSize::ZERO, Instant::now());
+
+        assert_eq!(lines, Ok(Vec::new()));
+        assert!(deliveries.recv_timeout(TEST_DEADLINE).is_err());
     }
 
     #[test]

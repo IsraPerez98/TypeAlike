@@ -81,7 +81,7 @@ impl SuggestionEnd {
             | Delivery::Dictionary(_)
             | Delivery::SuggestionModel(_)
             | Delivery::Recommendation(_)
-            | Delivery::OcrWarmUpEnded
+            | Delivery::OcrWaitEnded
             | Delivery::Release(_)
             | Delivery::ReleaseDownload(_)
             | Delivery::History(_)
@@ -289,7 +289,7 @@ pub trait Shell: Desktop {
 
     /// Loads the model of the OCR before its first read, and gives the end of the warm-up, also a
     /// failed one, to [`Controller::on_delivery`](super::Controller::on_delivery) as
-    /// [`Delivery::OcrWarmUpEnded`](super::Delivery::OcrWarmUpEnded). The controller calls it at
+    /// [`Delivery::OcrWaitEnded`](super::Delivery::OcrWaitEnded). The controller calls it at
     /// the first answer after which an OCR is due, on a platform with
     /// [`OcrStart::AfterWarmUp`](crate::desktop::OcrStart::AfterWarmUp). A later call does
     /// nothing. The default does nothing, for an OCR that reads at once.

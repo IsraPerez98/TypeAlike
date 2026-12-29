@@ -79,9 +79,10 @@ pub enum Delivery {
         /// The blocks that the capture of the read found.
         look: CursorLook,
     },
-    /// The end of the warm-up of the OCR that [`Shell::warm_up_ocr`](super::Shell::warm_up_ocr)
-    /// started, also when it failed.
-    OcrWarmUpEnded,
+    /// The end of a wait for the OCR, also when it failed: the warm-up that
+    /// [`Shell::warm_up_ocr`](super::Shell::warm_up_ocr) started, a later load of the OCR, or a
+    /// recognition that ran after the platform answered its read without lines.
+    OcrWaitEnded,
     /// The newest release, for the check for updates of the About pane.
     Release(Result<ReleaseTag, ReleaseReadFailed>),
     /// The downloaded release, which the About pane installs.

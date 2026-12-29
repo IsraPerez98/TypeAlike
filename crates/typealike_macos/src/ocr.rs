@@ -168,7 +168,8 @@ struct Capture {
 
 impl Ocr {
     /// Creates the OCR, which runs Vision in a helper process of the same program. It tells
-    /// `deliver` the end of each warm-up of a helper. It starts no helper yet.
+    /// `deliver` the end of each warm-up of a helper and of each recognition past its deadline. It
+    /// starts no helper yet.
     pub(crate) fn new(deliver: DeliverySink) -> Self {
         Self {
             last: None,
@@ -177,7 +178,7 @@ impl Ocr {
     }
 
     /// Starts the helper unless one runs, so that Vision loads its model before the first read,
-    /// and tells the end of that warm-up ([`typealike_core::controller::Delivery::OcrWarmUpEnded`]).
+    /// and tells the end of that warm-up ([`typealike_core::controller::Delivery::OcrWaitEnded`]).
     pub(crate) fn warm_up(&mut self) {
         self.recognizer.warm_up(Instant::now());
     }

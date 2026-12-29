@@ -144,7 +144,7 @@ fn field_that_shows_its_text_only_on_the_screen_reads_the_tree_until_the_ocr_war
     let warm_up_started = app.start_ocr_warm_up(&answer(read), &TERMINAL);
     app.on_screen_read(answer(read), &TERMINAL);
     let during_warm_up = app.on_input_settled(&TERMINAL);
-    app.on_ocr_warm_up_end();
+    app.on_ocr_wait_end();
     let third_settle = app.on_input_settled(&TERMINAL);
 
     let after_warm_up = app.on_input_settled(&TERMINAL);
@@ -708,7 +708,7 @@ fn starts_ocr_read_at(warm_up: WarmUp) -> bool {
         app.start_ocr_warm_up(&answer, &MAIL_WITH_OCR);
     }
     if matches!(warm_up, WarmUp::Ended) {
-        app.on_ocr_warm_up_end();
+        app.on_ocr_wait_end();
     }
     matches!(
         app.on_screen_read(answer, &MAIL_WITH_OCR),

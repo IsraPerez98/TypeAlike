@@ -967,7 +967,7 @@ impl Controller {
             Delivery::Recommendation(event) => self.on_recommendation_event(&event, shell),
             Delivery::Screen(read) => self.on_screen_read(read, shell),
             Delivery::CursorLook { read, look } => self.on_cursor_before_text(read, look, shell),
-            Delivery::OcrWarmUpEnded => self.app.on_ocr_warm_up_end(),
+            Delivery::OcrWaitEnded => self.app.on_ocr_wait_end(),
             Delivery::Release(release) => {
                 if let Err(ReleaseReadFailed::RateLimited { resets_in }) = release {
                     shell.start_timer(Timer::UpdateCheck, wait_after_rate_limit(resets_in));

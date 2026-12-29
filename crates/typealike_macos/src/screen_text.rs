@@ -103,7 +103,7 @@ impl ScreenTextReader {
     }
 
     /// Starts the helper process of the OCR, which warms up Vision, and gives the end of that
-    /// warm-up to the controller ([`Delivery::OcrWarmUpEnded`]).
+    /// warm-up to the controller ([`Delivery::OcrWaitEnded`]).
     pub(crate) fn warm_up_ocr(&self) {
         self.send_request(ReaderRequest::WarmUpOcr);
     }

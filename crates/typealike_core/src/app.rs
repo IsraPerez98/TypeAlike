@@ -26,7 +26,7 @@ use crate::desktop::{
 };
 use crate::diagnostics::KeptItems;
 use crate::engine::{
-    Engine, HidingRule, InputLineOutcome, MirrorAnchor, NoGhostReason, Reaction, ScreenAnswer,
+    Engine, HidingRule, InputLineOutcome, MirrorAnchor, NoGhostReason, OcrLines, Reaction, ScreenAnswer,
 };
 use crate::history::HistoryEntry;
 use crate::inference::{Completion, InferenceError, InferenceRequest};
@@ -746,7 +746,9 @@ impl App {
     /// In a place where suggestions are off, it only keeps the screen text.
     pub fn on_screen_read(&mut self, read: ScreenRead, desktop: &dyn Desktop) -> Option<SettledWork> {
         let is_active = self.is_screen_read_active(desktop);
-        let ocr = (self.is_ocr_due(&read, desktop) && self.ocr_warm_up.allows_reads()).then(|| OcrRead {
+        let is_ocr_due = self.is_ocr_due(&read, desktop);
+        let can_read_ocr = self.ocr_warm_up.allows_reads();
+        let ocr = (is_ocr_due && can_read_ocr).then(|| OcrRead {
             area: self.read_area(&self.engine.as_session_sees(desktop.surroundings())),
         });
         if let Some(ocr) = ocr
@@ -757,7 +759,15 @@ impl App {
                 source: ScreenSource::Ocr(ocr),
             });
         }
+        let is_ocr_missing = is_ocr_due && (!can_read_ocr || read.text.is_none());
         let answer = self.engine.on_screen_read(read, desktop);
+        if answer != ScreenAnswer::Dropped {
+            self.engine.note_ocr_lines(if is_ocr_missing {
+                OcrLines::Missing
+            } else {
+                OcrLines::Complete
+            });
+        }
         self.work_after_answer(answer, is_active, desktop)
     }
 
@@ -858,13 +868,13 @@ impl App {
         Some(SettledWork::ReadAppWindow { read, window })
     }
 
-    /// Ends the warm-up of the OCR, with its success or its failure. The session reads the screen
-    /// again at its next key, because it got no lines of the OCR during the warm-up. An OCR that
-    /// the platform loads again also ends a warm-up, before it answers the read that waits for it.
-    /// Thus only a read that ended without lines before that end comes again.
-    pub fn on_ocr_warm_up_end(&mut self) {
+    /// Handles the end of a wait for the OCR, with its success or its failure: a warm-up, also of
+    /// an OCR that the platform loads again, or a recognition past its deadline. The warm-up of the
+    /// OCR is then over. A session whose last read needed the OCR and got no answer of it reads the
+    /// screen again at its next key, a limited number of times until the OCR answers.
+    pub fn on_ocr_wait_end(&mut self) {
         self.ocr_warm_up.end();
-        self.engine.read_screen_again();
+        self.engine.on_ocr_wait_end();
     }
 
     /// Starts the warm-up of the OCR when `read` is the first answer after which an OCR is due, on

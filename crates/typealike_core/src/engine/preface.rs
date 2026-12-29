@@ -26,6 +26,10 @@ pub(super) const EXAMPLE_STEP_TOKENS: u32 = 16;
 /// The estimated tokens of the first step in a field that shows its text only on the screen, about
 /// 2 words. The first pick there never has the text of the field, and most texts there are short.
 pub(super) const SCREEN_ONLY_EXAMPLE_STEP_TOKENS: u32 = 4;
+/// The most reads that a session starts after waits for the OCR while the OCR gives no answer: one
+/// after the warm-up, and one after a recognition past its deadline. Without this limit, an OCR that
+/// is always too late runs without a pause.
+const MAX_READS_AFTER_OCR_WAITS: u32 = 2;
 /// The lines before the caret and the messages above the field that tell what the user writes about
 /// now. A long message takes more than one line, and the older ones are often about other things.
 const TOPIC_LINES: usize = 3;
@@ -45,6 +49,15 @@ enum Screen {
     },
     /// The newest read, for the next session.
     Read(ScreenText),
+}
+
+/// Whether the screen text of a session has the lines of the OCR that it needs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OcrLines {
+    /// The OCR answered, or the screen text needs no OCR.
+    Complete,
+    /// The OCR could not read. The session reads the screen again after the wait for the OCR.
+    Missing,
 }
 
 /// What the engine did with the answer to a read of the screen.
@@ -439,6 +452,33 @@ impl Engine {
             self.use_preface_in_session(built, cause);
         }
         is_changed
+    }
+
+    /// Notes `lines` for the newest answer to a read of the screen in the session.
+    pub(crate) fn note_ocr_lines(&mut self, lines: OcrLines) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        session.ocr_lines = lines;
+        if lines == OcrLines::Complete {
+            session.reads_after_ocr_waits = 0;
+        }
+    }
+
+    /// Lets a session whose screen text misses the lines of the OCR read the screen once more, for
+    /// when the OCR can read again. A session does so at most [`MAX_READS_AFTER_OCR_WAITS`] times
+    /// until the OCR answers.
+    pub(crate) fn on_ocr_wait_end(&mut self) {
+        let Some(session) = &mut self.session else {
+            return;
+        };
+        let reads_again = session.ocr_lines == OcrLines::Missing
+            && session.reads_after_ocr_waits < MAX_READS_AFTER_OCR_WAITS;
+        if reads_again {
+            session.ocr_lines = OcrLines::Complete;
+            session.reads_after_ocr_waits += 1;
+            session.has_screen_read = false;
+        }
     }
 
     /// Lets the session read the screen once more, for when a scroll moved the text on the screen.

@@ -109,10 +109,11 @@ What `typealike_macos` does. All FFI. The look is in `.claude/rules/macos-ui.md`
   - Until that compile ends, a read with a line that Vision takes for one of these scripts can run past its deadline.
   - A start with the models on the disk starts no such process.
   - The first helper starts when the controller asks for the warm-up (`Shell::warm_up_ocr`, `docs/core/prompt.md`, "Level of the OCR").
-  - TypeAlike tells core the end of the warm-up (`Delivery::OcrWarmUpEnded`) when the helper is ready or stops, and at the latest after 2 min (`HUNG_LIMIT`), also when the helper hangs. Each later helper also tells it, and then the session reads the screen again at its next key when its last read got no answer of Vision. The 2 min limit of the first warm-up can thus start one more read.
+  - TypeAlike tells core the end of the warm-up (`Delivery::OcrWaitEnded`) when the helper is ready or stops, and at the latest after 2 min (`HUNG_LIMIT`), also when the helper hangs. Each later helper also tells it. Then the session reads the screen again at its next key when its last read got no answer of Vision (`docs/core/prompt.md`, "Level of the OCR").
 - When a recognition runs past its deadline, the read answers without lines (`PastDeadline`), and `Recovery` (`ocr/recovery.rs`) decides what happens next:
   - The helper keeps the recognition, because it can wait for a load of a model. The first load of a new program took up to 53 s, and a second load after the warm-up took 31 to 42 s.
   - Until the late recognition ends, each read answers without lines at once (`Busy`). A capture and a look at the block cursor still run, and the look still goes to core before the answer. When the late recognition gives lines, its answer ends the wait between two starts.
+  - When the late recognition ends, also with a failure or a stop of the helper, TypeAlike tells core with the same delivery as for a warm-up (`Delivery::OcrWaitEnded`). Its lines go away, because the screen can show something else by then.
   - When the late recognition runs for 2 min (`HUNG_LIMIT`), TypeAlike kills the helper at the next read. The same limit applies to the warm-up of a helper.
 - TypeAlike starts a new helper at the next read after a kill, and after the helper stopped by itself.
 - After a failed recognition, TypeAlike starts a new helper at once, so that it warms up before the next read. The read that failed answers without lines.
