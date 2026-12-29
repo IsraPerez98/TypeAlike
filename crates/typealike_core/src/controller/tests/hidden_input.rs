@@ -53,6 +53,9 @@ enum Echo {
     /// As [`Echo::Hidden`], but the cursor blinked off at the captures of the first characters, this
     /// number.
     HiddenBehindBlink(usize),
+    /// As [`Echo::Hidden`], but the cursor blinked off at the captures after the first character, up
+    /// to this character.
+    HiddenAndBlinksOffUntil(usize),
     /// The first characters, this number, show only after the next one.
     LateBy(usize),
     /// Each typed character shows, and the cursor is a bar, which no look finds.
@@ -64,7 +67,10 @@ enum Echo {
 impl Echo {
     fn shown_chars(self, typed: usize) -> usize {
         match self {
-            Self::Hidden | Self::HiddenBehindBlink(_) | Self::HiddenWithBar => 0,
+            Self::Hidden
+            | Self::HiddenBehindBlink(_)
+            | Self::HiddenAndBlinksOffUntil(_)
+            | Self::HiddenWithBar => 0,
             Self::LateBy(late) if typed <= late => 0,
             Self::ShownAfterCapture => typed.saturating_sub(1),
             Self::Shown | Self::ShownWithBar | Self::LateBy(_) => typed,
@@ -220,6 +226,9 @@ impl Terminal {
             blocks: match self.echo {
                 Echo::ShownWithBar | Echo::HiddenWithBar => Vec::new(),
                 Echo::HiddenBehindBlink(chars) if self.typed.chars().count() <= chars => Vec::new(),
+                Echo::HiddenAndBlinksOffUntil(chars) if (2..=chars).contains(&self.typed.chars().count()) => {
+                    Vec::new()
+                }
                 _ => vec![rect(right, 800, right + CELL, 818)],
             },
         }
@@ -352,6 +361,16 @@ fn hidden_prompt_gets_no_request_and_no_ghost_after_its_second_look() {
     assert_eq!(
         (terminal.requests, terminal.harness.shell.ghost_view),
         (vec![1, 1, 2, 3], None)
+    );
+}
+
+#[test]
+fn hidden_prompt_whose_found_cursor_blinks_off_gets_no_request_after_the_cursor_shows_again() {
+    let terminal = typed_in(COMMAND_LINE, Echo::HiddenAndBlinksOffUntil(9), SECRET);
+
+    assert_eq!(
+        (terminal.requests, terminal.harness.shell.ghost_view),
+        (vec![1, 1, 2, 3, 4, 5, 6, 8, 9, 10], None)
     );
 }
 

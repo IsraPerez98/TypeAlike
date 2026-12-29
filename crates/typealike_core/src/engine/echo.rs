@@ -10,15 +10,16 @@ use crate::screen;
 use crate::suggestion_log::{LoggedText, MaskedChars};
 
 use super::Engine;
+use super::cursor_anchor::MAX_LOOKS_WITHOUT_CURSOR;
 use super::drawn_terminal::{cells_between, is_moved_by};
 use super::session::{FieldTextAccess, Session};
 
 /// The typed characters between two looks that can prove that the cursor stays in place. A look
 /// starts at a key that the app did not handle yet, so its capture can lack that key.
 const CHARS_TO_NEXT_LOOK: usize = 2;
-/// The most looks of a session that only search for the proof that the typed characters show, after
-/// the look that found the cursor. Most sessions need one. The others are for a slow program, such
-/// as a remote shell, which shows the characters late.
+/// The most looks of a session that find the cursor and only search for the proof that the typed
+/// characters show, after the first look that found it. Most sessions need one. The others are for a
+/// slow program, such as a remote shell, which shows the characters late.
 const MAX_ECHO_LOOKS: usize = 4;
 /// The most cells that one character takes, as a Chinese character does.
 const MAX_CELLS_PER_CHAR: i32 = 2;
@@ -65,8 +66,11 @@ pub(super) struct Echo {
     verdict: Verdict,
     /// The oldest look with the cursor at the place of the newest one.
     cursor: Option<SeenCursor>,
-    /// The number of looks since the first one that found the cursor.
+    /// The number of looks that found the cursor again after the first one.
     looks: usize,
+    /// The number of looks after the first one that found no cursor, because it blinked off.
+    blank_looks: usize,
+    is_newest_look_blank: bool,
     /// `None` until a read of the screen answers with text in the session.
     input_line: Option<InputLine>,
 }
@@ -80,12 +84,13 @@ impl Echo {
         if self.verdict == Verdict::Shown {
             return;
         }
-        if self.cursor.is_some() {
-            self.looks += 1;
-        }
+        self.is_newest_look_blank = seen.is_none();
+        let is_first = self.cursor.is_none();
         let Some(now) = seen else {
+            self.blank_looks += usize::from(!is_first);
             return;
         };
+        self.looks += usize::from(!is_first);
         let cells = self
             .cursor
             .as_ref()
@@ -155,13 +160,16 @@ impl Echo {
 
     /// The characters between the newest look and the next look that can prove whether the field
     /// shows the typed characters. The next character can already prove it when the session waits
-    /// for the proof. `None` when the search ended or has no cursor to follow.
+    /// for the proof, or when the cursor blinked off at the newest look. `None` when the search ended
+    /// or has no cursor to follow.
     pub(super) fn chars_to_next_look(&self) -> Option<usize> {
-        let is_searching =
-            self.cursor.is_some() && self.verdict != Verdict::Shown && self.looks < MAX_ECHO_LOOKS;
-        is_searching.then_some(match self.verdict {
-            Verdict::Unknown if self.withholds_suggestions() => 1,
-            _ => CHARS_TO_NEXT_LOOK,
+        let has_looks_left = self.looks < MAX_ECHO_LOOKS && self.blank_looks < MAX_LOOKS_WITHOUT_CURSOR;
+        let is_searching = self.cursor.is_some() && self.verdict != Verdict::Shown && has_looks_left;
+        let waits_for_proof = self.verdict == Verdict::Unknown && self.withholds_suggestions();
+        is_searching.then_some(if waits_for_proof || self.is_newest_look_blank {
+            1
+        } else {
+            CHARS_TO_NEXT_LOOK
         })
     }
 }
@@ -252,6 +260,8 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    use std::iter;
+
     use super::*;
     use crate::desktop::{Confidence, ScreenLine};
 
@@ -388,17 +398,23 @@ mod tests {
     }
 
     #[test]
-    fn search_ends_after_four_looks_also_when_they_find_no_cursor() {
-        let mut echo = Echo::default();
-        echo.note_look(Some(seen(FIELD, cell(20, 5), 1..=1)));
+    fn search_ends_after_four_looks_that_find_the_cursor_or_ten_that_do_not() {
+        let next_looks = |cursor: Option<SeenCursor>| {
+            let mut echo = Echo::default();
+            echo.note_look(Some(seen(FIELD, cell(20, 5), 1..=1)));
+            iter::from_fn(|| {
+                let chars = echo.chars_to_next_look();
+                echo.note_look(cursor.clone());
+                chars
+            })
+            .collect::<Vec<_>>()
+        };
 
-        let next_looks = [(); 4].map(|()| {
-            let chars = echo.chars_to_next_look();
-            echo.note_look(None);
-            chars
-        });
+        let in_place = next_looks(Some(seen(FIELD, cell(20, 5), 1..=1)));
+        let blinked_off = next_looks(None);
 
-        assert_eq!((next_looks, echo.chars_to_next_look()), ([Some(2); 4], None));
+        assert_eq!(in_place, [2; 4]);
+        assert_eq!(blinked_off, [2, 1, 1, 1, 1, 1, 1, 1, 1, 1]);
     }
 
     #[test]

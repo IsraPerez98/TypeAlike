@@ -22,7 +22,7 @@ const MAX_CHARS_AFTER_LOOK: usize = 20;
 /// looks again at the next typed character. Then it waits for [`MAX_CHARS_AFTER_LOOK`] characters.
 /// A cursor that blinks is off for about 0.6 s, which is 6 characters of a fast writer. At a hidden
 /// prompt, no new text makes the terminal show it earlier.
-const MAX_LOOKS_WITHOUT_CURSOR: usize = 10;
+pub(super) const MAX_LOOKS_WITHOUT_CURSOR: usize = 10;
 
 /// The most looks without pixels in the search in a window without a field. A capture can fail once,
 /// and an app that never gives pixels must not get a capture at each key.
@@ -727,9 +727,16 @@ mod tests {
     }
 
     #[test]
-    fn kept_cursor_waits_for_twenty_typed_characters() {
+    fn kept_cursor_that_moved_with_a_character_waits_for_twenty_typed_characters() {
+        let cell = CURSOR.right - CURSOR.left;
+        let after_the_second_key = ScreenRect {
+            left: CURSOR.left + cell,
+            right: CURSOR.right + cell,
+            ..CURSOR
+        };
         let looks = [
             (look_with_only(CURSOR), FIRST_KEY),
+            (look_with_only(after_the_second_key), "De"),
             (look_with_blocks(&[]), TYPED),
         ];
 

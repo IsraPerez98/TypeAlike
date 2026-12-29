@@ -136,7 +136,7 @@ When and where `typealike_core` shows the ghost text and the badge (`controller`
 - Captures:
   - The search needs one more look in a session that shows its characters: 2 characters after the read, or 1 character after it at a line that ends with a colon.
   - Without a found cursor, the looks come at each character, at most 10 (`MAX_LOOKS_WITHOUT_CURSOR`), because the cursor can blink.
-  - After the look that found the cursor, it makes at most 4 looks without a proof (`MAX_ECHO_LOOKS`). Then the next look comes after 20 characters, as in each session.
+  - After the look that found the cursor, it makes at most 4 looks that find the cursor and give no proof (`MAX_ECHO_LOOKS`). A look at which the cursor blinked off is not one of them. After such a look, the next one comes at the next character, and the search ends after 10 of them. Then the next look comes after 20 characters, as in each session.
 - The suggestion log (`docs/llm.md`) masks the text of the session until core knows that the field shows it (`Session::logged_text`). Each masked character shows as "•".
   - In a field that shows its text only on the screen, the mask ends only when a look or a read gives Shown. No found cursor is no proof, because a cursor that blinked off and a bar cursor look the same. Thus a session with a bar cursor, or without an answer of its read, stays masked until its end.
   - In a window without a field, the mask ends when a look proves a terminal ("Terminal that an app draws in its window").
