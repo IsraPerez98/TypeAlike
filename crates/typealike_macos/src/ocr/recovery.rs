@@ -18,7 +18,7 @@ const MAX_BACKOFF: Duration = Duration::from_mins(30);
 /// What the recognizer does before the next recognition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RecoveryAction {
-    /// Runs the recognition on the current helper.
+    /// Runs the recognition on the current helper, which can still warm up.
     Run,
     /// Runs no recognition, because a recognition past its deadline still runs in the helper.
     StayBusy,
@@ -33,7 +33,7 @@ pub(super) enum RecoveryAction {
 pub(super) enum StartReason {
     /// No helper ran before.
     First,
-    /// A recognition ran past [`HUNG_LIMIT`], so the recognizer killed the helper.
+    /// A recognition or a warm-up ran past [`HUNG_LIMIT`], so the recognizer killed the helper.
     Hung,
     /// A recognition failed. A helper that lost the compiled models of Vision fails each later
     /// recognition too.
@@ -57,6 +57,8 @@ pub(super) struct Recovery {
 enum State {
     /// No helper runs, for this reason.
     Down(StartReason),
+    /// A helper that started at `since` warms up Vision, so it reads nothing yet.
+    WarmingUp { since: Instant },
     /// A helper runs, and its last recognition did not fail.
     Running,
     /// A helper runs, and its last recognition failed.
@@ -77,7 +79,7 @@ impl Recovery {
 
     /// Decides what the recognizer does at `now` before the next recognition.
     pub(super) fn next_action(&mut self, now: Instant) -> RecoveryAction {
-        if let State::Late { since } = self.state
+        if let State::WarmingUp { since } | State::Late { since } = self.state
             && now.saturating_duration_since(since) >= HUNG_LIMIT
         {
             self.state = State::Down(StartReason::Hung);
@@ -91,7 +93,7 @@ impl Recovery {
                 self.next_start_after_failure = Some(now + FIRST_BACKOFF);
                 self.start(now, StartReason::Failing)
             }
-            State::Running | State::Failing => RecoveryAction::Run,
+            State::WarmingUp { .. } | State::Running | State::Failing => RecoveryAction::Run,
             State::Late { .. } => RecoveryAction::StayBusy,
         }
     }
@@ -101,6 +103,16 @@ impl Recovery {
         self.state = State::Running;
         self.starts = 0;
         self.next_start = None;
+    }
+
+    /// Whether the helper that runs still warms up.
+    pub(super) fn is_warming_up(&self) -> bool {
+        matches!(self.state, State::WarmingUp { .. })
+    }
+
+    /// Notes the end of the warm-up of the helper, which reads now.
+    pub(super) fn warmed_up(&mut self) {
+        self.state = State::Running;
     }
 
     /// Notes that a recognition failed, also past its deadline.
@@ -129,7 +141,7 @@ impl Recovery {
     }
 
     fn start(&mut self, now: Instant, reason: StartReason) -> RecoveryAction {
-        self.state = State::Running;
+        self.state = State::WarmingUp { since: now };
         self.next_start = Some(now + backoff(self.starts));
         self.starts = self.starts.saturating_add(1);
         RecoveryAction::StartHelper(reason)
@@ -158,6 +170,7 @@ mod tests {
             recovery.next_action(at),
             RecoveryAction::StartHelper(StartReason::First)
         );
+        recovery.warmed_up();
         recovery
     }
 
@@ -323,6 +336,36 @@ mod tests {
         let action = recovery.next_action(start + seconds(9) + HUNG_LIMIT);
 
         assert_eq!(action, RecoveryAction::StayBusy);
+    }
+
+    #[test]
+    fn warm_up_past_the_hung_limit_replaces_the_helper() {
+        let start = Instant::now();
+        let mut recovery = Recovery::new();
+        recovery.next_action(start);
+
+        let actions = [
+            recovery.next_action(start + HUNG_LIMIT.saturating_sub(seconds(1))),
+            recovery.next_action(start + HUNG_LIMIT),
+        ];
+
+        assert_eq!(
+            actions,
+            [
+                RecoveryAction::Run,
+                RecoveryAction::StartHelper(StartReason::Hung)
+            ]
+        );
+    }
+
+    #[test]
+    fn helper_that_warmed_up_stays_without_a_read_past_the_hung_limit() {
+        let start = Instant::now();
+        let mut recovery = started_at(start);
+
+        let action = recovery.next_action(start + HUNG_LIMIT);
+
+        assert_eq!(action, RecoveryAction::Run);
     }
 
     #[test]

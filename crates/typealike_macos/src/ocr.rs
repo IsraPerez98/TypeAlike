@@ -420,7 +420,8 @@ enum RecognitionStop {
     WorkerStopped,
     /// Vision gave no answer within the deadline, and the recognition still runs.
     PastDeadline,
-    /// A recognition past its deadline still runs, so no other recognition started.
+    /// The helper still warms up, or a recognition past its deadline still runs, so no other
+    /// recognition started.
     Busy,
 }
 

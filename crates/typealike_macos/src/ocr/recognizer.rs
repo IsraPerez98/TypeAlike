@@ -19,6 +19,10 @@ use super::frame::{self, HelperAnswer, ImageLayout};
 use super::recovery::{HUNG_LIMIT, Recovery, RecoveryAction, StartReason};
 use super::{RecognitionStop, RecognizedLine, VisionAnswer};
 
+/// How long after the start of a helper a read waits for the end of its warm-up. A warm-up takes
+/// 0.1 to 0.9 s with the compiled models of Vision on the disk, and more than 20 s without them.
+const READY_WAIT: Duration = Duration::from_secs(1);
+
 /// Makes the command that starts a helper process.
 pub(super) type HelperCommand = Box<dyn FnMut() -> Command>;
 
@@ -36,6 +40,9 @@ pub(super) struct Recognizer {
 /// A helper process, and the thread that talks to it. Drop kills the process.
 struct Helper {
     process: Child,
+    started: Instant,
+    /// Gets a message when the helper is ready to read. It disconnects when the helper stops before.
+    ready: mpsc::Receiver<()>,
     jobs: mpsc::Sender<RecognitionJob>,
 }
 
@@ -90,15 +97,18 @@ impl Recognizer {
     }
 
     /// Recognizes the lines of `image`, which shows `size` points of the screen, in a recognition
-    /// that starts at `now`. After a failure, it starts a new helper at once unless [`Recovery`]
-    /// waits, so that the helper warms up before the next read.
+    /// that starts at `now`. A helper that is not ready [`READY_WAIT`] after its start gives
+    /// [`RecognitionStop::Busy`], so that a load of the models stops no other read. After a failure,
+    /// it starts a new helper at once unless [`Recovery`] waits, so that the helper warms up before
+    /// the next read.
     pub(super) fn recognize(
         &mut self,
         image: &CFRetained<CGImage>,
         size: CGSize,
         now: Instant,
     ) -> Result<Vec<RecognizedLine>, RecognitionStop> {
-        if let Some(stop) = self.prepare(now) {
+        let end = Instant::now() + self.deadline;
+        if let Some(stop) = self.prepare(now).or_else(|| self.await_warm_up()) {
             return Err(stop);
         }
         let (answer, answered) = mpsc::channel();
@@ -114,7 +124,7 @@ impl Recognizer {
         if !is_sent {
             return Err(self.note_stopped_helper());
         }
-        match answered.recv_timeout(self.deadline) {
+        match answered.recv_timeout(end.saturating_duration_since(Instant::now())) {
             Ok(Ok(lines)) => {
                 self.recovery.answered();
                 Ok(lines)
@@ -146,6 +156,7 @@ impl Recognizer {
     /// Returns why no recognition can run, if none can.
     fn prepare(&mut self, now: Instant) -> Option<RecognitionStop> {
         self.note_late_answer();
+        self.note_warm_up_end(Duration::ZERO);
         match self.recovery.next_action(now) {
             RecoveryAction::Run => None,
             RecoveryAction::StayBusy => Some(RecognitionStop::Busy),
@@ -154,6 +165,27 @@ impl Recognizer {
                 Some(RecognitionStop::WorkerStopped)
             }
             RecoveryAction::StartHelper(reason) => self.start_helper(reason),
+        }
+    }
+
+    /// Waits for the end of the warm-up of the helper, at most up to [`READY_WAIT`] after its start.
+    /// Returns why the helper cannot read, if it cannot.
+    fn await_warm_up(&mut self) -> Option<RecognitionStop> {
+        let started = self.helper.as_ref()?.started;
+        self.note_warm_up_end(READY_WAIT.saturating_sub(started.elapsed()))
+    }
+
+    /// Notes the end of the warm-up of the helper when it comes within `wait`. Returns why the helper
+    /// cannot read, if it cannot.
+    fn note_warm_up_end(&mut self, wait: Duration) -> Option<RecognitionStop> {
+        let helper = self.helper.as_ref().filter(|_| self.recovery.is_warming_up())?;
+        match helper.ready.recv_timeout(wait) {
+            Ok(()) => {
+                self.recovery.warmed_up();
+                None
+            }
+            Err(RecvTimeoutError::Timeout) => Some(RecognitionStop::Busy),
+            Err(RecvTimeoutError::Disconnected) => Some(self.note_stopped_helper()),
         }
     }
 
@@ -249,15 +281,28 @@ impl Helper {
             return Err(io::Error::other("the OCR helper has no pipes"));
         };
         let (jobs, received) = mpsc::channel();
+        let (warmed_up, ready) = mpsc::channel();
         let deliver = Arc::clone(deliver);
         let thread = thread::Builder::new()
             .name("OCR helper".to_owned())
-            .spawn(move || talk_to_helper(requests, answers, &received, &deliver, started));
+            .spawn(move || {
+                let mut answers = BufReader::new(answers);
+                let is_ready = is_ready_after_warm_up(&mut answers, started) && warmed_up.send(()).is_ok();
+                deliver(Delivery::OcrWarmUpEnded);
+                if is_ready {
+                    answer_jobs(requests, answers, &received);
+                }
+            });
         if let Err(error) = thread {
             end_process(&mut process);
             return Err(error);
         }
-        Ok(Self { process, jobs })
+        Ok(Self {
+            process,
+            started,
+            ready,
+            jobs,
+        })
     }
 }
 
@@ -277,23 +322,21 @@ fn end_process(process: &mut Child) {
     }
 }
 
-/// Waits for the answer of the helper that tells that it is ready, then sends it each job and
-/// gives each answer to the job. Stops when the helper stops or sends a wrong answer, and then
-/// each later job fails to send.
-fn talk_to_helper(
-    mut requests: ChildStdin,
-    answers: ChildStdout,
-    jobs: &mpsc::Receiver<RecognitionJob>,
-    deliver: &DeliverySink,
-    started: Instant,
-) {
-    let mut answers = BufReader::new(answers);
-    let warm_up = read_answer(&mut answers);
-    deliver(Delivery::OcrWarmUpEnded);
+/// Waits for the first answer of the helper that started at `started`, and returns whether it tells
+/// that the helper is ready.
+fn is_ready_after_warm_up(answers: &mut BufReader<ChildStdout>, started: Instant) -> bool {
+    let warm_up = read_answer(answers);
     log_warm_up(started.elapsed(), &warm_up);
-    if !matches!(warm_up, Ok(HelperAnswer::Ready { .. })) {
-        return;
-    }
+    matches!(warm_up, Ok(HelperAnswer::Ready { .. }))
+}
+
+/// Sends each job to the helper and gives each answer to the job. Stops when the helper stops or
+/// sends a wrong answer, and then each later job fails to send.
+fn answer_jobs(
+    mut requests: ChildStdin,
+    mut answers: BufReader<ChildStdout>,
+    jobs: &mpsc::Receiver<RecognitionJob>,
+) {
     for job in jobs {
         let answer = request_payload(&job.image, job.size)
             .ok_or_else(|| io::Error::other("the image has no readable pixels"))
@@ -546,6 +589,43 @@ mod tests {
             receiver.recv_timeout(TEST_DEADLINE).ok(),
             Some(Delivery::OcrWarmUpEnded)
         );
+    }
+
+    #[test]
+    fn reads_during_a_slow_warm_up_end_busy_before_the_deadline_and_the_read_after_it_gets_an_answer() {
+        let (sender, warm_up_ends) = mpsc::channel();
+        let slow_start = format!(
+            "sleep {}; {}",
+            LATE_ANSWER_DELAY.as_secs(),
+            answering_without_lines()
+        );
+        let (mut recognizer, starts) = recognizer_of(
+            vec![slow_start],
+            Arc::new(move |delivery| {
+                let _ = sender.send(delivery); // The delivery can come after the test.
+            }),
+        );
+        let image = test_image();
+        let mut timed_read = || {
+            let started = Instant::now();
+            let stop = recognizer.recognize(&image, CGSize::ZERO, started).err();
+            (stop, started.elapsed())
+        };
+
+        let (first, first_time) = timed_read();
+        let (second, second_time) = timed_read();
+        warm_up_ends
+            .recv_timeout(LATE_ANSWER_DELAY)
+            .expect("the warm-up ends");
+        let (after_the_warm_up, _) = timed_read();
+
+        assert_eq!(
+            (first, second, after_the_warm_up),
+            (Some(RecognitionStop::Busy), Some(RecognitionStop::Busy), None)
+        );
+        assert!(first_time < TEST_DEADLINE, "{first_time:?}");
+        assert!(second_time < READY_WAIT, "{second_time:?}");
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
     }
 
     #[test]
